@@ -226,6 +226,43 @@ class DshLockdownAndMcpGatewayTests(unittest.TestCase):
                 self.assertTrue(med_body["blocked"])
                 self.assertEqual(med_body["reason_code"], "mediator_zone0_inspection_forbidden")
 
+                # 10. MCP Zone 1 propose + compile emits canonical `silver_views_compiled` SSE event
+                propose_req = {
+                    "jsonrpc": "2.0",
+                    "id": 6,
+                    "method": "tools/call",
+                    "params": {"name": "de_propose_cleansing_plan", "arguments": {}},
+                }
+                r_prop = client.post("/mcp/bu-finance", headers=_mcp_headers(fin_token), json=propose_req)
+                self.assertEqual(r_prop.status_code, 200)
+                prop_body = json.loads(r_prop.json()["result"]["content"][0]["text"])
+                self.assertTrue(prop_body["ok"])
+                plan_id = prop_body["plan"]["plan_id"]
+                plan_sha = prop_body["plan"]["plan_sha256"]
+
+                compile_req = {
+                    "jsonrpc": "2.0",
+                    "id": 7,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "de_compile_silver_views",
+                        "arguments": {
+                            "plan_id": plan_id,
+                            "plan_sha256": plan_sha,
+                            "approved_by": "fin_owner_mcp",
+                        },
+                    },
+                }
+                r_comp = client.post("/mcp/bu-finance", headers=_mcp_headers(fin_token), json=compile_req)
+                self.assertEqual(r_comp.status_code, 200)
+                comp_body = json.loads(r_comp.json()["result"]["content"][0]["text"])
+                self.assertTrue(comp_body["ok"])
+
+                sse_res = client.get(f"/api/workspaces/{ws_id}/events?once=true")
+                self.assertEqual(sse_res.status_code, 200)
+                self.assertIn("event: silver_views_compiled", sse_res.text)
+                self.assertNotIn("event: silver_compiled\n", sse_res.text)
+
                 # Verify audit receipts recorded every denied attempt for this workspace
                 receipts_resp = client.get(f"/api/workspaces/{ws_id}/audit-receipts")
                 self.assertEqual(receipts_resp.status_code, 200)

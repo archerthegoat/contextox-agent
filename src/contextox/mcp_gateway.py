@@ -602,11 +602,16 @@ class McpGateway:
             events.publish(
                 workspace_id=ws_id,
                 bu_id=bu_id,
-                event_type="silver_compiled",
-                phase="cleansing",
+                event_type="silver_views_compiled",
+                phase="zone1_cleansing",
                 title=f"{bu_id} Silver views compiled via MCP",
                 detail=f"Plan {plan_id} compiled read-only into {compiled_resp.compiled.schema_name}.",
-                payload={"plan_id": plan_id, "plan_sha256": plan_sha256},
+                payload={
+                    "plan_id": plan_id,
+                    "plan_sha256": plan_sha256,
+                    "schema_name": compiled_resp.compiled.schema_name,
+                    "idempotent_replay": compiled_resp.idempotent_replay,
+                },
             )
             return {
                 "ok": True,
