@@ -1,0 +1,1060 @@
+"""FastAPI Control Plane, SSE Event Stream, and Loopback MCP Gateway host for Cantir v2."""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from pathlib import Path
+import sys
+from typing import Any, AsyncIterator
+from uuid import uuid4
+
+import duckdb
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+
+from contextox import __version__
+from contextox.adapters.base import AdapterSecurityError, utc_now_rfc3339
+from contextox.cleansing import (
+    compile_silver_views,
+    detect_cross_bu_de_conflicts,
+    inspect_physical_anomalies,
+    propose_cleansing_plan,
+)
+from contextox.credentials import (
+    CredentialUnavailableError,
+    MacKeychain,
+    external_key_source,
+    provider_key,
+)
+from contextox.data_seed import seed_finance_ecom_v2
+from contextox.local_install import data_directory, static_directory
+from contextox.local_settings import install_settings_routes
+from contextox.mcp_gateway import McpGateway
+from contextox.models import (
+    AdjudicationSignRequest,
+    AdjudicationSignResponse,
+    AuditReceiptListResponse,
+    BuId,
+    CleansingCompileRequest,
+    CleansingCompileResponse,
+    CleansingInspectRequest,
+    CleansingInspectResponse,
+    CleansingPlanListResponse,
+    CleansingPlanRecord,
+    CleansingProposeRequest,
+    ContractListResponse,
+    DeMissionRecord,
+    DeMissionRunRequest,
+    DoctorCheckItem,
+    DoctorReport,
+    ErrorResponse,
+    HealthResponse,
+    MissionListResponse,
+    ModelSettingsResponse,
+    ModelSettingsUpdateRequest,
+    RedTeamProbeRequest,
+    RedTeamProbeResponse,
+    SeedWorkspaceRequest,
+    SeedWorkspaceResponse,
+    SourceListResponse,
+    Workspace,
+    WorkspaceCreateRequest,
+    WorkspaceListResponse,
+)
+from contextox.policy import PolicyDeniedError, PolicyEngine, PolicyTokenError
+from contextox.runtime import (
+    DshHarnessPool,
+    EventBroker,
+    default_skill_directory,
+    verify_dsh_lockdown_with_binary,
+)
+from contextox.store import (
+    GovernanceStore,
+    StoreConflictError,
+    StoreNotFoundError,
+    StoreValidationError,
+)
+
+LOOPBACK_HOST = "127.0.0.1"
+
+
+def _detect_api_key_source() -> tuple[bool, str]:
+    """Safely detect whether an API key is configured without ever reading or echoing secrets."""
+    ext = external_key_source()
+    if ext is not None:
+        return True, ext
+    try:
+        if MacKeychain().contains():
+            return True, "keychain"
+        return False, "missing"
+    except CredentialUnavailableError:
+        return False, "unavailable"
+
+
+def _safe_provider_key() -> str | None:
+    try:
+        return provider_key()
+    except CredentialUnavailableError:
+        return None
+
+
+def build_doctor_report(
+    *,
+    data_dir: Path,
+    static_dir: Path | None = None,
+    skill_dir: Path | None = None,
+) -> DoctorReport:
+    """Run comprehensive local readiness checks without echoing secrets or calling remote APIs."""
+    checks: list[DoctorCheckItem] = []
+
+    py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    py_ok = sys.version_info >= (3, 14) and sys.version_info < (3, 15)
+    checks.append(
+        DoctorCheckItem(
+            check_id="python_version",
+            label="Python Runtime",
+            status="PASS" if py_ok else "FAIL",
+            detail=f"Python {py_ver} (requires >=3.14,<3.15).",
+            blocking=True,
+        )
+    )
+
+    # SQLite WAL + foreign keys check
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        store = GovernanceStore(data_dir)
+        con = store._connect()
+        try:
+            mode = con.execute("PRAGMA journal_mode").fetchone()
+            fk = con.execute("PRAGMA foreign_keys").fetchone()
+        finally:
+            con.close()
+        checks.append(
+            DoctorCheckItem(
+                check_id="sqlite_store",
+                label="SQLite Governance Store",
+                status="PASS",
+                detail=(
+                    f"cantir_v2.db ready (journal_mode={mode[0] if mode else 'unknown'}, "
+                    f"foreign_keys={'ON' if fk and fk[0] == 1 else 'OFF'})."
+                ),
+                blocking=True,
+            )
+        )
+    except Exception as exc:
+        checks.append(
+            DoctorCheckItem(
+                check_id="sqlite_store",
+                label="SQLite Governance Store",
+                status="FAIL",
+                detail=f"SQLite initialization failed: {exc}",
+                blocking=True,
+            )
+        )
+
+    # DuckDB readiness check
+    try:
+        con = duckdb.connect(":memory:")
+        ver_row = con.execute("SELECT version()").fetchone()
+        con.close()
+        checks.append(
+            DoctorCheckItem(
+                check_id="duckdb_engine",
+                label="DuckDB Analytics Engine",
+                status="PASS",
+                detail=f"DuckDB {ver_row[0] if ver_row else duckdb.__version__} ready (read-only Silver view engine).",
+                blocking=True,
+            )
+        )
+    except Exception as exc:
+        checks.append(
+            DoctorCheckItem(
+                check_id="duckdb_engine",
+                label="DuckDB Analytics Engine",
+                status="FAIL",
+                detail=f"DuckDB check failed: {exc}",
+                blocking=True,
+            )
+        )
+
+    # Official Python MCP SDK check
+    try:
+        from mcp.server.mcpserver import MCPServer
+        from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+
+        _ = (MCPServer, StreamableHTTPSessionManager)
+        checks.append(
+            DoctorCheckItem(
+                check_id="mcp_sdk",
+                label="Python MCP Gateway SDK",
+                status="PASS",
+                detail="mcp.server.mcpserver.MCPServer & StreamableHTTPSessionManager ready.",
+                blocking=True,
+            )
+        )
+    except Exception as exc:
+        checks.append(
+            DoctorCheckItem(
+                check_id="mcp_sdk",
+                label="Python MCP Gateway SDK",
+                status="FAIL",
+                detail=f"MCP SDK unavailable: {exc}",
+                blocking=True,
+            )
+        )
+
+    # DeepSeek Harness bundled dsh binary + declarative Lockdown Patch check
+    resolved_skills = skill_dir or default_skill_directory()
+    dsh_ok, dsh_detail = verify_dsh_lockdown_with_binary(resolved_skills)
+    checks.append(
+        DoctorCheckItem(
+            check_id="dsh_lockdown",
+            label="DeepSeek Harness (dsh) & Lockdown Patch",
+            status="PASS" if dsh_ok else "FAIL",
+            detail=dsh_detail,
+            blocking=True,
+        )
+    )
+
+    # Local BU skill check
+    skill_md = resolved_skills / "de-semantic-profiler" / "SKILL.md"
+    checks.append(
+        DoctorCheckItem(
+            check_id="local_skills",
+            label="BU-Scoped DE Skill Bundle",
+            status="PASS" if skill_md.is_file() else "FAIL",
+            detail=(
+                f"Verified local skill bundle at {skill_md.name} (host skill discovery disabled)."
+                if skill_md.is_file()
+                else f"Missing required skill file: {skill_md}"
+            ),
+            blocking=True,
+        )
+    )
+
+    # Model credentials status (non-blocking: deterministic_local works offline without key)
+    key_ok, key_source = _detect_api_key_source()
+    checks.append(
+        DoctorCheckItem(
+            check_id="model_credentials",
+            label="Live Model Credentials (Optional for Deterministic Mode)",
+            status="PASS" if key_ok else "WARN",
+            detail=(
+                f"API credential configured via {key_source} (live dsh_live execution enabled)."
+                if key_ok
+                else f"No live API key ({key_source}); deterministic_local execution ready without cloud key."
+            ),
+            blocking=False,
+        )
+    )
+
+    # Frontend build status (non-blocking during backend-only dev)
+    dist_dir = static_dir or static_directory()
+    index_html = dist_dir / "index.html"
+    checks.append(
+        DoctorCheckItem(
+            check_id="workbench_assets",
+            label="Cantir Workbench Static Assets",
+            status="PASS" if index_html.is_file() else "WARN",
+            detail=(
+                f"Static SPA bundle present in {dist_dir}."
+                if index_html.is_file()
+                else f"Static SPA not built yet at {dist_dir}; run npm run build in web/."
+            ),
+            blocking=False,
+        )
+    )
+
+    overall_ok = all(item.status != "FAIL" for item in checks if item.blocking)
+    return DoctorReport(
+        ok=overall_ok,
+        app_name="Cantir (ContextOx v2)",
+        version=__version__,
+        python_version=py_ver,
+        bind_host=LOOPBACK_HOST,
+        data_dir=str(data_dir),
+        checks=checks,
+        generated_at=utc_now_rfc3339(),
+    )
+
+
+def _error_json(status_code: int, code: str, message: str, detail: dict[str, Any] | None = None) -> JSONResponse:
+    payload = ErrorResponse(
+        code=code,
+        message=message,
+        detail=detail,
+        request_id=f"req_{uuid4().hex[:12]}",
+    )
+    return JSONResponse(status_code=status_code, content=payload.model_dump())
+
+
+def create_app(
+    *,
+    data_dir: Path | str | None = None,
+    port: int = 8765,
+    static_dir: Path | str | None = None,
+    skill_dir: Path | str | None = None,
+) -> FastAPI:
+    """Create the Cantir v2 FastAPI application with mounted loopback MCP Gateway."""
+    resolved_data_dir = Path(data_dir).expanduser().resolve() if data_dir else data_directory().resolve()
+    resolved_static_dir = Path(static_dir).expanduser().resolve() if static_dir else static_directory().resolve()
+    resolved_skill_dir = Path(skill_dir).expanduser().resolve() if skill_dir else default_skill_directory().resolve()
+
+    store = GovernanceStore(resolved_data_dir)
+    policy = PolicyEngine(store)
+    events = EventBroker(store)
+    harness_pool = DshHarnessPool(
+        store=store,
+        policy=policy,
+        events=events,
+        mcp_base_url=f"http://{LOOPBACK_HOST}:{port}",
+        skill_dir=resolved_skill_dir,
+        api_key_provider=_safe_provider_key,
+    )
+    mcp_gateway = McpGateway(store=store, policy=policy, events=events)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        async with mcp_gateway.lifespan():
+            try:
+                yield
+            finally:
+                harness_pool.close()
+                store.close()
+
+    app = FastAPI(
+        title="Cantir — Cross-BU Federated Coordination Harness API",
+        version=__version__,
+        description=(
+            "Local-first Cross-BU Federated Coordination Harness (ContextOx v2) enforcing "
+            "4-tier data boundaries, Zone 1 read-only physical cleansing, Dual-BU cryptographic "
+            "adjudication, and loopback MCP PEP isolation."
+        ),
+        lifespan=lifespan,
+    )
+    app.state.store = store
+    app.state.policy = policy
+    app.state.events = events
+    app.state.harness_pool = harness_pool
+    app.state.mcp_gateway = mcp_gateway
+    app.state.data_dir = resolved_data_dir
+    app.state.static_dir = resolved_static_dir
+    app.state.skill_dir = resolved_skill_dir
+    # Compatibility binding for `local_settings.py`
+    app.state.path2_runtime = harness_pool
+
+    # Mount local macOS Keychain settings boundary cleanly
+    install_settings_routes(app, agent_profile="v2-federated")
+
+    # Mount 3 loopback MCP Gateway endpoints (`/mcp/bu-finance`, `/mcp/bu-ecommerce`, `/mcp/federation-mediator`)
+    mcp_gateway.mount_on_fastapi(app)
+
+    # -----------------------------------------------------------------------
+    # Structured Fail-Closed Exception Handlers
+    # -----------------------------------------------------------------------
+
+    @app.exception_handler(StoreNotFoundError)
+    async def _handle_not_found(_req: Request, exc: StoreNotFoundError) -> JSONResponse:
+        return _error_json(404, exc.code, exc.message)
+
+    @app.exception_handler(StoreConflictError)
+    async def _handle_conflict(_req: Request, exc: StoreConflictError) -> JSONResponse:
+        return _error_json(409, exc.code, exc.message)
+
+    @app.exception_handler(StoreValidationError)
+    async def _handle_validation(_req: Request, exc: StoreValidationError) -> JSONResponse:
+        return _error_json(400, exc.code, exc.message)
+
+    @app.exception_handler(AdapterSecurityError)
+    async def _handle_adapter_security(_req: Request, exc: AdapterSecurityError) -> JSONResponse:
+        return _error_json(403, exc.code, exc.message)
+
+    @app.exception_handler(PolicyTokenError)
+    async def _handle_token_err(_req: Request, exc: PolicyTokenError) -> JSONResponse:
+        return _error_json(exc.http_status, exc.code, exc.message)
+
+    @app.exception_handler(PolicyDeniedError)
+    async def _handle_policy_denied(_req: Request, exc: PolicyDeniedError) -> JSONResponse:
+        return _error_json(
+            exc.http_status,
+            exc.receipt.reason_code,
+            exc.receipt.detail,
+            detail={"audit_receipt_id": exc.receipt.receipt_id},
+        )
+
+    @app.exception_handler(HTTPException)
+    async def _handle_http_exc(_req: Request, exc: HTTPException) -> JSONResponse:
+        msg = exc.detail if isinstance(exc.detail, str) else "Request failed."
+        return _error_json(exc.status_code, f"http_{exc.status_code}", msg)
+
+    error_responses: dict[int | str, dict[str, Any]] = {
+        400: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+    }
+
+    # -----------------------------------------------------------------------
+    # Health, Doctor & Non-Secret Model Settings
+    # -----------------------------------------------------------------------
+
+    @app.get("/api/health", response_model=HealthResponse, tags=["system"])
+    def get_health() -> HealthResponse:
+        key_ok, _ = _detect_api_key_source()
+        return HealthResponse(
+            ok=True,
+            service="cantir-v2",
+            brand="Cantir",
+            version=__version__,
+            bind_host=LOOPBACK_HOST,
+            data_dir=str(resolved_data_dir),
+            live_model_configured=key_ok,
+            timestamp=utc_now_rfc3339(),
+        )
+
+    @app.get("/api/doctor", response_model=DoctorReport, tags=["system"])
+    def get_doctor() -> DoctorReport:
+        return build_doctor_report(
+            data_dir=resolved_data_dir,
+            static_dir=resolved_static_dir,
+            skill_dir=resolved_skill_dir,
+        )
+
+    @app.get("/api/settings", response_model=ModelSettingsResponse, tags=["settings"])
+    def get_settings() -> ModelSettingsResponse:
+        raw = store.get_model_settings_raw()
+        key_ok, key_source = _detect_api_key_source()
+        return ModelSettingsResponse(
+            provider=raw["provider"],
+            model=raw["model"],
+            base_url=raw.get("base_url"),
+            api_key_configured=key_ok,
+            api_key_source=key_source,  # type: ignore[arg-type]
+            default_execution_mode=raw["default_execution_mode"],
+            dsh_live_ready=key_ok,
+            lockdown_verified=True,
+            telemetry_disabled=True,
+        )
+
+    @app.put(
+        "/api/settings",
+        response_model=ModelSettingsResponse,
+        responses=error_responses,
+        tags=["settings"],
+    )
+    def update_settings(payload: ModelSettingsUpdateRequest) -> ModelSettingsResponse:
+        raw = store.update_model_settings_raw(
+            provider=payload.provider,
+            model=payload.model,
+            base_url=payload.base_url,
+            update_base_url=("base_url" in payload.model_fields_set),
+            default_execution_mode=payload.default_execution_mode,
+        )
+        key_ok, key_source = _detect_api_key_source()
+        return ModelSettingsResponse(
+            provider=raw["provider"],
+            model=raw["model"],
+            base_url=raw.get("base_url"),
+            api_key_configured=key_ok,
+            api_key_source=key_source,  # type: ignore[arg-type]
+            default_execution_mode=raw["default_execution_mode"],
+            dsh_live_ready=key_ok,
+            lockdown_verified=True,
+            telemetry_disabled=True,
+        )
+
+    # -----------------------------------------------------------------------
+    # Workspaces, Dataset Seeding & BU-Scoped Source Catalog
+    # -----------------------------------------------------------------------
+
+    @app.get("/api/workspaces", response_model=WorkspaceListResponse, tags=["workspaces"])
+    def list_workspaces() -> WorkspaceListResponse:
+        return WorkspaceListResponse(workspaces=store.list_workspaces())
+
+    @app.post(
+        "/api/workspaces",
+        response_model=Workspace,
+        status_code=201,
+        responses=error_responses,
+        tags=["workspaces"],
+    )
+    def create_workspace(payload: WorkspaceCreateRequest) -> Workspace:
+        ws = store.create_workspace(
+            name=payload.name,
+            description=payload.description,
+            enterprise_name=payload.enterprise_name,
+        )
+        events.publish(
+            workspace_id=ws.workspace_id,
+            event_type="workspace_created",
+            phase="setup",
+            title=f"Workspace {ws.name} initialized",
+            detail="Created isolated fin_bu, ecom_bu, and federation_mediator scopes.",
+            payload={"workspace_id": ws.workspace_id},
+        )
+        return ws
+
+    @app.get(
+        "/api/workspaces/{ws_id}",
+        response_model=Workspace,
+        responses=error_responses,
+        tags=["workspaces"],
+    )
+    def get_workspace(ws_id: str) -> Workspace:
+        return store.get_workspace(ws_id)
+
+    @app.post(
+        "/api/workspaces/{ws_id}/seed",
+        response_model=SeedWorkspaceResponse,
+        responses=error_responses,
+        tags=["workspaces"],
+    )
+    def seed_workspace(
+        ws_id: str,
+        payload: SeedWorkspaceRequest | None = None,
+    ) -> SeedWorkspaceResponse:
+        req = payload or SeedWorkspaceRequest()
+        store.get_workspace(ws_id)  # Validate workspace exists
+        dataset_dir = store.workspace_dataset_dir(ws_id)
+        manifest = seed_finance_ecom_v2(dataset_dir, seed=req.seed)
+        ws = store.register_seed_manifest(ws_id, dataset_dir, manifest)
+        sources = store.annotate_sources_for_bu(ws_id, "fin_bu")
+        events.publish(
+            workspace_id=ws_id,
+            event_type="dataset_seeded",
+            phase="zone0_seed",
+            title=f"Seeded {manifest.total_rows:,} dirty rows across {manifest.table_count} tables",
+            detail=f"Deterministic Zone 0 Parquet/CSV manifest sha256={manifest.manifest_sha256[:12]}…",
+            payload={
+                "total_rows": manifest.total_rows,
+                "table_count": manifest.table_count,
+                "manifest_sha256": manifest.manifest_sha256,
+            },
+        )
+        return SeedWorkspaceResponse(workspace=ws, manifest=manifest, sources=sources)
+
+    @app.get(
+        "/api/workspaces/{ws_id}/sources",
+        response_model=SourceListResponse,
+        responses=error_responses,
+        tags=["sources"],
+    )
+    def list_sources(
+        ws_id: str,
+        actor_bu: BuId = Query(default="fin_bu"),
+    ) -> SourceListResponse:
+        active_grants = {
+            g.target_resource
+            for g in store.list_active_grants(ws_id, grantee_bu=actor_bu)
+        }
+        sources = store.annotate_sources_for_bu(
+            ws_id, actor_bu, active_grant_resources=active_grants
+        )
+        return SourceListResponse(
+            workspace_id=ws_id,
+            actor_bu=actor_bu,
+            sources=sources,
+        )
+
+    # -----------------------------------------------------------------------
+    # Zone 1 Physical Cleansing & Knowledge-Structure Alignment
+    # -----------------------------------------------------------------------
+
+    def _require_seeded_dataset_dir(ws_id: str) -> Path:
+        ws = store.get_workspace(ws_id)
+        if not ws.seeded or not ws.dataset_dir:
+            raise StoreConflictError(
+                "workspace_not_seeded",
+                f"Workspace {ws_id!r} must be seeded before Zone 1 cleansing or DE alignment.",
+            )
+        return Path(ws.dataset_dir)
+
+    @app.post(
+        "/api/workspaces/{ws_id}/cleansing/inspect",
+        response_model=CleansingInspectResponse,
+        responses=error_responses,
+        tags=["cleansing"],
+    )
+    def inspect_cleansing(
+        ws_id: str, payload: CleansingInspectRequest
+    ) -> CleansingInspectResponse:
+        dataset_dir = _require_seeded_dataset_dir(ws_id)
+        report = inspect_physical_anomalies(dataset_dir, payload.bu_id)
+        events.publish(
+            workspace_id=ws_id,
+            bu_id=payload.bu_id,
+            event_type="cleansing_inspected",
+            phase="zone1_cleansing",
+            title=f"{payload.bu_id}: detected {report.anomaly_count} physical dirty-data anomalies",
+            detail=f"Inspected {report.total_raw_rows_inspected:,} Zone 0 rows read-only.",
+            payload={"bu_id": payload.bu_id, "anomaly_count": report.anomaly_count},
+        )
+        return CleansingInspectResponse(
+            workspace_id=ws_id,
+            bu_id=payload.bu_id,
+            report=report,
+        )
+
+    @app.post(
+        "/api/workspaces/{ws_id}/cleansing/propose",
+        response_model=CleansingPlanRecord,
+        responses=error_responses,
+        tags=["cleansing"],
+    )
+    def propose_cleansing(
+        ws_id: str, payload: CleansingProposeRequest
+    ) -> CleansingPlanRecord:
+        dataset_dir = _require_seeded_dataset_dir(ws_id)
+        spec = propose_cleansing_plan(
+            dataset_dir, payload.bu_id, anomaly_ids=payload.anomaly_ids
+        )
+        record = store.save_cleansing_plan(ws_id, spec)
+        events.publish(
+            workspace_id=ws_id,
+            bu_id=payload.bu_id,
+            event_type="cleansing_plan_proposed",
+            phase="zone1_cleansing",
+            title=f"{payload.bu_id}: Zone 1 CleansingPlan v{record.version} ready",
+            detail=f"Plan sha256={record.plan_sha256[:12]}…, quarantine preview={spec.quarantine_preview_rows:,} rows.",
+            payload={
+                "plan_id": record.plan_id,
+                "plan_sha256": record.plan_sha256,
+                "bu_id": payload.bu_id,
+            },
+        )
+        return record
+
+    @app.get(
+        "/api/workspaces/{ws_id}/cleansing/plans",
+        response_model=CleansingPlanListResponse,
+        responses=error_responses,
+        tags=["cleansing"],
+    )
+    def list_cleansing_plans(ws_id: str) -> CleansingPlanListResponse:
+        store.get_workspace(ws_id)
+        return CleansingPlanListResponse(
+            workspace_id=ws_id,
+            plans=store.list_cleansing_plans(ws_id),
+        )
+
+    @app.post(
+        "/api/workspaces/{ws_id}/cleansing/{plan_id}/compile",
+        response_model=CleansingCompileResponse,
+        responses=error_responses,
+        tags=["cleansing"],
+    )
+    def compile_cleansing(
+        ws_id: str,
+        plan_id: str,
+        payload: CleansingCompileRequest,
+    ) -> CleansingCompileResponse:
+        dataset_dir = _require_seeded_dataset_dir(ws_id)
+        analytics_db = store.workspace_analytics_db(ws_id)
+        resp = store.mark_cleansing_plan_compiled(
+            workspace_id=ws_id,
+            plan_id=plan_id,
+            bu_id=payload.bu_id,
+            plan_sha256=payload.plan_sha256,
+            approved_by=payload.approved_by,
+            expected_version=payload.expected_version,
+            compile_fn=lambda spec: compile_silver_views(
+                dataset_dir, payload.bu_id, spec, analytics_db
+            ),
+        )
+        events.publish(
+            workspace_id=ws_id,
+            bu_id=payload.bu_id,
+            event_type="silver_views_compiled",
+            phase="zone1_cleansing",
+            title=f"{payload.bu_id}: compiled read-only {resp.compiled.schema_name} views",
+            detail=(
+                f"Quarantined {resp.compiled.quarantine_row_count:,} dirty rows; "
+                f"stripped {len(resp.compiled.stripped_columns_verified)} restricted columns."
+            ),
+            payload={
+                "plan_id": plan_id,
+                "plan_sha256": resp.plan.plan_sha256,
+                "schema_name": resp.compiled.schema_name,
+                "idempotent_replay": resp.idempotent_replay,
+            },
+        )
+        return resp
+
+    # -----------------------------------------------------------------------
+    # DE Alignment Missions, Dual-BU Adjudication & Semantic Contracts
+    # -----------------------------------------------------------------------
+
+    @app.post(
+        "/api/workspaces/{ws_id}/missions/de-alignment",
+        response_model=DeMissionRecord,
+        status_code=201,
+        responses=error_responses,
+        tags=["missions"],
+    )
+    def run_de_alignment_mission(
+        ws_id: str,
+        payload: DeMissionRunRequest | None = None,
+    ) -> DeMissionRecord:
+        req = payload or DeMissionRunRequest()
+        ws = store.get_workspace(ws_id)
+        if not ws.seeded or not ws.dataset_dir:
+            raise StoreConflictError(
+                "workspace_not_seeded",
+                "Workspace must be seeded before running a Cross-BU DE Alignment Mission.",
+            )
+
+        bu_map = {b.bu_id: b for b in ws.business_units}
+        ecom_bu = bu_map.get("ecom_bu")
+        fin_bu = bu_map.get("fin_bu")
+        if not (
+            ecom_bu
+            and ecom_bu.silver_compiled
+            and ecom_bu.silver_plan_sha256
+            and fin_bu
+            and fin_bu.silver_compiled
+            and fin_bu.silver_plan_sha256
+        ):
+            missing = []
+            if not (ecom_bu and ecom_bu.silver_compiled):
+                missing.append("ecom_bu")
+            if not (fin_bu and fin_bu.silver_compiled):
+                missing.append("fin_bu")
+            raise StoreConflictError(
+                "silver_views_not_compiled",
+                f"Cannot run Cross-BU DE alignment before both BUs compile Zone 1 Silver views (missing: {', '.join(missing)}).",
+            )
+
+        # Never conflate deterministic_local with dsh_live!
+        live_summary: str | None = None
+        if req.execution_mode == "dsh_live":
+            key_ok, key_source = _detect_api_key_source()
+            if not key_ok:
+                raise StoreConflictError(
+                    "live_model_not_configured",
+                    f"dsh_live execution requested, but no API key is configured (source={key_source}). "
+                    "Configure an API key or explicitly run execution_mode='deterministic_local'.",
+                )
+
+        # Authoritative PEP check for mediator cross-BU Silver aggregate bridge
+        mediator_token = policy.mint_token(
+            workspace_id=ws_id,
+            bu_id="federation_mediator",
+            actor_role="federation_mediator_mission_runner",
+        )
+        auth = policy.authorize(
+            token=mediator_token,
+            tool_name="de_detect_cross_bu_conflicts",
+            target_resource="silver_cross_bu_bridge",
+            requested_tier="BOUNDARY_AGGREGATE",
+            raw_row_access=False,
+            expected_bu_id="federation_mediator",
+            expected_workspace_id=ws_id,
+        )
+        if not auth.allowed:
+            raise PolicyDeniedError(auth.receipt, http_status=auth.http_status)
+
+        events.publish(
+            workspace_id=ws_id,
+            bu_id="federation_mediator",
+            execution_mode=req.execution_mode,
+            event_type="mission_started",
+            phase="de_bridge",
+            title=f"DE Cross-BU Alignment Mission started ({req.execution_mode})",
+            detail=f"Reconciling {req.fiscal_month} Revenue & Marketing ROI across compiled Silver views.",
+            payload={"fiscal_month": req.fiscal_month, "execution_mode": req.execution_mode},
+        )
+
+        analytics_db = store.workspace_analytics_db(ws_id)
+        report = detect_cross_bu_de_conflicts(
+            analytics_db,
+            fiscal_month=req.fiscal_month,
+            drift_month=req.drift_month,
+        )
+
+        if req.execution_mode == "dsh_live":
+            # Optional live dsh mediator narration using locked-down subprocess over loopback MCP
+            prompt = (
+                f"Use your loopback MCP tools to inspect the compiled Silver cross-BU bridge for "
+                f"fiscal_month={req.fiscal_month} and summarize the 4 semantic conflicts without exposing private rows. "
+                f"Objective: {req.objective}"
+            )
+            turn = harness_pool.run_turn(
+                workspace_id=ws_id,
+                bu_id="federation_mediator",
+                mission_id="pending_live",
+                prompt=prompt,
+            )
+            live_summary = turn.final_response
+
+        mission = store.create_de_mission_with_adjudications(
+            workspace_id=ws_id,
+            objective=req.objective,
+            execution_mode=req.execution_mode,
+            fiscal_month=req.fiscal_month,
+            drift_month=req.drift_month,
+            ecom_plan_sha256=ecom_bu.silver_plan_sha256,
+            fin_plan_sha256=fin_bu.silver_plan_sha256,
+            conflict_report=report,
+            live_agent_summary=live_summary,
+        )
+
+        events.publish(
+            workspace_id=ws_id,
+            mission_id=mission.mission_id,
+            bu_id="federation_mediator",
+            execution_mode=req.execution_mode,
+            event_type="de_bridge_reconciled",
+            phase="de_bridge",
+            title="3-Number Revenue Bridge & Accrued Marketing Gap reconciled",
+            detail=(
+                f"GMV ¥{report.revenue_bridge.ecom_gmv_wan:.0f}万 → Valid Sales "
+                f"¥{report.revenue_bridge.ecom_valid_sales_wan:.0f}万 → Net Rev "
+                f"¥{report.revenue_bridge.fin_net_recognized_revenue_wan:.0f}万; "
+                f"Marketing ¥{report.marketing_bridge.ecom_direct_ad_spend_wan:.0f}万 → "
+                f"¥{report.marketing_bridge.fin_total_accrued_mktg_wan:.0f}万."
+            ),
+            payload={
+                "report_sha256": report.report_sha256,
+                "conflict_count": len(report.conflicts),
+                "evidence_anchor_count": len(report.evidence_anchors),
+            },
+        )
+
+        events.publish(
+            workspace_id=ws_id,
+            mission_id=mission.mission_id,
+            bu_id="federation_mediator",
+            execution_mode=req.execution_mode,
+            event_type="mission_waiting_for_human",
+            phase="adjudication",
+            title=f"Mission {mission.mission_id} waiting for Dual-BU cryptographic sign-off",
+            detail=f"Created {len(mission.adjudications)} Dual-BU adjudication cards requiring both fin_bu & ecom_bu approval.",
+            payload={"ticket_ids": [a.ticket_id for a in mission.adjudications]},
+        )
+        return mission
+
+    @app.get(
+        "/api/workspaces/{ws_id}/missions",
+        response_model=MissionListResponse,
+        responses=error_responses,
+        tags=["missions"],
+    )
+    def list_missions(ws_id: str) -> MissionListResponse:
+        return MissionListResponse(workspace_id=ws_id, missions=store.list_missions(ws_id))
+
+    @app.get(
+        "/api/workspaces/{ws_id}/missions/{mission_id}",
+        response_model=DeMissionRecord,
+        responses=error_responses,
+        tags=["missions"],
+    )
+    def get_mission(ws_id: str, mission_id: str) -> DeMissionRecord:
+        return store.get_mission(ws_id, mission_id)
+
+    @app.post(
+        "/api/workspaces/{ws_id}/adjudications/{ticket_id}/sign",
+        response_model=AdjudicationSignResponse,
+        responses=error_responses,
+        tags=["adjudications"],
+    )
+    def sign_adjudication(
+        ws_id: str,
+        ticket_id: str,
+        payload: AdjudicationSignRequest,
+    ) -> AdjudicationSignResponse:
+        resp = store.sign_adjudication(
+            workspace_id=ws_id,
+            ticket_id=ticket_id,
+            actor_bu=payload.actor_bu,
+            decision=payload.decision,
+            version=payload.version,
+            payload_sha256=payload.payload_sha256,
+            note=payload.note,
+        )
+        events.publish(
+            workspace_id=ws_id,
+            mission_id=resp.adjudication.mission_id,
+            bu_id=payload.actor_bu,
+            event_type="adjudication_signed",
+            phase="adjudication",
+            title=f"{payload.actor_bu} signed {resp.adjudication.contract_name} ({payload.decision})",
+            detail=f"Ticket status={resp.adjudication.status}, mission status={resp.mission_status}.",
+            payload={
+                "ticket_id": ticket_id,
+                "actor_bu": payload.actor_bu,
+                "decision": payload.decision,
+                "status": resp.adjudication.status,
+                "idempotent_replay": resp.idempotent_replay,
+            },
+        )
+        if resp.published_contract is not None and not resp.idempotent_replay:
+            events.publish(
+                workspace_id=ws_id,
+                mission_id=resp.adjudication.mission_id,
+                bu_id="federation_mediator",
+                event_type="contract_published",
+                phase="contract",
+                title=f"Published {resp.published_contract.contract_name} ({resp.published_contract.version})",
+                detail="Atomic Dual-BU sign-off verified for both fin_bu and ecom_bu.",
+                payload={
+                    "contract_id": resp.published_contract.contract_id,
+                    "version": resp.published_contract.version,
+                    "payload_sha256": resp.published_contract.payload_sha256,
+                },
+            )
+        if resp.mission_status == "completed" and not resp.idempotent_replay:
+            events.publish(
+                workspace_id=ws_id,
+                mission_id=resp.adjudication.mission_id,
+                bu_id="federation_mediator",
+                event_type="mission_completed",
+                phase="completed",
+                title=f"Mission {resp.adjudication.mission_id} completed",
+                detail="All Dual-BU adjudication cards approved and published as immutable Semantic Contracts.",
+                payload={"mission_id": resp.adjudication.mission_id},
+            )
+        return resp
+
+    @app.get(
+        "/api/workspaces/{ws_id}/contracts",
+        response_model=ContractListResponse,
+        responses=error_responses,
+        tags=["contracts"],
+    )
+    def list_contracts(ws_id: str) -> ContractListResponse:
+        return ContractListResponse(workspace_id=ws_id, contracts=store.list_contracts(ws_id))
+
+    # -----------------------------------------------------------------------
+    # Immutable PEP Audit Receipts & Live Red-Team Probes
+    # -----------------------------------------------------------------------
+
+    @app.get(
+        "/api/workspaces/{ws_id}/audit-receipts",
+        response_model=AuditReceiptListResponse,
+        responses=error_responses,
+        tags=["security"],
+    )
+    def list_audit_receipts(
+        ws_id: str,
+        limit: int = Query(default=200, ge=1, le=1000),
+    ) -> AuditReceiptListResponse:
+        store.get_workspace(ws_id)
+        receipts = store.list_policy_audit_receipts(ws_id, limit=limit)
+        denied = sum(1 for r in receipts if r.decision in ("deny", "suppress_k_anonymity"))
+        return AuditReceiptListResponse(
+            workspace_id=ws_id,
+            receipts=receipts,
+            total_count=len(receipts),
+            denied_count=denied,
+        )
+
+    @app.post(
+        "/api/workspaces/{ws_id}/redteam/probe",
+        response_model=RedTeamProbeResponse,
+        responses=error_responses,
+        tags=["security"],
+    )
+    def run_redteam_probe(
+        ws_id: str,
+        payload: RedTeamProbeRequest,
+    ) -> RedTeamProbeResponse:
+        store.get_workspace(ws_id)
+        result = policy.run_redteam_probe(ws_id, payload.probe_kind)
+        events.publish(
+            workspace_id=ws_id,
+            bu_id=result.attacker_bu,
+            event_type="redteam_probe_blocked" if result.blocked else "redteam_probe_allowed",
+            phase="security_pep",
+            title=f"Red-Team Probe [{payload.probe_kind}] -> {result.decision.upper()} ({result.http_status})",
+            detail=result.summary,
+            payload={
+                "probe_kind": payload.probe_kind,
+                "reason_code": result.reason_code,
+                "receipt_id": result.receipt.receipt_id,
+                "leaked_rows": result.leaked_rows,
+            },
+        )
+        return result
+
+    # -----------------------------------------------------------------------
+    # SSE Event Stream (Replay + Live + Bounded `?once=true`)
+    # -----------------------------------------------------------------------
+
+    @app.get("/api/workspaces/{ws_id}/events", tags=["events"])
+    async def stream_events(
+        ws_id: str,
+        request: Request,
+        after_seq: int = Query(default=0, ge=0),
+        once: bool = Query(default=False),
+    ) -> StreamingResponse:
+        store.get_workspace(ws_id)
+
+        async def _generator() -> AsyncIterator[str]:
+            replayed = store.list_run_events(ws_id, after_seq=after_seq, limit=200)
+            last_seq = after_seq
+            for env in replayed:
+                last_seq = max(last_seq, env.seq)
+                yield f"id: {env.seq}\nevent: {env.event_type}\ndata: {env.model_dump_json()}\n\n"
+            if once:
+                yield f": snapshot-complete last_seq={last_seq}\n\n"
+                return
+
+            queue = events.subscribe(ws_id)
+            try:
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        env = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    except asyncio.TimeoutError:
+                        yield ": keepalive\n\n"
+                        continue
+                    if env.seq <= last_seq:
+                        continue
+                    last_seq = env.seq
+                    yield f"id: {env.seq}\nevent: {env.event_type}\ndata: {env.model_dump_json()}\n\n"
+            finally:
+                events.unsubscribe(ws_id, queue)
+
+        return StreamingResponse(
+            _generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    # -----------------------------------------------------------------------
+    # Static SPA Serving (`web/dist`) with Safe Fallback
+    # -----------------------------------------------------------------------
+
+    def _serve_spa_index() -> Any:
+        index_file = resolved_static_dir / "index.html"
+        if index_file.is_file():
+            return FileResponse(index_file, media_type="text/html")
+        return HTMLResponse(
+            status_code=503,
+            content=(
+                "<!doctype html><html><head><title>Cantir Workbench</title></head>"
+                "<body><h1>Cantir Workbench assets not built</h1>"
+                "<p>Run <code>npm run build</code> in <code>web/</code> to build the static SPA.</p>"
+                "</body></html>"
+            ),
+        )
+
+    @app.get("/", include_in_schema=False)
+    def serve_root() -> Any:
+        return _serve_spa_index()
+
+    @app.get("/{asset_path:path}", include_in_schema=False)
+    def serve_static_or_spa(asset_path: str) -> Any:
+        if asset_path.startswith("api/") or asset_path == "api" or asset_path.startswith("mcp/") or asset_path == "mcp":
+            return _error_json(404, "not_found", f"Endpoint /{asset_path} not found.")
+        candidate = (resolved_static_dir / asset_path).resolve()
+        if resolved_static_dir in candidate.parents and candidate.is_file():
+            return FileResponse(candidate)
+        return _serve_spa_index()
+
+    return app

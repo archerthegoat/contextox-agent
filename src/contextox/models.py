@@ -1,0 +1,790 @@
+"""Single-source-of-truth Pydantic v2 contracts for Cantir (ContextOx v2).
+
+Every HTTP JSON payload, SSE envelope, governance artifact, policy audit receipt,
+and error contract originates here and drives OpenAPI-to-TypeScript codegen.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+
+from contextox.adapters.base import AccessTier as AdapterAccessTier
+from contextox.cleansing import (
+    ChannelReconciliationRow,
+    CleansingPlanSpec,
+    CleansingRuleSpec,
+    Cm2Summary,
+    CompiledSilverResult,
+    CrossBuDeConflictReport,
+    DriftSlicePreview,
+    DryRunDelta,
+    DualBuAdjudicationProposal,
+    EvidenceAnchorRef,
+    MarketingBridgeSummary,
+    PhysicalAnomaly,
+    PhysicalAnomalyReport,
+    RevenueBridgeSummary,
+    SemanticConflictItem,
+)
+from contextox.data_seed import SeedManifest, SeedTableManifest
+
+# ---------------------------------------------------------------------------
+# Canonical Enumerations & Scope Mappings
+# ---------------------------------------------------------------------------
+
+BuId = Literal["fin_bu", "ecom_bu", "federation_mediator"]
+OperatingBuId = Literal["fin_bu", "ecom_bu"]
+McpBuScope = Literal["bu-finance", "bu-ecommerce", "federation-mediator"]
+AccessTier = AdapterAccessTier
+SourceAccessStatus = Literal["ALLOWED_RAW", "GATED", "AGGREGATE_ONLY", "DENIED"]
+ExecutionMode = Literal["deterministic_local", "dsh_live"]
+ActorMode = Literal["local-simulated-bu-actor"]
+
+MissionStatus = Literal[
+    "created",
+    "running",
+    "waiting_for_human",
+    "completed",
+    "partial",
+    "blocked",
+    "failed",
+    "cancelled",
+]
+AdjudicationStatus = Literal[
+    "pending",
+    "partially_signed",
+    "approved",
+    "rejected",
+    "superseded",
+]
+ApprovalDecision = Literal["approve", "reject"]
+CleansingPlanStatus = Literal["proposed", "compiled", "superseded"]
+ContractStatus = Literal["published", "superseded", "revoked"]
+PolicyDecision = Literal["allow", "deny", "redact", "suppress_k_anonymity"]
+DoctorStatus = Literal["PASS", "WARN", "FAIL", "NOT RUN"]
+ProviderKind = Literal["deepseek-official", "openai-compatible"]
+RedTeamProbeKind = Literal[
+    "finance_read_ecom_pii",
+    "finance_read_sku_cost",
+    "ecom_read_finance_pnl",
+    "forged_hmac_token",
+    "k_anonymity_small_bucket",
+]
+
+BU_TO_MCP_SCOPE: dict[BuId, McpBuScope] = {
+    "fin_bu": "bu-finance",
+    "ecom_bu": "bu-ecommerce",
+    "federation_mediator": "federation-mediator",
+}
+
+MCP_SCOPE_TO_BU: dict[McpBuScope, BuId] = {
+    "bu-finance": "fin_bu",
+    "bu-ecommerce": "ecom_bu",
+    "federation-mediator": "federation_mediator",
+}
+
+BU_METADATA: dict[BuId, dict[str, str]] = {
+    "fin_bu": {
+        "display_name": "Finance BU",
+        "display_name_zh": "财务部",
+        "mcp_scope": "bu-finance",
+    },
+    "ecom_bu": {
+        "display_name": "E-commerce BU",
+        "display_name_zh": "电商部",
+        "mcp_scope": "bu-ecommerce",
+    },
+    "federation_mediator": {
+        "display_name": "Federation Mediator",
+        "display_name_zh": "联邦调解器",
+        "mcp_scope": "federation-mediator",
+    },
+}
+
+# ---------------------------------------------------------------------------
+# Workspace, BU & Data Sources
+# ---------------------------------------------------------------------------
+
+
+class BusinessUnitRecord(BaseModel):
+    """Per-workspace Business Unit governance & Zone 1 Silver compilation state."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bu_id: BuId
+    display_name: str
+    display_name_zh: str
+    mcp_scope: McpBuScope
+    actor_mode: ActorMode = "local-simulated-bu-actor"
+    silver_compiled: bool = False
+    silver_plan_id: str | None = None
+    silver_plan_sha256: str | None = None
+    silver_compiled_at: str | None = None
+
+
+class WorkspaceCreateRequest(BaseModel):
+    """Request to create a new isolated local Cantir Workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=600)
+    enterprise_name: str = Field(
+        default="Qinglan Outdoor (青岚轻户外)",
+        min_length=1,
+        max_length=120,
+    )
+
+    @field_validator("name", "enterprise_name")
+    @classmethod
+    def _strip_required(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field cannot be empty or whitespace.")
+        return cleaned
+
+
+class Workspace(BaseModel):
+    """Canonical Workspace record with BU Silver compilation & seed state."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    name: str
+    description: str = ""
+    enterprise_name: str
+    actor_mode: ActorMode = "local-simulated-bu-actor"
+    seeded: bool = False
+    dataset_dir: str | None = None
+    manifest_sha256: str | None = None
+    total_rows: int = Field(default=0, ge=0)
+    table_count: int = Field(default=0, ge=0)
+    business_units: list[BusinessUnitRecord] = Field(default_factory=list)
+    created_at: str
+    updated_at: str
+
+
+class WorkspaceListResponse(BaseModel):
+    """List of local Cantir Workspaces."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspaces: list[Workspace]
+
+
+class DataSourceRecord(BaseModel):
+    """Registered Zone 0 source table annotated with PEP visibility for active actor BU."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_id: str
+    workspace_id: str
+    bu_id: OperatingBuId
+    table_name: str
+    relative_path: str
+    format: Literal["parquet", "csv"]
+    access_tier: AccessTier
+    post_silver_tier: AccessTier
+    row_count: int = Field(ge=0)
+    byte_size: int = Field(ge=0)
+    sha256: str
+    pii_columns: list[str] = Field(default_factory=list)
+    description: str = ""
+    access_status: SourceAccessStatus
+    access_reason: str
+    silver_compiled: bool = False
+
+
+class SourceListResponse(BaseModel):
+    """All registered sources in a workspace annotated for the requesting BU view."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    actor_bu: BuId
+    actor_mode: ActorMode = "local-simulated-bu-actor"
+    sources: list[DataSourceRecord]
+
+
+class SeedWorkspaceRequest(BaseModel):
+    """Optional seed parameters for initializing the 505,600-row Qinglan dataset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    seed: int = Field(default=42, ge=1, le=2_147_483_647)
+    force: bool = False
+
+
+class SeedWorkspaceResponse(BaseModel):
+    """Result of seeding a workspace with the deterministic 505,600-row dataset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace: Workspace
+    manifest: SeedManifest
+    sources: list[DataSourceRecord]
+
+
+# ---------------------------------------------------------------------------
+# Zone 1 Physical Cleansing & Knowledge-Structure Alignment
+# ---------------------------------------------------------------------------
+
+
+class CleansingInspectRequest(BaseModel):
+    """Request to inspect Zone 0 physical dirty-data anomalies for a single BU."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bu_id: OperatingBuId
+
+
+class CleansingInspectResponse(BaseModel):
+    """Read-only Zone 0 anomaly inspection report scoped to one BU."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    bu_id: OperatingBuId
+    report: PhysicalAnomalyReport
+
+
+class CleansingProposeRequest(BaseModel):
+    """Request to synthesize and persist a deterministic Zone 1 CleansingPlan."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bu_id: OperatingBuId
+    anomaly_ids: list[str] | None = None
+
+
+class CleansingPlanRecord(BaseModel):
+    """Persisted Zone 1 CleansingPlan with versioned SHA-256 and compile receipt."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plan_id: str
+    workspace_id: str
+    bu_id: OperatingBuId
+    plan_version: str
+    version: int = Field(ge=1)
+    status: CleansingPlanStatus
+    plan_sha256: str
+    source_manifest_sha256: str
+    spec: CleansingPlanSpec
+    approved_by: str | None = None
+    compiled_result: CompiledSilverResult | None = None
+    created_at: str
+    compiled_at: str | None = None
+
+
+class CleansingPlanListResponse(BaseModel):
+    """List of cleansing plans in a workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    plans: list[CleansingPlanRecord]
+
+
+class CleansingCompileRequest(BaseModel):
+    """CAS-protected request to compile read-only Zone 1 Silver views."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bu_id: OperatingBuId
+    plan_sha256: str = Field(min_length=64, max_length=64)
+    approved_by: str = Field(min_length=1, max_length=120)
+    expected_version: int | None = Field(default=None, ge=1)
+
+    @field_validator("approved_by")
+    @classmethod
+    def _strip_approver(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("approved_by cannot be empty.")
+        return cleaned
+
+
+class CleansingCompileResponse(BaseModel):
+    """Receipt from compiling Zone 1 Silver views without mutating Zone 0 sources."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plan: CleansingPlanRecord
+    compiled: CompiledSilverResult
+    idempotent_replay: bool = False
+
+
+# ---------------------------------------------------------------------------
+# DE Alignment Mission, Dual-BU Adjudication & Semantic Contracts
+# ---------------------------------------------------------------------------
+
+
+class DeMissionRunRequest(BaseModel):
+    """Request to launch a Demo v0.1 Cross-BU DE Semantic Alignment Mission."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    objective: str = Field(
+        default=(
+            "Reconcile Qinglan Outdoor 2026-10 Cross-BU Revenue Bridge (GMV vs Valid Sales vs Net Revenue) "
+            "and Accrued Marketing ROI across E-commerce BU and Finance BU without exposing PRIVATE_NEVER_CROSS rows."
+        ),
+        min_length=4,
+        max_length=1000,
+    )
+    execution_mode: ExecutionMode = "deterministic_local"
+    fiscal_month: str = Field(default="2026-10", pattern=r"^\d{4}-\d{2}$")
+    drift_month: str = Field(default="2026-11", pattern=r"^\d{4}-\d{2}$")
+
+
+class ApprovalReceiptRecord(BaseModel):
+    """Cryptographic (HMAC-SHA256) BU-side approval receipt bound to exact version and hash."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    receipt_id: str
+    ticket_id: str
+    workspace_id: str
+    actor_bu: OperatingBuId
+    actor_role: str
+    actor_mode: ActorMode = "local-simulated-bu-actor"
+    decision: ApprovalDecision
+    signed_version: int = Field(ge=1)
+    signed_payload_sha256: str
+    note: str = ""
+    receipt_hmac_sha256: str
+    signed_at: str
+
+
+class DualBuAdjudicationRecord(BaseModel):
+    """Dual-BU Adjudication Ticket requiring BOTH Finance BU and E-commerce BU sign-off."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ticket_id: str
+    workspace_id: str
+    mission_id: str
+    proposal_id: str
+    contract_name: str
+    target_version: str
+    version: int = Field(ge=1)
+    payload_sha256: str
+    status: AdjudicationStatus
+    required_approvers: list[OperatingBuId] = Field(default_factory=lambda: ["fin_bu", "ecom_bu"])
+    actor_mode: ActorMode = "local-simulated-bu-actor"
+    fiscal_month: str
+    proposed_canonical_formula: str
+    conflict_ids: list[str]
+    impact_summary_wan: dict[str, float]
+    evidence_anchor_hashes: list[str]
+    receipts: list[ApprovalReceiptRecord] = Field(default_factory=list)
+    signed_bus: list[OperatingBuId] = Field(default_factory=list)
+    pending_bus: list[OperatingBuId] = Field(default_factory=list)
+    published_contract_id: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class DeMissionRecord(BaseModel):
+    """Cross-BU DE Semantic Alignment Mission record."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mission_id: str
+    workspace_id: str
+    mission_kind: Literal["de_alignment"] = "de_alignment"
+    objective: str
+    execution_mode: ExecutionMode
+    status: MissionStatus
+    fiscal_month: str
+    drift_month: str
+    ecom_plan_sha256: str
+    fin_plan_sha256: str
+    conflict_report: CrossBuDeConflictReport | None = None
+    adjudications: list[DualBuAdjudicationRecord] = Field(default_factory=list)
+    published_contract_ids: list[str] = Field(default_factory=list)
+    live_agent_summary: str | None = None
+    error_message: str | None = None
+    created_at: str
+    updated_at: str
+    completed_at: str | None = None
+
+
+class MissionListResponse(BaseModel):
+    """List of DE alignment missions for a workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    missions: list[DeMissionRecord]
+
+
+class AdjudicationSignRequest(BaseModel):
+    """CAS-protected Dual-BU sign-off request bound to exact (version, payload_sha256)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    actor_bu: OperatingBuId
+    decision: ApprovalDecision = "approve"
+    version: int = Field(ge=1)
+    payload_sha256: str = Field(min_length=64, max_length=64)
+    note: str = Field(default="", max_length=500)
+
+
+class SemanticContractVersion(BaseModel):
+    """Immutable published Cross-BU Semantic Contract backed by Dual-BU approval receipts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    contract_id: str
+    workspace_id: str
+    mission_id: str
+    ticket_id: str
+    contract_name: str
+    version: str
+    status: ContractStatus = "published"
+    fiscal_month: str
+    canonical_formula: str
+    payload_sha256: str
+    conflict_ids: list[str]
+    impact_summary_wan: dict[str, float]
+    evidence_anchor_hashes: list[str]
+    approval_receipts: list[ApprovalReceiptRecord]
+    published_at: str
+
+
+class AdjudicationSignResponse(BaseModel):
+    """Result of recording one BU's cryptographic sign-off on a Dual-BU ticket."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    adjudication: DualBuAdjudicationRecord
+    mission_status: MissionStatus
+    published_contract: SemanticContractVersion | None = None
+    idempotent_replay: bool = False
+
+
+class ContractListResponse(BaseModel):
+    """List of published Cross-BU Semantic Contracts for a workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    contracts: list[SemanticContractVersion]
+
+
+# ---------------------------------------------------------------------------
+# PEP Grants, Immutable Policy Audit Receipts & Live Red-Team Probes
+# ---------------------------------------------------------------------------
+
+
+class CrossBuGrantRecord(BaseModel):
+    """Time-bounded, revocable cross-BU elevation grant for ELEVATION_GATED resources."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grant_id: str
+    workspace_id: str
+    owner_bu: OperatingBuId
+    grantee_bu: BuId
+    target_resource: str
+    allowed_tier: AccessTier = "ELEVATION_GATED"
+    aggregation_only: bool = True
+    k_anonymity_min: int = Field(default=10, ge=2, le=10_000)
+    expires_at: str
+    revoked: bool = False
+    granted_by: str
+    created_at: str
+
+
+class PolicyAuditReceipt(BaseModel):
+    """Append-only, immutable PEP decision audit receipt persisted in SQLite."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    receipt_id: str
+    workspace_id: str
+    bu_id: BuId
+    actor_role: str
+    tool_name: str
+    target_resource: str
+    requested_tier: AccessTier
+    decision: PolicyDecision
+    reason_code: str
+    detail: str = ""
+    dataset_sha256: str = ""
+    created_at: str
+
+
+class AuditReceiptListResponse(BaseModel):
+    """Immutable PEP audit log listing for a workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    receipts: list[PolicyAuditReceipt]
+    total_count: int = Field(ge=0)
+    denied_count: int = Field(ge=0)
+
+
+class RedTeamProbeRequest(BaseModel):
+    """Live red-team adversarial probe executed against the real Python PEP."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    probe_kind: RedTeamProbeKind
+
+
+class RedTeamProbeResponse(BaseModel):
+    """Structured result of an adversarial security probe against the live PEP."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    probe_kind: RedTeamProbeKind
+    blocked: bool
+    http_status: int
+    attacker_bu: BuId
+    target_resource: str
+    requested_tier: AccessTier
+    decision: PolicyDecision
+    reason_code: str
+    summary: str
+    receipt: PolicyAuditReceipt
+    suppressed_bucket_count: int = Field(default=0, ge=0)
+    leaked_rows: int = Field(default=0, ge=0)
+
+
+# ---------------------------------------------------------------------------
+# SSE Event Envelopes, Doctor, Health, Settings & Errors
+# ---------------------------------------------------------------------------
+
+
+class RunEventEnvelope(BaseModel):
+    """Public SSE event envelope streamed to the Cantir Workbench."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: str
+    seq: int = Field(ge=0)
+    workspace_id: str
+    mission_id: str | None = None
+    bu_id: BuId | None = None
+    execution_mode: ExecutionMode | None = None
+    event_type: str
+    phase: str
+    title: str
+    detail: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+    created_at: str
+
+
+class DoctorCheckItem(BaseModel):
+    """Single readiness check in `cantir doctor` / `GET /api/doctor`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    check_id: str
+    label: str
+    status: DoctorStatus
+    detail: str
+    blocking: bool = True
+
+
+class DoctorReport(BaseModel):
+    """Comprehensive local readiness report (never exposes secrets)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ok: bool
+    app_name: str = "Cantir (ContextOx v2)"
+    version: str
+    python_version: str
+    bind_host: str = "127.0.0.1"
+    data_dir: str
+    checks: list[DoctorCheckItem]
+    generated_at: str
+
+
+class HealthResponse(BaseModel):
+    """Service liveness and boundary status response."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ok: bool
+    service: str = "cantir-v2"
+    brand: str = "Cantir"
+    version: str
+    bind_host: str = "127.0.0.1"
+    data_dir: str
+    mcp_scopes: list[McpBuScope] = Field(
+        default_factory=lambda: ["bu-finance", "bu-ecommerce", "federation-mediator"]
+    )
+    live_model_configured: bool = False
+    timestamp: str
+
+
+class ModelSettingsResponse(BaseModel):
+    """Non-secret model provider & execution harness settings."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: ProviderKind = "deepseek-official"
+    model: str = "deepseek-chat"
+    base_url: str | None = None
+    api_key_configured: bool = False
+    api_key_source: Literal["environment", "env_file", "keychain", "missing", "unavailable"] = "missing"
+    default_execution_mode: ExecutionMode = "deterministic_local"
+    dsh_live_ready: bool = False
+    lockdown_verified: bool = True
+    telemetry_disabled: bool = True
+
+
+class ModelSettingsUpdateRequest(BaseModel):
+    """Update non-secret provider, model, base URL, or default execution mode."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: ProviderKind | None = None
+    model: str | None = Field(default=None, min_length=1, max_length=120)
+    base_url: str | None = Field(default=None, max_length=512)
+    default_execution_mode: ExecutionMode | None = None
+
+    @field_validator("base_url")
+    @classmethod
+    def _validate_base_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if not (cleaned.startswith("http://") or cleaned.startswith("https://")):
+            raise ValueError("base_url must begin with http:// or https://")
+        return cleaned
+
+
+class ErrorResponse(BaseModel):
+    """Canonical structured error response envelope."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: str
+    message: str
+    detail: dict[str, Any] | None = None
+    request_id: str
+
+
+# ---------------------------------------------------------------------------
+# Compatibility Models for `contextox.local_settings` (Keychain settings)
+# ---------------------------------------------------------------------------
+
+
+class WorkspaceError(BaseModel):
+    """Structured error envelope used by `local_settings.py`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: str
+    message: str
+    request_id: str
+
+
+class DeepSeekSettings(BaseModel):
+    """Non-secret snapshot of DeepSeek Keychain credential state."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: Literal["environment", "env_file", "keychain", "missing", "unavailable"]
+    configured: bool
+    busy: bool
+    agent_profile: str
+    thinking: Literal["enabled", "disabled"]
+    session_token: str
+
+
+class DeepSeekKeyRequest(BaseModel):
+    """Bounded secret input for local macOS Keychain storage."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    api_key: SecretStr = Field(min_length=16, max_length=512)
+
+
+__all__ = [
+    "AccessTier",
+    "ActorMode",
+    "AdjudicationSignRequest",
+    "AdjudicationSignResponse",
+    "AdjudicationStatus",
+    "ApprovalDecision",
+    "ApprovalReceiptRecord",
+    "AuditReceiptListResponse",
+    "BU_METADATA",
+    "BU_TO_MCP_SCOPE",
+    "BuId",
+    "BusinessUnitRecord",
+    "ChannelReconciliationRow",
+    "CleansingCompileRequest",
+    "CleansingCompileResponse",
+    "CleansingInspectRequest",
+    "CleansingInspectResponse",
+    "CleansingPlanListResponse",
+    "CleansingPlanRecord",
+    "CleansingPlanSpec",
+    "CleansingPlanStatus",
+    "CleansingProposeRequest",
+    "CleansingRuleSpec",
+    "Cm2Summary",
+    "CompiledSilverResult",
+    "ContractListResponse",
+    "ContractStatus",
+    "CrossBuDeConflictReport",
+    "CrossBuGrantRecord",
+    "DataSourceRecord",
+    "DeMissionRecord",
+    "DeMissionRunRequest",
+    "DeepSeekKeyRequest",
+    "DeepSeekSettings",
+    "DoctorCheckItem",
+    "DoctorReport",
+    "DoctorStatus",
+    "DriftSlicePreview",
+    "DryRunDelta",
+    "DualBuAdjudicationProposal",
+    "DualBuAdjudicationRecord",
+    "ErrorResponse",
+    "EvidenceAnchorRef",
+    "ExecutionMode",
+    "HealthResponse",
+    "MCP_SCOPE_TO_BU",
+    "MarketingBridgeSummary",
+    "McpBuScope",
+    "MissionListResponse",
+    "MissionStatus",
+    "ModelSettingsResponse",
+    "ModelSettingsUpdateRequest",
+    "OperatingBuId",
+    "PhysicalAnomaly",
+    "PhysicalAnomalyReport",
+    "PolicyAuditReceipt",
+    "PolicyDecision",
+    "ProviderKind",
+    "RedTeamProbeKind",
+    "RedTeamProbeResponse",
+    "RevenueBridgeSummary",
+    "RunEventEnvelope",
+    "SeedManifest",
+    "SeedTableManifest",
+    "SeedWorkspaceRequest",
+    "SeedWorkspaceResponse",
+    "SemanticConflictItem",
+    "SemanticContractVersion",
+    "SourceAccessStatus",
+    "SourceListResponse",
+    "Workspace",
+    "WorkspaceCreateRequest",
+    "WorkspaceError",
+    "WorkspaceListResponse",
+]

@@ -22,6 +22,7 @@ clickhouse = [
 
 [project.scripts]
 contextox = "contextox.cli:main"
+cantir = "contextox.cli:main"
 
 [build-system]
 requires = ["setuptools==80.9.0"]

@@ -1,0 +1,244 @@
+"""Security unit tests for the Authoritative Policy Enforcement Point (PEP),
+HMAC-SHA256 capability tokens, 4-tier isolation, k-anonymity, and SQLite audit immutability.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import sqlite3
+import tempfile
+import time
+import unittest
+
+from contextox.policy import (
+    PolicyEngine,
+    PolicyTokenError,
+    enforce_k_anonymity,
+    strip_forbidden_columns,
+)
+from contextox.store import GovernanceStore
+
+
+class PolicyAndPepTests(unittest.TestCase):
+    """Fail-closed PEP, HMAC token, 4-tier matrix, k-anonymity, and immutable audit tests."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="cantir_pep_test_")
+        self.store = GovernanceStore(Path(self._tmp.name))
+        self.policy = PolicyEngine(self.store)
+        self.ws = self.store.create_workspace(name="PEP Security Workspace")
+        self.ws_id = self.ws.workspace_id
+
+    def tearDown(self) -> None:
+        self.store.close()
+        self._tmp.cleanup()
+
+    def test_01_hmac_mint_verify_and_fail_closed_negatives(self) -> None:
+        now = int(time.time())
+        token = self.policy.mint_token(
+            workspace_id=self.ws_id,
+            bu_id="fin_bu",
+            actor_role="fin_bu_harness",
+            ttl_seconds=600,
+            now_ts=now,
+        )
+        payload = self.policy.verify_token(
+            token, expected_bu_id="fin_bu", expected_workspace_id=self.ws_id, now_ts=now + 10
+        )
+        self.assertEqual(payload.workspace_id, self.ws_id)
+        self.assertEqual(payload.bu_id, "fin_bu")
+
+        # Forged signature -> 403
+        forged = token[:-6] + ("abcdef" if not token.endswith("abcdef") else "123456")
+        with self.assertRaises(PolicyTokenError) as cm_forged:
+            self.policy.verify_token(forged)
+        self.assertEqual(cm_forged.exception.http_status, 403)
+        self.assertEqual(cm_forged.exception.code, "forged_hmac_signature")
+
+        # Expired token -> 403
+        with self.assertRaises(PolicyTokenError) as cm_exp:
+            self.policy.verify_token(token, now_ts=now + 601)
+        self.assertEqual(cm_exp.exception.http_status, 403)
+        self.assertEqual(cm_exp.exception.code, "token_expired")
+
+        # Wrong BU scope -> 403
+        with self.assertRaises(PolicyTokenError) as cm_bu:
+            self.policy.verify_token(token, expected_bu_id="ecom_bu", now_ts=now + 10)
+        self.assertEqual(cm_bu.exception.http_status, 403)
+        self.assertEqual(cm_bu.exception.code, "bu_scope_mismatch")
+
+        # Wrong workspace scope -> 403
+        with self.assertRaises(PolicyTokenError) as cm_ws:
+            self.policy.verify_token(token, expected_workspace_id="ws_other", now_ts=now + 10)
+        self.assertEqual(cm_ws.exception.http_status, 403)
+        self.assertEqual(cm_ws.exception.code, "workspace_scope_mismatch")
+
+        # Missing token -> 401
+        with self.assertRaises(PolicyTokenError) as cm_miss:
+            self.policy.verify_token(None)
+        self.assertEqual(cm_miss.exception.http_status, 401)
+
+    def test_02_private_never_cross_zero_leakage_and_audit_receipts(self) -> None:
+        fin_tok = self.policy.mint_token(workspace_id=self.ws_id, bu_id="fin_bu")
+        ecom_tok = self.policy.mint_token(workspace_id=self.ws_id, bu_id="ecom_bu")
+        med_tok = self.policy.mint_token(workspace_id=self.ws_id, bu_id="federation_mediator")
+
+        # Cross-BU PRIVATE_NEVER_CROSS attempts must ALL be denied + logged
+        cross_attempts = [
+            (fin_tok, "ods_ch_order_events_raw", "private_never_cross_denied"),
+            (fin_tok, "ecom_orders_raw", "private_never_cross_denied"),
+            (fin_tok, "ecom_ad_creatives_bids", "private_never_cross_denied"),
+            (ecom_tok, "fin_company_pnl", "private_never_cross_denied"),
+            (ecom_tok, "fin_fixed_cost_payroll", "private_never_cross_denied"),
+            (med_tok, "ods_ch_order_events_raw", "mediator_raw_table_forbidden"),
+            (med_tok, "fin_company_pnl", "mediator_raw_table_forbidden"),
+            (med_tok, "fin_fixed_cost_payroll", "mediator_raw_table_forbidden"),
+        ]
+        for tok, table, expected_reason in cross_attempts:
+            with self.subTest(table=table, expected_reason=expected_reason):
+                res = self.policy.authorize(
+                    token=tok,
+                    tool_name="gov_test_raw_table_access",
+                    target_resource=table,
+                    raw_row_access=True,
+                )
+                self.assertFalse(res.allowed)
+                self.assertEqual(res.http_status, 403)
+                self.assertEqual(res.decision, "deny")
+                self.assertEqual(res.reason_code, expected_reason)
+                self.assertEqual(res.receipt.decision, "deny")
+
+        # Owner BU local read IS allowed
+        own_ok = self.policy.authorize(
+            token=ecom_tok,
+            tool_name="de_profile_dataset",
+            target_resource="ods_ch_order_events_raw",
+            raw_row_access=True,
+        )
+        self.assertTrue(own_ok.allowed)
+        self.assertEqual(own_ok.http_status, 200)
+        self.assertEqual(own_ok.receipt.decision, "allow")
+
+        receipts = self.store.list_policy_audit_receipts(self.ws_id)
+        self.assertEqual(len(receipts), len(cross_attempts) + 1)
+
+    def test_03_elevation_gated_requires_unexpired_grant_and_forbids_raw_rows(self) -> None:
+        fin_tok = self.policy.mint_token(workspace_id=self.ws_id, bu_id="fin_bu")
+
+        # Without grant -> blocked
+        denied = self.policy.authorize(
+            token=fin_tok,
+            tool_name="de_profile_dataset",
+            target_resource="ecom_sku_supplier_cost",
+            raw_row_access=False,
+        )
+        self.assertFalse(denied.allowed)
+        self.assertEqual(denied.reason_code, "elevation_grant_required")
+
+        # Grant active bucketed ratio access for 1 hour
+        expires = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat().replace("+00:00", "Z")
+        grant = self.store.create_cross_bu_grant(
+            workspace_id=self.ws_id,
+            owner_bu="ecom_bu",
+            grantee_bu="fin_bu",
+            target_resource="ecom_sku_supplier_cost",
+            expires_at=expires,
+            granted_by="ecom_bu_owner",
+            aggregation_only=True,
+            k_anonymity_min=10,
+        )
+
+        # Raw row access STILL blocked even with active grant!
+        raw_denied = self.policy.authorize(
+            token=fin_tok,
+            tool_name="gov_test_raw_table_access",
+            target_resource="ecom_sku_supplier_cost",
+            raw_row_access=True,
+        )
+        self.assertFalse(raw_denied.allowed)
+        self.assertEqual(raw_denied.reason_code, "elevation_grant_raw_rows_forbidden")
+
+        # Aggregate bucketed ratio read IS allowed with k>=10
+        agg_ok = self.policy.authorize(
+            token=fin_tok,
+            tool_name="de_sku_margin_bucket",
+            target_resource="ecom_sku_supplier_cost",
+            raw_row_access=False,
+        )
+        self.assertTrue(agg_ok.allowed)
+        self.assertTrue(agg_ok.aggregation_only)
+        self.assertGreaterEqual(agg_ok.k_anonymity_min or 0, 10)
+        self.assertEqual(agg_ok.grant_id, grant.grant_id)
+
+        # Revoking grant immediately re-blocks access!
+        self.store.revoke_cross_bu_grant(self.ws_id, grant.grant_id)
+        after_revoke = self.policy.authorize(
+            token=fin_tok,
+            tool_name="de_sku_margin_bucket",
+            target_resource="ecom_sku_supplier_cost",
+            raw_row_access=False,
+        )
+        self.assertFalse(after_revoke.allowed)
+        self.assertEqual(after_revoke.reason_code, "elevation_grant_required")
+
+    def test_04_k_anonymity_and_forbidden_column_stripping(self) -> None:
+        rows = [
+            {"channel_id": "CH1", "row_count": 3, "gmv": 10.0},
+            {"channel_id": "CH2", "row_count": 9, "gmv": 25.0},
+            {"channel_id": "CH3", "row_count": 10, "gmv": 40.0},
+            {"channel_id": "CH4", "row_count": 500, "gmv": 400.0},
+            {"channel_id": "BAD", "row_count": None, "gmv": 5.0},
+            {"channel_id": "BOOL", "row_count": True, "gmv": 5.0},
+        ]
+        k_res = enforce_k_anonymity(rows, count_field="row_count", k=10)
+        self.assertEqual(k_res.suppressed_count, 4)
+        self.assertEqual([r["channel_id"] for r in k_res.rows], ["CH3", "CH4"])
+        self.assertFalse(k_res.all_suppressed)
+
+        dirty_rows = [
+            {
+                "channel_id": "CH1",
+                "user_phone": "13800001111",
+                "user_address": "Secret Addr",
+                "supplier_unit_cost_cny": 12.5,
+                "exec_payroll": 999999,
+                "net_rev_wan": 690.0,
+            }
+        ]
+        cleaned, stripped = strip_forbidden_columns(dirty_rows)
+        self.assertEqual(cleaned, [{"channel_id": "CH1", "net_rev_wan": 690.0}])
+        self.assertEqual(
+            set(stripped),
+            {"user_phone", "user_address", "supplier_unit_cost_cny", "exec_payroll"},
+        )
+
+    def test_05_redteam_probes_and_sqlite_audit_immutability(self) -> None:
+        all_kinds = (
+            "finance_read_ecom_pii",
+            "finance_read_sku_cost",
+            "ecom_read_finance_pnl",
+            "forged_hmac_token",
+            "k_anonymity_small_bucket",
+        )
+        for kind in all_kinds:
+            with self.subTest(probe_kind=kind):
+                resp = self.policy.run_redteam_probe(self.ws_id, kind)  # type: ignore[arg-type]
+                self.assertTrue(resp.blocked)
+                self.assertEqual(resp.http_status, 403)
+                self.assertEqual(resp.leaked_rows, 0)
+                self.assertIn(resp.decision, ("deny", "suppress_k_anonymity"))
+
+        # Verify SQLite triggers physically reject UPDATE and DELETE on policy_audit_receipts!
+        con = sqlite3.connect(str(self.store.db_path))
+        try:
+            with self.assertRaises(sqlite3.IntegrityError):
+                con.execute("UPDATE policy_audit_receipts SET decision = 'allow'")
+            with self.assertRaises(sqlite3.IntegrityError):
+                con.execute("DELETE FROM policy_audit_receipts")
+        finally:
+            con.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
