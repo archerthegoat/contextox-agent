@@ -66,14 +66,33 @@ from contextox.models import (
     KbConfirmationRecord,
     KbFinalApprovalState,
     KbFinalApproveResponse,
+    KbLineageConsumerNode,
+    KbLineageEdge,
+    KbLineageGraph,
+    KbLineageKbNode,
+    KbLineageSourceNode,
+    KbLineageTransformNode,
     KbPipelineResponse,
     KbPipelineStepRecord,
+    KbSavedViewDeleteResponse,
+    KbSavedViewRecord,
     KbSchemaDraftRecord,
     KbSchemaField,
     KbSuperAdminQuickConfirmResponse,
+    KbViewDataColumn,
+    KbViewType,
     KnowledgeBaseEntryRecord,
     MissionStatus,
     OperatingBuId,
+    OrgAccessGrantRecord,
+    OrgCreatePersonaRole,
+    OrgDepartmentRecord,
+    OrgOverviewResponse,
+    OrgPermissionByBu,
+    OrgPermissionCell,
+    OrgPermissionMatrixRow,
+    OrgPersonaRecord,
+    OrgProcessStatus,
     PolicyAuditReceipt,
     PolicyDecision,
     PreviewColumnMeta,
@@ -509,6 +528,73 @@ BEFORE DELETE ON knowledge_base_entries
 BEGIN
     SELECT RAISE(ABORT, 'knowledge_base_entries are immutable');
 END;
+
+CREATE TABLE IF NOT EXISTS org_departments (
+    workspace_id TEXT NOT NULL,
+    dept_id TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    name_zh TEXT NOT NULL,
+    owner_name TEXT NOT NULL,
+    dsh_bu_scope TEXT NOT NULL,
+    accent_color TEXT NOT NULL DEFAULT '#14B8A6',
+    description_zh TEXT NOT NULL DEFAULT '',
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, dept_id),
+    UNIQUE (workspace_id, slug),
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS org_personas (
+    workspace_id TEXT NOT NULL,
+    persona_id TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    title_zh TEXT NOT NULL,
+    dept_id TEXT NOT NULL,
+    actor_bu TEXT NOT NULL,
+    actor_role TEXT NOT NULL,
+    scope_summary_zh TEXT NOT NULL DEFAULT '',
+    is_default INTEGER NOT NULL DEFAULT 0,
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, persona_id),
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, dept_id) REFERENCES org_departments(workspace_id, dept_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS org_access_grants (
+    workspace_id TEXT NOT NULL,
+    grant_id TEXT PRIMARY KEY,
+    target_table TEXT NOT NULL,
+    grantee_bu TEXT NOT NULL,
+    granted_by TEXT NOT NULL,
+    reason_zh TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL,
+    revoked_at TEXT,
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_access_grants_ws_target
+    ON org_access_grants (workspace_id, target_table, grantee_bu, status);
+
+CREATE TABLE IF NOT EXISTS kb_saved_views (
+    workspace_id TEXT NOT NULL,
+    entry_id TEXT NOT NULL,
+    view_id TEXT NOT NULL,
+    name_zh TEXT NOT NULL,
+    view_type TEXT NOT NULL,
+    group_by TEXT,
+    filter_tier TEXT,
+    visible_columns_json TEXT NOT NULL DEFAULT '[]',
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, entry_id, view_id),
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_kb_saved_views_ws_entry
+    ON kb_saved_views (workspace_id, entry_id, created_at ASC);
 """
 
 
@@ -784,6 +870,7 @@ class GovernanceStore:
                         meta["mcp_scope"],
                     ),
                 )
+            self._ensure_org_baseline_in_tx(con, ws_id)
             row = con.execute("SELECT * FROM workspaces WHERE workspace_id = ?", (ws_id,)).fetchone()
             assert row is not None
             return self._hydrate_workspace(con, row)
@@ -879,6 +966,7 @@ class GovernanceStore:
                 )
             self._ensure_seeded_canvas_in_tx(con, ws_id)
             self._ensure_baseline_kb_entries_in_tx(con, ws_id)
+            self._ensure_org_baseline_in_tx(con, ws_id)
             row = con.execute("SELECT * FROM workspaces WHERE workspace_id = ?", (ws_id,)).fetchone()
             assert row is not None
             return self._hydrate_workspace(con, row)
@@ -976,9 +1064,11 @@ class GovernanceStore:
         active_grant_resources: set[str] | None = None,
         *,
         actor_role: str = "bu_analyst",
+        active_org_grant_resources: set[str] | None = None,
     ) -> list[DataSourceRecord]:
         raw_sources = self.list_source_tables_raw(workspace_id)
         grants = active_grant_resources or set()
+        org_grants = active_org_grant_resources or set()
         is_super_admin = actor_role == "super_admin"
         records: list[DataSourceRecord] = []
         for src in raw_sources:
@@ -990,6 +1080,7 @@ class GovernanceStore:
 
             status: SourceAccessStatus
             reason: str
+            elevated_preview = False
             if actor_bu == owner_bu:
                 status = "ALLOWED_RAW"
                 reason = f"Owner BU ({owner_bu}) has local read-only Zone 0 access."
@@ -1007,7 +1098,14 @@ class GovernanceStore:
                     status = "DENIED"
                     reason = f"PRIVATE_NEVER_CROSS owned by {owner_bu}; hard-blocked for {actor_bu}."
             elif tier == "ELEVATION_GATED":
-                if table_name in grants:
+                if table_name in org_grants:
+                    status = "AGGREGATE_ONLY"
+                    elevated_preview = True
+                    reason = (
+                        f"Active org elevation grant authorizes masked cross-BU preview on {table_name} "
+                        "(confidential cost columns masked)."
+                    )
+                elif table_name in grants:
                     status = "AGGREGATE_ONLY"
                     reason = f"Active CrossBuGrant authorizes bucketed ratios (k>=10) on {table_name}; raw rows remain blocked."
                 else:
@@ -1038,7 +1136,7 @@ class GovernanceStore:
                     access_status=status,
                     access_reason=reason,
                     silver_compiled=silver_compiled,
-                    preview_allowed=(True if is_super_admin else status == "ALLOWED_RAW"),
+                    preview_allowed=(True if (is_super_admin or elevated_preview) else status == "ALLOWED_RAW"),
                 )
             )
         return records
@@ -3791,6 +3889,1289 @@ class GovernanceStore:
         )
 
     # -----------------------------------------------------------------------
+    # Enterprise Organization, Departments, Personas & Elevation Grants
+    # -----------------------------------------------------------------------
+
+    def _ensure_org_baseline_in_tx(self, con: sqlite3.Connection, ws_id: str) -> None:
+        now = utc_now_rfc3339()
+        for dept in _BASELINE_ORG_DEPARTMENTS:
+            con.execute(
+                """
+                INSERT OR IGNORE INTO org_departments
+                    (workspace_id, dept_id, slug, name_zh, owner_name, dsh_bu_scope,
+                     accent_color, description_zh, is_builtin, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                """,
+                (
+                    ws_id,
+                    dept["dept_id"],
+                    dept["slug"],
+                    dept["name_zh"],
+                    dept["owner_name"],
+                    dept["dsh_bu_scope"],
+                    dept["accent_color"],
+                    dept["description_zh"],
+                    now,
+                ),
+            )
+        for persona in _BASELINE_ORG_PERSONAS:
+            con.execute(
+                """
+                INSERT OR IGNORE INTO org_personas
+                    (workspace_id, persona_id, display_name, title_zh, dept_id, actor_bu,
+                     actor_role, scope_summary_zh, is_default, is_builtin, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                """,
+                (
+                    ws_id,
+                    persona["persona_id"],
+                    persona["display_name"],
+                    persona["title_zh"],
+                    persona["dept_id"],
+                    persona["actor_bu"],
+                    persona["actor_role"],
+                    persona["scope_summary_zh"],
+                    1 if persona["is_default"] else 0,
+                    now,
+                ),
+            )
+
+    def _row_to_org_grant(self, row: sqlite3.Row) -> OrgAccessGrantRecord:
+        return OrgAccessGrantRecord(
+            grant_id=row["grant_id"],
+            workspace_id=row["workspace_id"],
+            target_table=row["target_table"],
+            grantee_bu=row["grantee_bu"],
+            granted_by=row["granted_by"],
+            reason_zh=row["reason_zh"],
+            status=row["status"],
+            created_at=row["created_at"],
+            revoked_at=row["revoked_at"],
+        )
+
+    def _row_to_org_persona(self, row: sqlite3.Row) -> OrgPersonaRecord:
+        return OrgPersonaRecord(
+            persona_id=row["persona_id"],
+            workspace_id=row["workspace_id"],
+            display_name=row["display_name"],
+            title_zh=row["title_zh"],
+            dept_id=row["dept_id"],
+            actor_bu=row["actor_bu"],
+            actor_role=row["actor_role"],
+            scope_summary_zh=row["scope_summary_zh"],
+            is_default=bool(row["is_default"]),
+            is_builtin=bool(row["is_builtin"]),
+            created_at=row["created_at"],
+        )
+
+    def _compute_dept_metrics_in_tx(
+        self,
+        con: sqlite3.Connection,
+        ws_id: str,
+    ) -> tuple[dict[str, int], dict[str, int]]:
+        src_rows = con.execute(
+            "SELECT bu_id, table_name FROM source_tables WHERE workspace_id = ?",
+            (ws_id,),
+        ).fetchall()
+        upl_rows = con.execute(
+            "SELECT bu_id, table_name FROM uploaded_files WHERE workspace_id = ?",
+            (ws_id,),
+        ).fetchall()
+        owner_by_table: dict[str, str] = {}
+        table_counts: dict[str, int] = {"fin_bu": 0, "ecom_bu": 0, "federation_mediator": 0}
+        seen_tables: set[str] = set()
+        for r in list(src_rows) + list(upl_rows):
+            tname = str(r["table_name"])
+            if tname in seen_tables:
+                continue
+            seen_tables.add(tname)
+            bu = str(r["bu_id"])
+            owner_by_table[tname] = bu
+            if bu in ("fin_bu", "ecom_bu"):
+                table_counts[bu] += 1
+        table_counts["federation_mediator"] = len(seen_tables)
+
+        kb_rows = con.execute(
+            "SELECT source_tables_json, status FROM knowledge_base_entries WHERE workspace_id = ?",
+            (ws_id,),
+        ).fetchall()
+        active_kbs = [r for r in kb_rows if str(r["status"]) == "active"]
+        kb_counts: dict[str, int] = {
+            "fin_bu": 0,
+            "ecom_bu": 0,
+            "federation_mediator": len(active_kbs),
+        }
+        for kb in active_kbs:
+            try:
+                src_tables = json.loads(kb["source_tables_json"] or "[]")
+            except Exception:
+                src_tables = []
+            owners = {owner_by_table.get(str(t)) for t in src_tables}
+            if "fin_bu" in owners or not owners:
+                kb_counts["fin_bu"] += 1
+            if "ecom_bu" in owners or not owners:
+                kb_counts["ecom_bu"] += 1
+        return table_counts, kb_counts
+
+    def build_org_overview(
+        self,
+        workspace_id: str,
+        *,
+        process_status_by_bu: dict[str, tuple[OrgProcessStatus, int | None]] | None = None,
+    ) -> OrgOverviewResponse:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        proc_map = process_status_by_bu or {}
+        with self._tx(immediate=True) as con:
+            ws_row = con.execute(
+                "SELECT workspace_id, enterprise_name, seeded FROM workspaces WHERE workspace_id = ?",
+                (ws_id,),
+            ).fetchone()
+            if ws_row is None:
+                raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
+            self._ensure_org_baseline_in_tx(con, ws_id)
+            if bool(ws_row["seeded"]):
+                self._ensure_baseline_kb_entries_in_tx(con, ws_id)
+
+            table_counts, kb_counts = self._compute_dept_metrics_in_tx(con, ws_id)
+            dept_rows = con.execute(
+                """
+                SELECT * FROM org_departments
+                WHERE workspace_id = ?
+                ORDER BY
+                    CASE dept_id
+                        WHEN 'federation_mediator' THEN 0
+                        WHEN 'fin_bu' THEN 1
+                        WHEN 'ecom_bu' THEN 2
+                        ELSE 3
+                    END,
+                    created_at ASC
+                """,
+                (ws_id,),
+            ).fetchall()
+            departments: list[OrgDepartmentRecord] = []
+            for d in dept_rows:
+                scope = str(d["dsh_bu_scope"])
+                proc_status, proc_pid = proc_map.get(scope, ("stopped", None))
+                departments.append(
+                    OrgDepartmentRecord(
+                        dept_id=d["dept_id"],
+                        workspace_id=d["workspace_id"],
+                        slug=d["slug"],
+                        name_zh=d["name_zh"],
+                        owner_name=d["owner_name"],
+                        dsh_bu_scope=scope,  # type: ignore[arg-type]
+                        accent_color=d["accent_color"],
+                        description_zh=d["description_zh"],
+                        is_builtin=bool(d["is_builtin"]),
+                        table_count=table_counts.get(scope, 0),
+                        kb_count=kb_counts.get(scope, 0),
+                        process_status=proc_status,
+                        process_pid=proc_pid,
+                        created_at=d["created_at"],
+                    )
+                )
+
+            persona_rows = con.execute(
+                """
+                SELECT * FROM org_personas
+                WHERE workspace_id = ?
+                ORDER BY
+                    is_default DESC,
+                    CASE persona_id
+                        WHEN 'persona_super_admin' THEN 0
+                        WHEN 'persona_fed_officer' THEN 1
+                        WHEN 'persona_fin_bp' THEN 2
+                        WHEN 'persona_ecom_ops' THEN 3
+                        ELSE 4
+                    END,
+                    created_at ASC
+                """,
+                (ws_id,),
+            ).fetchall()
+            personas = [self._row_to_org_persona(p) for p in persona_rows]
+
+            grant_rows = con.execute(
+                """
+                SELECT * FROM org_access_grants
+                WHERE workspace_id = ?
+                ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, created_at DESC, grant_id DESC
+                """,
+                (ws_id,),
+            ).fetchall()
+            grants = [self._row_to_org_grant(g) for g in grant_rows]
+            active_grant_index: dict[tuple[str, str], OrgAccessGrantRecord] = {}
+            for g in grants:
+                if g.status == "active" and (g.target_table, g.grantee_bu) not in active_grant_index:
+                    active_grant_index[(g.target_table, g.grantee_bu)] = g
+
+            src_rows = con.execute(
+                """
+                SELECT table_name, bu_id, access_tier, row_count
+                FROM source_tables
+                WHERE workspace_id = ?
+                ORDER BY bu_id ASC, table_name ASC
+                """,
+                (ws_id,),
+            ).fetchall()
+            upl_rows = con.execute(
+                """
+                SELECT table_name, bu_id, access_tier, row_count
+                FROM uploaded_files
+                WHERE workspace_id = ?
+                ORDER BY created_at DESC, table_name ASC
+                """,
+                (ws_id,),
+            ).fetchall()
+
+            def _cell_for(
+                table_name: str,
+                owner_bu: str,
+                tier: AccessTier,
+                bu: BuId,
+            ) -> OrgPermissionCell:
+                if bu == owner_bu:
+                    return OrgPermissionCell(
+                        effect="owner",
+                        label_zh="归属只读",
+                        grant_id=None,
+                        can_grant=False,
+                    )
+                if tier == "SHARED_CONTRACT":
+                    return OrgPermissionCell(
+                        effect="shared",
+                        label_zh="共享口径可读",
+                        grant_id=None,
+                        can_grant=False,
+                    )
+                if tier == "BOUNDARY_AGGREGATE":
+                    return OrgPermissionCell(
+                        effect="aggregate",
+                        label_zh="仅聚合可见 (k≥10)",
+                        grant_id=None,
+                        can_grant=False,
+                    )
+                if tier == "ELEVATION_GATED":
+                    grant = active_grant_index.get((table_name, bu))
+                    if grant is not None:
+                        return OrgPermissionCell(
+                            effect="elevated",
+                            label_zh="已审批脱敏可见",
+                            grant_id=grant.grant_id,
+                            can_grant=False,
+                        )
+                    return OrgPermissionCell(
+                        effect="denied",
+                        label_zh="需审批提权 (403)",
+                        grant_id=None,
+                        can_grant=True,
+                    )
+                return OrgPermissionCell(
+                    effect="denied",
+                    label_zh="物理隔离 403",
+                    grant_id=None,
+                    can_grant=False,
+                )
+
+            seen_tables: set[str] = set()
+            matrix: list[OrgPermissionMatrixRow] = []
+            for asset in list(src_rows) + list(upl_rows):
+                tname = str(asset["table_name"])
+                if tname in seen_tables:
+                    continue
+                seen_tables.add(tname)
+                owner_bu = str(asset["bu_id"])
+                tier: AccessTier = asset["access_tier"]
+                matrix.append(
+                    OrgPermissionMatrixRow(
+                        table_name=tname,
+                        owner_bu=owner_bu,
+                        access_tier=tier,
+                        row_count=int(asset["row_count"]),
+                        access_by_bu=OrgPermissionByBu(
+                            fin_bu=_cell_for(tname, owner_bu, tier, "fin_bu"),
+                            ecom_bu=_cell_for(tname, owner_bu, tier, "ecom_bu"),
+                            federation_mediator=_cell_for(tname, owner_bu, tier, "federation_mediator"),
+                            super_admin=OrgPermissionCell(
+                                effect="super_admin_masked",
+                                label_zh="超管脱敏预览",
+                                grant_id=None,
+                                can_grant=False,
+                            ),
+                        ),
+                    )
+                )
+
+            return OrgOverviewResponse(
+                workspace_id=ws_id,
+                enterprise_name=str(ws_row["enterprise_name"]),
+                departments=departments,
+                personas=personas,
+                grants=grants,
+                permission_matrix=matrix,
+            )
+
+    def create_org_department(
+        self,
+        workspace_id: str,
+        *,
+        name_zh: str,
+        owner_name: str,
+        dsh_bu_scope: BuId = "federation_mediator",
+        accent_color: str = "#14B8A6",
+        description_zh: str = "",
+        process_status_by_bu: dict[str, tuple[OrgProcessStatus, int | None]] | None = None,
+    ) -> OrgDepartmentRecord:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        now = utc_now_rfc3339()
+        digest = canonical_sha256(
+            {"ws": ws_id, "name_zh": name_zh.strip(), "nonce": uuid4().hex[:8]}
+        )[:10]
+        dept_id = f"dept_{digest}"
+        slug = f"dept-{digest}"
+        proc_map = process_status_by_bu or {}
+        with self._tx(immediate=True) as con:
+            ws_row = con.execute(
+                "SELECT workspace_id FROM workspaces WHERE workspace_id = ?",
+                (ws_id,),
+            ).fetchone()
+            if ws_row is None:
+                raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
+            self._ensure_org_baseline_in_tx(con, ws_id)
+            con.execute(
+                """
+                INSERT INTO org_departments
+                    (workspace_id, dept_id, slug, name_zh, owner_name, dsh_bu_scope,
+                     accent_color, description_zh, is_builtin, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    ws_id,
+                    dept_id,
+                    slug,
+                    name_zh.strip(),
+                    owner_name.strip(),
+                    dsh_bu_scope,
+                    accent_color.strip(),
+                    description_zh.strip(),
+                    now,
+                ),
+            )
+            table_counts, kb_counts = self._compute_dept_metrics_in_tx(con, ws_id)
+            proc_status, proc_pid = proc_map.get(dsh_bu_scope, ("stopped", None))
+            return OrgDepartmentRecord(
+                dept_id=dept_id,
+                workspace_id=ws_id,
+                slug=slug,
+                name_zh=name_zh.strip(),
+                owner_name=owner_name.strip(),
+                dsh_bu_scope=dsh_bu_scope,
+                accent_color=accent_color.strip(),
+                description_zh=description_zh.strip(),
+                is_builtin=False,
+                table_count=table_counts.get(dsh_bu_scope, 0),
+                kb_count=kb_counts.get(dsh_bu_scope, 0),
+                process_status=proc_status,
+                process_pid=proc_pid,
+                created_at=now,
+            )
+
+    def create_org_persona(
+        self,
+        workspace_id: str,
+        *,
+        display_name: str,
+        title_zh: str,
+        dept_id: str,
+        actor_role: OrgCreatePersonaRole = "bu_analyst",
+    ) -> OrgPersonaRecord:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        now = utc_now_rfc3339()
+        persona_id = f"persona_{uuid4().hex[:10]}"
+        with self._tx(immediate=True) as con:
+            ws_row = con.execute(
+                "SELECT workspace_id FROM workspaces WHERE workspace_id = ?",
+                (ws_id,),
+            ).fetchone()
+            if ws_row is None:
+                raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
+            self._ensure_org_baseline_in_tx(con, ws_id)
+            dept_row = con.execute(
+                "SELECT * FROM org_departments WHERE workspace_id = ? AND dept_id = ?",
+                (ws_id, dept_id.strip()),
+            ).fetchone()
+            if dept_row is None:
+                raise StoreNotFoundError("department_not_found", f"Department {dept_id!r} not found.")
+            actor_bu: BuId = dept_row["dsh_bu_scope"]
+            dept_name = str(dept_row["name_zh"])
+            if actor_role == "kb_admin":
+                scope_summary = f"{dept_name} · 知识库终审与跨部门治理权"
+            elif actor_role == "federation_mediator":
+                scope_summary = f"{dept_name} · 共享口径与聚合视图 · 原表严格 403 隔离"
+            elif actor_bu == "fin_bu":
+                scope_summary = f"{dept_name} · 财务表只读 + 财务签字 · 电商原表 403"
+            elif actor_bu == "ecom_bu":
+                scope_summary = f"{dept_name} · 电商表只读 + 电商签字 · 财务原表 403"
+            else:
+                scope_summary = f"{dept_name} · 共享口径与聚合视图只读 · 私密原表 403"
+            con.execute(
+                """
+                INSERT INTO org_personas
+                    (workspace_id, persona_id, display_name, title_zh, dept_id, actor_bu,
+                     actor_role, scope_summary_zh, is_default, is_builtin, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)
+                """,
+                (
+                    ws_id,
+                    persona_id,
+                    display_name.strip(),
+                    title_zh.strip(),
+                    str(dept_row["dept_id"]),
+                    actor_bu,
+                    actor_role,
+                    scope_summary,
+                    now,
+                ),
+            )
+            row = con.execute(
+                "SELECT * FROM org_personas WHERE workspace_id = ? AND persona_id = ?",
+                (ws_id, persona_id),
+            ).fetchone()
+            assert row is not None
+            return self._row_to_org_persona(row)
+
+    def create_org_access_grant(
+        self,
+        workspace_id: str,
+        *,
+        target_table: str,
+        grantee_bu: BuId,
+        granted_by: str,
+        reason_zh: str = "",
+    ) -> tuple[OrgAccessGrantRecord, bool]:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        now = utc_now_rfc3339()
+        with self._tx(immediate=True) as con:
+            existing = con.execute(
+                """
+                SELECT * FROM org_access_grants
+                WHERE workspace_id = ? AND target_table = ? AND grantee_bu = ? AND status = 'active'
+                ORDER BY created_at DESC LIMIT 1
+                """,
+                (ws_id, target_table, grantee_bu),
+            ).fetchone()
+            if existing is not None:
+                return self._row_to_org_grant(existing), False
+            grant_id = f"grt_{uuid4().hex[:12]}"
+            con.execute(
+                """
+                INSERT INTO org_access_grants
+                    (workspace_id, grant_id, target_table, grantee_bu, granted_by,
+                     reason_zh, status, created_at, revoked_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'active', ?, NULL)
+                """,
+                (
+                    ws_id,
+                    grant_id,
+                    target_table,
+                    grantee_bu,
+                    granted_by.strip(),
+                    reason_zh.strip(),
+                    now,
+                ),
+            )
+            row = con.execute(
+                "SELECT * FROM org_access_grants WHERE workspace_id = ? AND grant_id = ?",
+                (ws_id, grant_id),
+            ).fetchone()
+            assert row is not None
+            return self._row_to_org_grant(row), True
+
+    def get_active_org_grant(
+        self,
+        workspace_id: str,
+        target_table: str,
+        grantee_bu: BuId,
+    ) -> OrgAccessGrantRecord | None:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        with self._lock:
+            con = self._connect()
+            try:
+                row = con.execute(
+                    """
+                    SELECT * FROM org_access_grants
+                    WHERE workspace_id = ? AND target_table = ? AND grantee_bu = ? AND status = 'active'
+                    ORDER BY created_at DESC LIMIT 1
+                    """,
+                    (ws_id, target_table, grantee_bu),
+                ).fetchone()
+                return self._row_to_org_grant(row) if row is not None else None
+            finally:
+                con.close()
+
+    def list_org_grants(
+        self,
+        workspace_id: str,
+        *,
+        grantee_bu: BuId | None = None,
+        active_only: bool = False,
+    ) -> list[OrgAccessGrantRecord]:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        with self._lock:
+            con = self._connect()
+            try:
+                clauses = ["workspace_id = ?"]
+                params: list[Any] = [ws_id]
+                if grantee_bu is not None:
+                    clauses.append("grantee_bu = ?")
+                    params.append(grantee_bu)
+                if active_only:
+                    clauses.append("status = 'active'")
+                rows = con.execute(
+                    f"""
+                    SELECT * FROM org_access_grants
+                    WHERE {' AND '.join(clauses)}
+                    ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, created_at DESC, grant_id DESC
+                    """,
+                    params,
+                ).fetchall()
+                return [self._row_to_org_grant(r) for r in rows]
+            finally:
+                con.close()
+
+    def revoke_org_access_grant(
+        self,
+        workspace_id: str,
+        grant_id: str,
+    ) -> OrgAccessGrantRecord:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        now = utc_now_rfc3339()
+        with self._tx(immediate=True) as con:
+            row = con.execute(
+                "SELECT * FROM org_access_grants WHERE workspace_id = ? AND grant_id = ?",
+                (ws_id, grant_id),
+            ).fetchone()
+            if row is None:
+                raise StoreNotFoundError("grant_not_found", f"Grant {grant_id!r} not found.")
+            if str(row["status"]) != "revoked":
+                con.execute(
+                    """
+                    UPDATE org_access_grants
+                    SET status = 'revoked', revoked_at = ?
+                    WHERE workspace_id = ? AND grant_id = ?
+                    """,
+                    (now, ws_id, grant_id),
+                )
+            updated = con.execute(
+                "SELECT * FROM org_access_grants WHERE workspace_id = ? AND grant_id = ?",
+                (ws_id, grant_id),
+            ).fetchone()
+            assert updated is not None
+            return self._row_to_org_grant(updated)
+
+    # -----------------------------------------------------------------------
+    # Enterprise Knowledge Base Multi-Views, Lineage & Saved Views
+    # -----------------------------------------------------------------------
+
+    def get_kb_entry(self, workspace_id: str, entry_id: str) -> KnowledgeBaseEntryRecord:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        with self._tx(immediate=True) as con:
+            ws_row = con.execute(
+                "SELECT workspace_id, seeded FROM workspaces WHERE workspace_id = ?",
+                (ws_id,),
+            ).fetchone()
+            if ws_row is None:
+                raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
+            if bool(ws_row["seeded"]):
+                self._ensure_baseline_kb_entries_in_tx(con, ws_id)
+            row = con.execute(
+                "SELECT * FROM knowledge_base_entries WHERE workspace_id = ? AND entry_id = ?",
+                (ws_id, entry_id),
+            ).fetchone()
+            if row is None:
+                raise StoreNotFoundError("kb_entry_not_found", f"Knowledge base entry {entry_id!r} not found.")
+            return self._row_to_kb_entry(row)
+
+    def _builtin_kb_views(self, visible_columns: list[str]) -> list[KbSavedViewRecord]:
+        return [
+            KbSavedViewRecord(
+                view_id="view_builtin_table",
+                name_zh="实时业务数据表",
+                view_type="table",
+                group_by=None,
+                visible_columns=list(visible_columns),
+                filter_tier=None,
+                is_builtin=True,
+                created_at=None,
+            ),
+            KbSavedViewRecord(
+                view_id="view_builtin_fields",
+                name_zh="字段与口径表",
+                view_type="fields",
+                group_by=None,
+                visible_columns=list(visible_columns),
+                filter_tier=None,
+                is_builtin=True,
+                created_at=None,
+            ),
+            KbSavedViewRecord(
+                view_id="view_builtin_lineage",
+                name_zh="血缘关系图",
+                view_type="lineage",
+                group_by=None,
+                visible_columns=[],
+                filter_tier=None,
+                is_builtin=True,
+                created_at=None,
+            ),
+            KbSavedViewRecord(
+                view_id="view_builtin_board",
+                name_zh="密级看板",
+                view_type="board",
+                group_by="access_tier",
+                visible_columns=list(visible_columns),
+                filter_tier=None,
+                is_builtin=True,
+                created_at=None,
+            ),
+            KbSavedViewRecord(
+                view_id="view_builtin_schema",
+                name_zh="JSON 契约与存证",
+                view_type="schema",
+                group_by=None,
+                visible_columns=[],
+                filter_tier=None,
+                is_builtin=True,
+                created_at=None,
+            ),
+        ]
+
+    def list_kb_saved_views(
+        self,
+        workspace_id: str,
+        entry_id: str,
+        *,
+        default_visible_columns: list[str] | None = None,
+    ) -> list[KbSavedViewRecord]:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        builtins = self._builtin_kb_views(default_visible_columns or [])
+        with self._lock:
+            con = self._connect()
+            try:
+                rows = con.execute(
+                    """
+                    SELECT * FROM kb_saved_views
+                    WHERE workspace_id = ? AND entry_id = ?
+                    ORDER BY created_at ASC, view_id ASC
+                    """,
+                    (ws_id, entry_id),
+                ).fetchall()
+                custom = [
+                    KbSavedViewRecord(
+                        view_id=r["view_id"],
+                        name_zh=r["name_zh"],
+                        view_type=r["view_type"],
+                        group_by=r["group_by"],
+                        visible_columns=json.loads(r["visible_columns_json"] or "[]"),
+                        filter_tier=r["filter_tier"],
+                        is_builtin=bool(r["is_builtin"]),
+                        created_at=r["created_at"],
+                    )
+                    for r in rows
+                ]
+                return builtins + custom
+            finally:
+                con.close()
+
+    def create_kb_saved_view(
+        self,
+        workspace_id: str,
+        entry_id: str,
+        *,
+        name_zh: str,
+        view_type: KbViewType,
+        group_by: str | None = None,
+        filter_tier: str | None = None,
+        visible_columns: list[str] | None = None,
+    ) -> KbSavedViewRecord:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_kb_entry(ws_id, entry_id)
+        view_id = f"view_{uuid4().hex[:10]}"
+        now = utc_now_rfc3339()
+        cols = [str(c).strip() for c in (visible_columns or []) if str(c).strip()]
+        with self._tx(immediate=True) as con:
+            con.execute(
+                """
+                INSERT INTO kb_saved_views
+                    (workspace_id, entry_id, view_id, name_zh, view_type,
+                     group_by, filter_tier, visible_columns_json, is_builtin, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    ws_id,
+                    entry_id,
+                    view_id,
+                    name_zh.strip(),
+                    view_type,
+                    (group_by.strip() if group_by and group_by.strip() else None),
+                    (filter_tier.strip() if filter_tier and filter_tier.strip() else None),
+                    json.dumps(cols, ensure_ascii=False),
+                    now,
+                ),
+            )
+            return KbSavedViewRecord(
+                view_id=view_id,
+                name_zh=name_zh.strip(),
+                view_type=view_type,
+                group_by=(group_by.strip() if group_by and group_by.strip() else None),
+                visible_columns=cols,
+                filter_tier=(filter_tier.strip() if filter_tier and filter_tier.strip() else None),
+                is_builtin=False,
+                created_at=now,
+            )
+
+    def delete_kb_saved_view(
+        self,
+        workspace_id: str,
+        entry_id: str,
+        view_id: str,
+    ) -> KbSavedViewDeleteResponse:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_kb_entry(ws_id, entry_id)
+        if view_id.startswith("view_builtin_"):
+            raise StoreValidationError(
+                "builtin_view_cannot_delete",
+                "内置系统视图不可删除，仅允许删除用户创建的自定义视图。",
+            )
+        with self._tx(immediate=True) as con:
+            cur = con.execute(
+                """
+                DELETE FROM kb_saved_views
+                WHERE workspace_id = ? AND entry_id = ? AND view_id = ? AND is_builtin = 0
+                """,
+                (ws_id, entry_id, view_id),
+            )
+            if cur.rowcount == 0:
+                raise StoreNotFoundError(
+                    "kb_view_not_found",
+                    f"Saved view {view_id!r} not found for entry {entry_id!r}.",
+                )
+        return KbSavedViewDeleteResponse(view_id=view_id, deleted=True)
+
+    def build_kb_entry_view_data(
+        self,
+        workspace_id: str,
+        entry_id: str,
+        *,
+        actor_bu: BuId,
+        actor_role: str = "bu_analyst",
+        limit: int = 20,
+    ) -> tuple[
+        KnowledgeBaseEntryRecord,
+        list[KbViewDataColumn],
+        list[dict[str, Any]],
+        KbLineageGraph,
+        list[KbSavedViewRecord],
+    ]:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        bounded_limit = max(1, min(int(limit), 50))
+        ws = self.get_workspace(ws_id)
+        entry = self.get_kb_entry(ws_id, entry_id)
+
+        # Build live k-anonymous / PII-free real rows from DuckDB
+        data_columns, data_rows = self._query_kb_entry_live_rows(
+            ws,
+            entry,
+            actor_bu=actor_bu,
+            actor_role=actor_role,
+            limit=bounded_limit,
+        )
+
+        # Build 4-column Enterprise Lineage Graph
+        source_nodes: list[KbLineageSourceNode] = []
+        edges: list[KbLineageEdge] = []
+        src_table_names = list(entry.source_tables) or [
+            "dim_channel_campaign_map_dirty",
+            "fin_recognized_rev_gl",
+        ]
+        for tname in src_table_names:
+            meta = self.get_source_table(ws_id, tname)
+            owner = str(meta["bu_id"]) if meta and meta.get("bu_id") else "federation_mediator"
+            tier: AccessTier = meta["access_tier"] if meta else "BOUNDARY_AGGREGATE"
+            rc = int(meta["row_count"]) if meta else 0
+            node_id = f"src:{tname}"
+            source_nodes.append(
+                KbLineageSourceNode(
+                    id=node_id,
+                    table_name=tname,
+                    label_zh=_TABLE_LABEL_ZH.get(tname, tname),
+                    owner_bu=owner,
+                    access_tier=tier,
+                    row_count=rc,
+                )
+            )
+            edges.append(
+                KbLineageEdge(
+                    from_id=node_id,
+                    to="trn:cleansing",
+                    label_zh="只读采集与异常隔离",
+                )
+            )
+
+        plans = self.list_cleansing_plans(ws_id)
+        rules_count = sum(len(p.spec.rules) for p in plans if p.status == "compiled")
+        if rules_count <= 0:
+            rules_count = 8
+        transform_nodes = [
+            KbLineageTransformNode(
+                id="trn:cleansing",
+                label_zh="只读物理清洗与口径对齐",
+                rules_count=rules_count,
+            ),
+            KbLineageTransformNode(
+                id="trn:pep_guard",
+                label_zh="4 级密级脱敏与 k≥10 匿名守卫",
+                rules_count=4,
+            ),
+        ]
+        kb_node_id = f"kb:{entry.entry_id}"
+        kb_node = KbLineageKbNode(
+            id=kb_node_id,
+            label_zh=entry.title_zh,
+            version=entry.version,
+            field_count=len(entry.fields) or entry.fields_count,
+        )
+        edges.append(
+            KbLineageEdge(
+                from_id="trn:cleansing",
+                to="trn:pep_guard",
+                label_zh="剔除绝密列 · k≥10 聚合",
+            )
+        )
+        edges.append(
+            KbLineageEdge(
+                from_id="trn:pep_guard",
+                to=kb_node_id,
+                label_zh="双边签字 · 契约发布",
+            )
+        )
+
+        # Derive consumer nodes from workspace org_departments
+        overview = self.build_org_overview(ws_id)
+        consumer_nodes: list[KbLineageConsumerNode] = []
+        for dept in overview.departments:
+            cid = f"bu:{dept.dept_id}"
+            if dept.dsh_bu_scope == "federation_mediator":
+                acc_label = "共享口径 + k≥10 聚合总览"
+            elif dept.dsh_bu_scope == "fin_bu":
+                acc_label = "财务口径对账 + 聚合只读"
+            else:
+                acc_label = "电商运营问数 + 聚合只读"
+            consumer_nodes.append(
+                KbLineageConsumerNode(
+                    id=cid,
+                    label_zh=dept.name_zh,
+                    access_label=acc_label,
+                )
+            )
+            edges.append(
+                KbLineageEdge(
+                    from_id=kb_node_id,
+                    to=cid,
+                    label_zh="受控授权消费",
+                )
+            )
+
+        lineage = KbLineageGraph(
+            source_nodes=source_nodes,
+            transform_nodes=transform_nodes,
+            kb_node=kb_node,
+            consumer_nodes=consumer_nodes,
+            edges=edges,
+        )
+        saved_views = self.list_kb_saved_views(
+            ws_id,
+            entry.entry_id,
+            default_visible_columns=[c.key for c in data_columns],
+        )
+        return entry, data_columns, data_rows, lineage, saved_views
+
+    def _query_kb_entry_live_rows(
+        self,
+        ws: Workspace,
+        entry: KnowledgeBaseEntryRecord,
+        *,
+        actor_bu: BuId,
+        actor_role: str,
+        limit: int,
+    ) -> tuple[list[KbViewDataColumn], list[dict[str, Any]]]:
+        """Run deterministic read-only DuckDB queries producing PII-free, k>=10 rows for a KB entry."""
+        field_meta_by_key: dict[str, KbSchemaField] = {f.key: f for f in entry.fields if f.selected}
+        if not field_meta_by_key:
+            field_meta_by_key = {f.key: f for f in entry.fields}
+
+        if not ws.seeded or not ws.dataset_dir:
+            cols = [
+                KbViewDataColumn(
+                    key=f.key,
+                    label_zh=f.label_zh,
+                    dtype=f.json_type,
+                    access_tier=f.access_tier,
+                )
+                for f in field_meta_by_key.values()
+            ]
+            return cols, []
+
+        dataset_root = Path(ws.dataset_dir).resolve()
+        p_dim = dataset_root / "dim_channel_campaign_map_dirty.csv"
+        p_orders = dataset_root / "ods_ch_order_events_raw.parquet"
+        p_returns = dataset_root / "ods_erp_returns_clawbacks_raw.parquet"
+        p_fin_rev = dataset_root / "fin_recognized_rev_gl.csv"
+        p_fin_mktg = dataset_root / "fin_accrued_mktg_ledger.csv"
+
+        is_channel_sku = entry.entry_id == "kbe_baseline_channel_sku" or (
+            "sku_key" in field_meta_by_key and "campaign_id" in field_meta_by_key
+        )
+        is_rev_or_mktg = (
+            entry.entry_id == "kbe_baseline_rev_recognition"
+            or any(
+                k in field_meta_by_key
+                for k in (
+                    "gmv_paid_wan",
+                    "valid_order_wan",
+                    "t21_return_wan",
+                    "fin_net_revenue_wan",
+                    "fin_accrued_mktg_wan",
+                    "ecom_ad_spend_wan",
+                    "accrued_roi",
+                )
+            )
+            or any(
+                t in entry.source_tables
+                for t in ("fin_recognized_rev_gl", "fin_accrued_mktg_ledger")
+            )
+        )
+
+        # Case 1: Channel & SKU Master Data KB
+        if is_channel_sku and p_dim.is_file() and p_orders.is_file():
+            dim_sql = str(p_dim).replace("'", "''")
+            ord_sql = str(p_orders).replace("'", "''")
+            con = duckdb.connect(":memory:")
+            try:
+                sql = f"""
+                    WITH clean_dim AS (
+                        SELECT
+                            UPPER(TRIM(raw_campaign_id)) AS campaign_id,
+                            ANY_VALUE(TRIM(channel_id)) AS channel_id,
+                            ANY_VALUE(TRIM(channel_name_zh)) AS channel_name_zh
+                        FROM read_csv_auto('{dim_sql}', header=true)
+                        WHERE campaign_tier != 'LEGACY_STALE'
+                          AND TRIM(channel_id) IN ('CH1', 'CH2', 'CH3', 'CH4')
+                        GROUP BY UPPER(TRIM(raw_campaign_id))
+                    ),
+                    orders_mapped AS (
+                        SELECT
+                            COALESCE(
+                                d.channel_id,
+                                CASE
+                                    WHEN UPPER(o.campaign_id) LIKE '%DY%' OR UPPER(o.campaign_id) LIKE '%CH1%' THEN 'CH1'
+                                    WHEN UPPER(o.campaign_id) LIKE '%XHS%' OR UPPER(o.campaign_id) LIKE '%CH2%' THEN 'CH2'
+                                    WHEN UPPER(o.campaign_id) LIKE '%TM%' OR UPPER(o.campaign_id) LIKE '%CH3%' THEN 'CH3'
+                                    ELSE 'CH4'
+                                END
+                            ) AS channel_id,
+                            COALESCE(
+                                d.channel_name_zh,
+                                CASE
+                                    WHEN UPPER(o.campaign_id) LIKE '%DY%' OR UPPER(o.campaign_id) LIKE '%CH1%' THEN '抖音直播'
+                                    WHEN UPPER(o.campaign_id) LIKE '%XHS%' OR UPPER(o.campaign_id) LIKE '%CH2%' THEN '小红书'
+                                    WHEN UPPER(o.campaign_id) LIKE '%TM%' OR UPPER(o.campaign_id) LIKE '%CH3%' THEN '天猫旗舰'
+                                    ELSE '私域小程序'
+                                END
+                            ) AS channel_name_zh,
+                            UPPER(TRIM(o.campaign_id)) AS campaign_id,
+                            o.sku_id AS sku_key
+                        FROM read_parquet('{ord_sql}') o
+                        LEFT JOIN clean_dim d
+                          ON d.campaign_id = UPPER(TRIM(o.campaign_id))
+                        WHERE NOT COALESCE(o.is_deleted, FALSE)
+                          AND o.raw_status != 'QA_STRESS'
+                    )
+                    SELECT
+                        channel_id,
+                        ANY_VALUE(channel_name_zh) AS channel_name_zh,
+                        MIN(campaign_id) AS campaign_id,
+                        sku_key,
+                        CASE (TRY_CAST(RIGHT(sku_key, 5) AS INTEGER) % 3)
+                            WHEN 0 THEN '轻量冲锋衣'
+                            WHEN 1 THEN '露营装备'
+                            ELSE '徒步背包'
+                        END AS sku_category,
+                        TRUE AS is_active_channel,
+                        CAST(COUNT(*) AS BIGINT) AS order_count
+                    FROM orders_mapped
+                    GROUP BY channel_id, sku_key
+                    HAVING COUNT(*) >= 10
+                    ORDER BY order_count DESC, channel_id ASC, sku_key ASC
+                    LIMIT {limit}
+                """
+                fetched = con.execute(sql).fetchall()
+            finally:
+                con.close()
+
+            cols = [
+                KbViewDataColumn(key="channel_id", label_zh="标准渠道编码", dtype="string", access_tier="SHARED_CONTRACT"),
+                KbViewDataColumn(key="channel_name_zh", label_zh="渠道中文名称", dtype="string", access_tier="SHARED_CONTRACT"),
+                KbViewDataColumn(key="campaign_id", label_zh="标准投放活动ID", dtype="string", access_tier="SHARED_CONTRACT"),
+                KbViewDataColumn(key="sku_key", label_zh="商品标准 SKU 编码", dtype="string", access_tier="SHARED_CONTRACT"),
+                KbViewDataColumn(key="sku_category", label_zh="商品核心品类", dtype="string", access_tier="SHARED_CONTRACT"),
+                KbViewDataColumn(key="is_active_channel", label_zh="是否活跃在投渠道", dtype="boolean", access_tier="SHARED_CONTRACT"),
+                KbViewDataColumn(key="order_count", label_zh="聚合有效订单数 (k≥10)", dtype="integer", access_tier="BOUNDARY_AGGREGATE"),
+            ]
+            rows = [
+                {
+                    "channel_id": str(r[0]),
+                    "channel_name_zh": str(r[1]),
+                    "campaign_id": str(r[2]),
+                    "sku_key": str(r[3]),
+                    "sku_category": str(r[4]),
+                    "is_active_channel": bool(r[5]),
+                    "order_count": int(r[6]),
+                }
+                for r in fetched
+            ]
+            return cols, rows
+
+        # Case 2: Revenue Recognition / Cross-BU Revenue & Marketing Bridge KB
+        if is_rev_or_mktg and p_fin_rev.is_file():
+            rev_sql = str(p_fin_rev).replace("'", "''")
+            ret_sql = str(p_returns).replace("'", "''") if p_returns.is_file() else None
+            mktg_sql = str(p_fin_mktg).replace("'", "''") if p_fin_mktg.is_file() else None
+            con = duckdb.connect(":memory:")
+            try:
+                ret_cte = (
+                    f"""
+                    ret_agg AS (
+                        SELECT
+                            order_fiscal_month AS fiscal_month,
+                            channel_id,
+                            ROUND(SUM(CASE WHEN refund_stage = 'PRE_SHIP_7D' THEN refund_amt_cny ELSE 0 END) / 10000.0, 2) AS pre_ship_cancel_wan,
+                            ROUND(SUM(CASE WHEN refund_stage = 'POST_DELIVERY_T8_T21' THEN refund_amt_cny ELSE 0 END) / 10000.0, 2) AS post_t21_return_wan
+                        FROM read_parquet('{ret_sql}')
+                        WHERE webhook_retry_seq = 1
+                        GROUP BY order_fiscal_month, channel_id
+                        HAVING COUNT(*) >= 10
+                    )
+                    """
+                    if ret_sql
+                    else """
+                    ret_agg AS (
+                        SELECT '' AS fiscal_month, '' AS channel_id, 0.0 AS pre_ship_cancel_wan, 0.0 AS post_t21_return_wan WHERE FALSE
+                    )
+                    """
+                )
+                mktg_cte = (
+                    f"""
+                    mktg_parsed AS (
+                        SELECT
+                            fiscal_month,
+                            channel_id,
+                            entry_type,
+                            CASE
+                                WHEN CONTAINS(raw_amount_text, '万') THEN
+                                    TRY_CAST(REPLACE(REPLACE(REPLACE(TRIM(raw_amount_text), '¥', ''), ',', ''), '万', '') AS DOUBLE) * 10000.0
+                                ELSE
+                                    TRY_CAST(REPLACE(REPLACE(TRIM(raw_amount_text), '¥', ''), ',', '') AS DOUBLE)
+                            END AS amt_cny
+                        FROM read_csv_auto('{mktg_sql}', header=true)
+                    ),
+                    mktg_agg AS (
+                        SELECT
+                            fiscal_month,
+                            channel_id,
+                            ROUND(SUM(CASE WHEN entry_type = 'DIRECT_AD_BILLING' THEN COALESCE(amt_cny, 0) ELSE 0 END) / 10000.0, 2) AS ecom_ad_spend_wan,
+                            ROUND(SUM(COALESCE(amt_cny, 0)) / 10000.0, 2) AS fin_accrued_mktg_wan
+                        FROM mktg_parsed
+                        GROUP BY fiscal_month, channel_id
+                        HAVING COUNT(*) >= 10
+                    )
+                    """
+                    if mktg_sql
+                    else """
+                    mktg_agg AS (
+                        SELECT '' AS fiscal_month, '' AS channel_id, 0.0 AS ecom_ad_spend_wan, 0.0 AS fin_accrued_mktg_wan WHERE FALSE
+                    )
+                    """
+                )
+                sql = f"""
+                    WITH rev_agg AS (
+                        SELECT
+                            fiscal_month,
+                            channel_id,
+                            COUNT(*) AS gl_row_cnt,
+                            ROUND(SUM(CASE WHEN account_category = 'GROSS_GMV_BILLING' THEN recognized_amt_cny ELSE 0 END) / 10000.0, 2) AS gmv_paid_wan,
+                            ROUND(ABS(SUM(CASE WHEN account_category = 'PLATFORM_COUPON_CONTRA' THEN recognized_amt_cny ELSE 0 END)) / 10000.0, 2) AS coupon_contra_wan,
+                            ROUND(ABS(SUM(CASE WHEN account_category = 'RETURN_RESERVE_T21' THEN recognized_amt_cny ELSE 0 END)) / 10000.0, 2) AS return_reserve_wan,
+                            ROUND(SUM(CASE WHEN gl_group = 'REVENUE' THEN recognized_amt_cny ELSE 0 END) / 10000.0, 2) AS fin_net_revenue_wan,
+                            ROUND(SUM(CASE WHEN gl_group = 'COST_OF_SALES' THEN recognized_amt_cny ELSE 0 END) / 10000.0, 2) AS cogs_neg_wan
+                        FROM read_csv_auto('{rev_sql}', header=true)
+                        GROUP BY fiscal_month, channel_id
+                        HAVING COUNT(*) >= 10
+                    ),
+                    {ret_cte},
+                    {mktg_cte}
+                    SELECT
+                        r.fiscal_month,
+                        r.channel_id,
+                        r.gmv_paid_wan,
+                        ROUND(r.gmv_paid_wan - r.coupon_contra_wan - COALESCE(ret.pre_ship_cancel_wan, 0.0), 2) AS valid_order_wan,
+                        COALESCE(ret.post_t21_return_wan, r.return_reserve_wan) AS t21_return_wan,
+                        r.fin_net_revenue_wan,
+                        COALESCE(m.ecom_ad_spend_wan, 0.0) AS ecom_ad_spend_wan,
+                        COALESCE(m.fin_accrued_mktg_wan, 0.0) AS fin_accrued_mktg_wan,
+                        CASE
+                            WHEN COALESCE(m.fin_accrued_mktg_wan, 0.0) > 0
+                            THEN ROUND(r.fin_net_revenue_wan / m.fin_accrued_mktg_wan, 2)
+                            ELSE 0.0
+                        END AS accrued_roi,
+                        ROUND(r.fin_net_revenue_wan + r.cogs_neg_wan - COALESCE(m.fin_accrued_mktg_wan, 0.0), 2) AS cm2_margin_wan
+                    FROM rev_agg r
+                    LEFT JOIN ret_agg ret
+                      ON ret.fiscal_month = r.fiscal_month AND ret.channel_id = r.channel_id
+                    LEFT JOIN mktg_agg m
+                      ON m.fiscal_month = r.fiscal_month AND m.channel_id = r.channel_id
+                    ORDER BY
+                        CASE WHEN r.fiscal_month = '2026-10' THEN 0 ELSE 1 END,
+                        r.fiscal_month DESC,
+                        r.channel_id ASC
+                    LIMIT {limit}
+                """
+                fetched = con.execute(sql).fetchall()
+            finally:
+                con.close()
+
+            all_metrics: dict[str, tuple[str, str, AccessTier]] = {
+                "fiscal_month": ("财报归属月份", "string", "SHARED_CONTRACT"),
+                "channel_id": ("标准渠道编码", "string", "SHARED_CONTRACT"),
+                "gmv_paid_wan": ("电商支付 GMV (万元)", "number", "BOUNDARY_AGGREGATE"),
+                "valid_order_wan": ("电商有效成交额 (万元)", "number", "BOUNDARY_AGGREGATE"),
+                "t21_return_wan": ("T+21 跨期退货扣减 (万元)", "number", "BOUNDARY_AGGREGATE"),
+                "fin_net_revenue_wan": ("财务净确收收入 (万元)", "number", "BOUNDARY_AGGREGATE"),
+                "ecom_ad_spend_wan": ("电商直投广告费 (万元)", "number", "BOUNDARY_AGGREGATE"),
+                "fin_accrued_mktg_wan": ("财务权责营销总计 (万元)", "number", "BOUNDARY_AGGREGATE"),
+                "accrued_roi": ("财务口径综合 ROI", "number", "BOUNDARY_AGGREGATE"),
+                "cm2_margin_wan": ("渠道贡献毛利 CM2 (万元)", "number", "BOUNDARY_AGGREGATE"),
+            }
+            ordered_keys = ["fiscal_month", "channel_id"]
+            for fkey in field_meta_by_key:
+                if fkey in all_metrics and fkey not in ordered_keys:
+                    ordered_keys.append(fkey)
+            if len(ordered_keys) <= 2:
+                ordered_keys = [
+                    "fiscal_month",
+                    "channel_id",
+                    "gmv_paid_wan",
+                    "valid_order_wan",
+                    "t21_return_wan",
+                    "fin_net_revenue_wan",
+                ]
+
+            cols = []
+            for k in ordered_keys:
+                f = field_meta_by_key.get(k)
+                lbl, dt, tr = all_metrics[k]
+                cols.append(
+                    KbViewDataColumn(
+                        key=k,
+                        label_zh=f.label_zh if f else lbl,
+                        dtype=f.json_type if f else dt,
+                        access_tier=f.access_tier if f else tr,
+                    )
+                )
+            raw_key_idx = {
+                "fiscal_month": 0,
+                "channel_id": 1,
+                "gmv_paid_wan": 2,
+                "valid_order_wan": 3,
+                "t21_return_wan": 4,
+                "fin_net_revenue_wan": 5,
+                "ecom_ad_spend_wan": 6,
+                "fin_accrued_mktg_wan": 7,
+                "accrued_roi": 8,
+                "cm2_margin_wan": 9,
+            }
+            rows = []
+            for tup in fetched:
+                row_obj: dict[str, Any] = {}
+                for k in ordered_keys:
+                    row_obj[k] = _json_safe_value(tup[raw_key_idx[k]])
+                rows.append(row_obj)
+            return cols, rows
+
+        # Case 3: Custom KB referencing uploaded or shared tables (strictly masked!)
+        for tname in entry.source_tables:
+            upl = self.get_uploaded_file(ws.workspace_id, tname)
+            if upl is not None and (
+                upl.access_tier == "SHARED_CONTRACT"
+                or upl.bu_id == actor_bu
+                or actor_role == "super_admin"
+            ):
+                _, pcols, prows, _ = self.read_uploaded_file_preview(
+                    ws.workspace_id,
+                    upl,
+                    limit=min(limit, 20),
+                    super_admin_mask=(actor_role == "super_admin"),
+                )
+                return (
+                    [
+                        KbViewDataColumn(
+                            key=c.name,
+                            label_zh=c.name,
+                            dtype=c.dtype,
+                            access_tier=upl.access_tier,
+                        )
+                        for c in pcols
+                    ],
+                    prows,
+                )
+
+        # Fallback: safe k-anonymous channel summary from fin_recognized_rev_gl.csv
+        if p_fin_rev.is_file():
+            rev_sql = str(p_fin_rev).replace("'", "''")
+            con = duckdb.connect(":memory:")
+            try:
+                fetched = con.execute(
+                    f"""
+                    SELECT
+                        fiscal_month,
+                        channel_id,
+                        ROUND(SUM(CASE WHEN gl_group = 'REVENUE' THEN recognized_amt_cny ELSE 0 END) / 10000.0, 2) AS fin_net_revenue_wan
+                    FROM read_csv_auto('{rev_sql}', header=true)
+                    GROUP BY fiscal_month, channel_id
+                    HAVING COUNT(*) >= 10
+                    ORDER BY CASE WHEN fiscal_month = '2026-10' THEN 0 ELSE 1 END, fiscal_month DESC, channel_id ASC
+                    LIMIT {limit}
+                    """
+                ).fetchall()
+            finally:
+                con.close()
+            return (
+                [
+                    KbViewDataColumn(key="fiscal_month", label_zh="财报归属月份", dtype="string", access_tier="SHARED_CONTRACT"),
+                    KbViewDataColumn(key="channel_id", label_zh="标准渠道编码", dtype="string", access_tier="SHARED_CONTRACT"),
+                    KbViewDataColumn(key="fin_net_revenue_wan", label_zh="财务净确收收入 (万元)", dtype="number", access_tier="BOUNDARY_AGGREGATE"),
+                ],
+                [
+                    {
+                        "fiscal_month": str(r[0]),
+                        "channel_id": str(r[1]),
+                        "fin_net_revenue_wan": _json_safe_value(r[2]),
+                    }
+                    for r in fetched
+                ],
+            )
+        return [], []
+
+    # -----------------------------------------------------------------------
     # Read-Only Preview Fetchers (MUST ONLY BE CALLED AFTER PEP AUTHORIZATION)
     # -----------------------------------------------------------------------
 
@@ -3801,6 +5182,7 @@ class GovernanceStore:
         *,
         limit: int = 10,
         super_admin_mask: bool = False,
+        elevation_mask: bool = False,
     ) -> tuple[int, list[PreviewColumnMeta], list[dict[str, Any]], list[DirtyCellHighlight]]:
         bounded = max(1, min(limit, 20))
         file_path = (self.data_dir / upload.relative_path).resolve()
@@ -3825,7 +5207,12 @@ class GovernanceStore:
             out: dict[str, Any] = {}
             for k, v in row.items():
                 if k in sensitive_cols:
-                    out[k] = _mask_sensitive_value(k, v, super_admin=super_admin_mask)
+                    out[k] = _mask_sensitive_value(
+                        k,
+                        v,
+                        super_admin=super_admin_mask,
+                        elevation_mask=elevation_mask,
+                    )
                 else:
                     out[k] = v
             masked_rows.append(out)
@@ -3838,6 +5225,7 @@ class GovernanceStore:
         *,
         limit: int = 10,
         super_admin_mask: bool = False,
+        elevation_mask: bool = False,
     ) -> tuple[int, list[PreviewColumnMeta], list[dict[str, Any]], list[DirtyCellHighlight]]:
         bounded = max(1, min(limit, 20))
         ws = self.get_workspace(workspace_id)
@@ -3934,7 +5322,10 @@ class GovernanceStore:
             for cname, raw_val in zip(col_names, tup):
                 if cname in sensitive_cols:
                     row_dict[cname] = _mask_sensitive_value(
-                        cname, raw_val, super_admin=super_admin_mask
+                        cname,
+                        raw_val,
+                        super_admin=super_admin_mask,
+                        elevation_mask=elevation_mask,
                     )
                 else:
                     row_dict[cname] = _json_safe_value(raw_val)
@@ -4689,13 +6080,109 @@ def _json_safe_value(val: Any) -> Any:
     return str(val)
 
 
-def _mask_sensitive_value(col_name: str, val: Any, *, super_admin: bool = False) -> str:
+def _mask_sensitive_value(
+    col_name: str,
+    val: Any,
+    *,
+    super_admin: bool = False,
+    elevation_mask: bool = False,
+) -> str:
+    if elevation_mask:
+        return "[审批脱敏展示]"
     if super_admin:
         return "[绝密列 · 超管脱敏展示]"
     text = str(val or "")
     if "phone" in col_name and len(text) >= 7:
         return f"{text[:3]}****{text[-4:]}"
     return "[绝密列 · 本部门脱敏展示]"
+
+
+_BASELINE_ORG_DEPARTMENTS: tuple[dict[str, Any], ...] = (
+    {
+        "dept_id": "federation_mediator",
+        "slug": "federation",
+        "name_zh": "跨部门总控",
+        "owner_name": "林岚",
+        "dsh_bu_scope": "federation_mediator",
+        "accent_color": "#818CF8",
+        "description_zh": "统筹跨部门共享口径、对账治理与知识库终审",
+    },
+    {
+        "dept_id": "fin_bu",
+        "slug": "finance",
+        "name_zh": "财务部",
+        "owner_name": "周远",
+        "dsh_bu_scope": "fin_bu",
+        "accent_color": "#F59E0B",
+        "description_zh": "财务收入确认、营销补计、预算控制与利润表治理",
+    },
+    {
+        "dept_id": "ecom_bu",
+        "slug": "ecommerce",
+        "name_zh": "电商部",
+        "owner_name": "苏禾",
+        "dsh_bu_scope": "ecom_bu",
+        "accent_color": "#22D3EE",
+        "description_zh": "多渠道订单流水、售后退货、投放消耗与SKU主数据",
+    },
+)
+
+_BASELINE_ORG_PERSONAS: tuple[dict[str, Any], ...] = (
+    {
+        "persona_id": "persona_super_admin",
+        "display_name": "陈明",
+        "title_zh": "超级管理员",
+        "dept_id": "federation_mediator",
+        "actor_bu": "federation_mediator",
+        "actor_role": "super_admin",
+        "scope_summary_zh": "全部门脱敏预览 · 组织权限管理 · 终审入库",
+        "is_default": True,
+    },
+    {
+        "persona_id": "persona_fed_officer",
+        "display_name": "林岚",
+        "title_zh": "跨部门数据治理官",
+        "dept_id": "federation_mediator",
+        "actor_bu": "federation_mediator",
+        "actor_role": "federation_mediator",
+        "scope_summary_zh": "共享口径与聚合视图 · 原表严格 403 隔离",
+        "is_default": False,
+    },
+    {
+        "persona_id": "persona_fin_bp",
+        "display_name": "周远",
+        "title_zh": "财务分析 BP",
+        "dept_id": "fin_bu",
+        "actor_bu": "fin_bu",
+        "actor_role": "bu_analyst",
+        "scope_summary_zh": "财务 4 表只读 + 财务签字 · 电商原表 403",
+        "is_default": False,
+    },
+    {
+        "persona_id": "persona_ecom_ops",
+        "display_name": "苏禾",
+        "title_zh": "电商数据运营",
+        "dept_id": "ecom_bu",
+        "actor_bu": "ecom_bu",
+        "actor_role": "bu_analyst",
+        "scope_summary_zh": "电商 7 表只读 + 电商签字 · 财务原表 403",
+        "is_default": False,
+    },
+)
+
+_TABLE_LABEL_ZH: dict[str, str] = {
+    "ods_ch_order_events_raw": "电商订单原始流水表",
+    "ods_erp_returns_clawbacks_raw": "ERP 售后退货与跨期冲回表",
+    "ods_ad_spend_daily_raw": "广告投放日消耗原表",
+    "ods_wms_logistics_cost_raw": "WMS 仓储履约物流费用表",
+    "ecom_sku_supplier_cost": "SKU 供应商采购单价表",
+    "ecom_ad_creatives_bids": "广告出价底线与达人合约机密表",
+    "dim_channel_campaign_map_dirty": "全渠道与活动归属维度表",
+    "fin_accrued_mktg_ledger": "财务权责营销补计明细账",
+    "fin_recognized_rev_gl": "财务收入确认总账 (ASC 606)",
+    "fin_company_pnl": "集团现金流与管理层损益绝密表",
+    "fin_fixed_cost_payroll": "总部固定成本与高管薪酬表",
+}
 
 
 def _detect_dirty_highlights(

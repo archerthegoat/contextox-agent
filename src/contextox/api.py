@@ -66,10 +66,14 @@ from contextox.models import (
     KbCloneDraftRequest,
     KbCloneDraftResponse,
     KbEntryListResponse,
+    KbEntryViewDataResponse,
     KbFinalApproveRequest,
     KbFinalApproveResponse,
     KbPipelineResponse,
     KbPushReviewRequest,
+    KbSavedViewCreateRequest,
+    KbSavedViewDeleteResponse,
+    KbSavedViewRecord,
     KbSchemaDraftRecord,
     KbSchemaDraftUpdateRequest,
     KbSuperAdminQuickConfirmRequest,
@@ -77,6 +81,16 @@ from contextox.models import (
     MissionListResponse,
     ModelSettingsResponse,
     ModelSettingsUpdateRequest,
+    OrgAccessGrantCreateRequest,
+    OrgAccessGrantRecord,
+    OrgAccessGrantRevokeResponse,
+    OrgDepartmentCreateRequest,
+    OrgDepartmentRecord,
+    OrgOverviewResponse,
+    OrgPersonaCreateRequest,
+    OrgPersonaRecord,
+    OrgProcessStatus,
+    OrgProcessWarmResponse,
     PolicyAuditReceipt,
     PreviewDeniedResponse,
     PreviewStage,
@@ -97,6 +111,7 @@ from contextox.runtime import (
     DEFAULT_WEB_MODEL,
     DEFAULT_WEB_REASONING_EFFORT,
     DshHarnessPool,
+    DshWebBootError,
     DshWebPool,
     EventBroker,
     SLUG_TO_BU_ID,
@@ -787,11 +802,16 @@ def create_app(
             g.target_resource
             for g in store.list_active_grants(ws_id, grantee_bu=actor_bu)
         }
+        active_org_grants = {
+            g.target_table
+            for g in store.list_org_grants(ws_id, grantee_bu=actor_bu, active_only=True)
+        }
         sources = store.annotate_sources_for_bu(
             ws_id,
             actor_bu,
             active_grant_resources=active_grants,
             actor_role=actor_role,
+            active_org_grant_resources=active_org_grants,
         )
         return SourceListResponse(
             workspace_id=ws_id,
@@ -1075,6 +1095,53 @@ def create_app(
         actor_role: str = Query(default="bu_analyst"),
     ) -> Any:
         is_super_admin = actor_role == "super_admin"
+        if not is_super_admin and stage == "raw":
+            store.get_workspace(ws_id)
+            elev = policy.check_org_elevation_preview(
+                workspace_id=ws_id,
+                actor_bu=actor_bu,
+                actor_role=actor_role,
+                table_name=table_name,
+            )
+            if elev is not None:
+                _grant, receipt, resolved_owner, _sha = elev
+                upload = store.get_uploaded_file(ws_id, table_name)
+                if upload is not None:
+                    total_rows, cols, rows, highlights = store.read_uploaded_file_preview(
+                        ws_id, upload, limit=limit, elevation_mask=True
+                    )
+                    return SourcePreviewResponse(
+                        workspace_id=ws_id,
+                        table_name=upload.table_name,
+                        stage="raw",
+                        actor_bu=actor_bu,
+                        owner_bu=upload.bu_id,
+                        access_tier=upload.access_tier,
+                        silver_view_name=None,
+                        total_rows=total_rows,
+                        columns=cols,
+                        rows=rows,
+                        dirty_highlights=highlights,
+                        receipt_id=receipt.receipt_id,
+                    )
+                total_rows, cols, rows, highlights = store.read_raw_source_preview_rows(
+                    ws_id, table_name, limit=limit, elevation_mask=True
+                )
+                return SourcePreviewResponse(
+                    workspace_id=ws_id,
+                    table_name=table_name,
+                    stage="raw",
+                    actor_bu=actor_bu,
+                    owner_bu=resolved_owner,
+                    access_tier="ELEVATION_GATED",
+                    silver_view_name=None,
+                    total_rows=total_rows,
+                    columns=cols,
+                    rows=rows,
+                    dirty_highlights=highlights,
+                    receipt_id=receipt.receipt_id,
+                )
+
         preview, denied = execute_pep_guarded_preview(
             store,
             policy,
@@ -1110,6 +1177,324 @@ def create_app(
         return KbEntryListResponse(
             workspace_id=ws_id,
             entries=store.list_kb_entries(ws_id),
+        )
+
+    @app.get(
+        "/api/workspaces/{ws_id}/kb/entries/{entry_id}/view-data",
+        response_model=KbEntryViewDataResponse,
+        responses=error_responses,
+        tags=["kb-pipeline"],
+    )
+    def get_kb_entry_view_data(
+        ws_id: str,
+        entry_id: str,
+        actor_bu: BuId = Query(default="federation_mediator"),
+        actor_role: str = Query(default="bu_analyst"),
+        limit: int = Query(default=20, ge=1, le=50),
+    ) -> KbEntryViewDataResponse:
+        entry, data_columns, data_rows, lineage, saved_views = store.build_kb_entry_view_data(
+            ws_id,
+            entry_id,
+            actor_bu=actor_bu,
+            actor_role=actor_role,
+            limit=limit,
+        )
+        receipt = store.append_policy_audit_receipt(
+            workspace_id=ws_id,
+            bu_id=actor_bu,
+            actor_role=actor_role,
+            tool_name="kb_entry_view_data",
+            target_resource=f"kb_entry:{entry.entry_id}",
+            requested_tier="BOUNDARY_AGGREGATE",
+            decision=("redact" if actor_role == "super_admin" else "allow"),
+            reason_code="kb_entry_view_data_allowed",
+            detail=(
+                f"读取企业知识库「{entry.title_zh}」多视图实时数据与血缘图"
+                f"（返回 {len(data_rows)} 行，已执行 PII 剥离与 k≥10 匿名保护）。"
+            ),
+            dataset_sha256=entry.schema_sha256,
+        )
+        policy._emit_receipt(receipt)
+        return KbEntryViewDataResponse(
+            workspace_id=ws_id,
+            entry_id=entry.entry_id,
+            entity_name_zh=entry.entity_name_zh or entry.title_zh,
+            data_columns=data_columns,
+            data_rows=data_rows,
+            lineage=lineage,
+            saved_views=saved_views,
+            receipt_id=receipt.receipt_id,
+        )
+
+    @app.post(
+        "/api/workspaces/{ws_id}/kb/entries/{entry_id}/views",
+        response_model=KbSavedViewRecord,
+        status_code=201,
+        responses=error_responses,
+        tags=["kb-pipeline"],
+    )
+    def create_kb_entry_view(
+        ws_id: str,
+        entry_id: str,
+        payload: KbSavedViewCreateRequest,
+    ) -> KbSavedViewRecord:
+        record = store.create_kb_saved_view(
+            ws_id,
+            entry_id,
+            name_zh=payload.name_zh,
+            view_type=payload.view_type,
+            group_by=payload.group_by,
+            filter_tier=payload.filter_tier,
+            visible_columns=payload.visible_columns,
+        )
+        events.publish(
+            workspace_id=ws_id,
+            bu_id="federation_mediator",
+            event_type="kb_views_updated",
+            phase="kb_views",
+            title=f"知识库新增自定义视图：{record.name_zh}",
+            detail=f"视图类型 {record.view_type} · 已持久化至工作区知识库配置。",
+            payload={
+                "entry_id": entry_id,
+                "view_id": record.view_id,
+                "action": "created",
+                "view_type": record.view_type,
+            },
+        )
+        return record
+
+    @app.delete(
+        "/api/workspaces/{ws_id}/kb/entries/{entry_id}/views/{view_id}",
+        response_model=KbSavedViewDeleteResponse,
+        responses=error_responses,
+        tags=["kb-pipeline"],
+    )
+    def delete_kb_entry_view(
+        ws_id: str,
+        entry_id: str,
+        view_id: str,
+    ) -> KbSavedViewDeleteResponse:
+        resp = store.delete_kb_saved_view(ws_id, entry_id, view_id)
+        events.publish(
+            workspace_id=ws_id,
+            bu_id="federation_mediator",
+            event_type="kb_views_updated",
+            phase="kb_views",
+            title=f"已删除自定义知识库视图（{view_id}）",
+            detail="知识库视图配置已同步更新。",
+            payload={
+                "entry_id": entry_id,
+                "view_id": view_id,
+                "action": "deleted",
+            },
+        )
+        return resp
+
+    # -----------------------------------------------------------------------
+    # Enterprise Organization, Departments, Personas & 4-Tier Elevation Grants
+    # -----------------------------------------------------------------------
+
+    def _process_status_by_bu(ws_id: str) -> dict[str, tuple[OrgProcessStatus, int | None]]:
+        pool: DshWebPool | None = getattr(app.state, "dsh_web_pool", None)
+        if pool is None:
+            return {}
+        out: dict[str, tuple[OrgProcessStatus, int | None]] = {}
+        for item in pool.status_for_workspace(ws_id):
+            status_val: OrgProcessStatus = "running" if item.get("status") == "running" else "stopped"
+            out[str(item["bu_id"])] = (status_val, item.get("pid"))
+        return out
+
+    @app.get(
+        "/api/workspaces/{ws_id}/org/overview",
+        response_model=OrgOverviewResponse,
+        responses=error_responses,
+        tags=["organization"],
+    )
+    def get_org_overview(ws_id: str) -> OrgOverviewResponse:
+        return store.build_org_overview(
+            ws_id,
+            process_status_by_bu=_process_status_by_bu(ws_id),
+        )
+
+    @app.post(
+        "/api/workspaces/{ws_id}/org/departments",
+        response_model=OrgDepartmentRecord,
+        status_code=201,
+        responses=error_responses,
+        tags=["organization"],
+    )
+    def create_org_department(
+        ws_id: str,
+        payload: OrgDepartmentCreateRequest,
+    ) -> OrgDepartmentRecord:
+        record = store.create_org_department(
+            ws_id,
+            name_zh=payload.name_zh,
+            owner_name=payload.owner_name,
+            dsh_bu_scope=payload.dsh_bu_scope,
+            accent_color=payload.accent_color,
+            description_zh=payload.description_zh,
+            process_status_by_bu=_process_status_by_bu(ws_id),
+        )
+        events.publish(
+            workspace_id=ws_id,
+            bu_id=record.dsh_bu_scope,
+            event_type="org_updated",
+            phase="org_rbac",
+            title=f"新建业务部门：{record.name_zh}",
+            detail=f"负责人 {record.owner_name} · 绑定隔离作用域 {record.dsh_bu_scope}",
+            payload={
+                "kind": "department_created",
+                "dept_id": record.dept_id,
+                "name_zh": record.name_zh,
+                "dsh_bu_scope": record.dsh_bu_scope,
+            },
+        )
+        return record
+
+    @app.post(
+        "/api/workspaces/{ws_id}/org/personas",
+        response_model=OrgPersonaRecord,
+        status_code=201,
+        responses=error_responses,
+        tags=["organization"],
+    )
+    def create_org_persona(
+        ws_id: str,
+        payload: OrgPersonaCreateRequest,
+    ) -> OrgPersonaRecord:
+        record = store.create_org_persona(
+            ws_id,
+            display_name=payload.display_name,
+            title_zh=payload.title_zh,
+            dept_id=payload.dept_id,
+            actor_role=payload.actor_role,
+        )
+        events.publish(
+            workspace_id=ws_id,
+            bu_id=record.actor_bu,
+            event_type="org_updated",
+            phase="org_rbac",
+            title=f"新增成员身份：{record.display_name}（{record.title_zh}）",
+            detail=record.scope_summary_zh,
+            payload={
+                "kind": "persona_created",
+                "persona_id": record.persona_id,
+                "dept_id": record.dept_id,
+                "actor_bu": record.actor_bu,
+                "actor_role": record.actor_role,
+            },
+        )
+        return record
+
+    @app.post(
+        "/api/workspaces/{ws_id}/org/grants",
+        response_model=OrgAccessGrantRecord,
+        status_code=201,
+        responses=error_responses,
+        tags=["organization"],
+    )
+    def create_org_access_grant(
+        ws_id: str,
+        payload: OrgAccessGrantCreateRequest,
+    ) -> OrgAccessGrantRecord:
+        grant, receipt = policy.authorize_org_elevation_grant_issue(
+            workspace_id=ws_id,
+            target_table=payload.target_table,
+            grantee_bu=payload.grantee_bu,
+            granted_by=payload.granted_by,
+            reason_zh=payload.reason_zh,
+        )
+        events.publish(
+            workspace_id=ws_id,
+            bu_id=grant.grantee_bu,
+            event_type="org_updated",
+            phase="org_rbac",
+            title=f"已签发跨部门脱敏授权：{grant.target_table} → {grant.grantee_bu}",
+            detail=f"授权人：{grant.granted_by} · 审计回执 {receipt.receipt_id}",
+            payload={
+                "kind": "grant_issued",
+                "grant_id": grant.grant_id,
+                "target_table": grant.target_table,
+                "grantee_bu": grant.grantee_bu,
+                "audit_receipt_id": receipt.receipt_id,
+            },
+        )
+        return grant
+
+    @app.delete(
+        "/api/workspaces/{ws_id}/org/grants/{grant_id}",
+        response_model=OrgAccessGrantRevokeResponse,
+        responses=error_responses,
+        tags=["organization"],
+    )
+    def revoke_org_access_grant(
+        ws_id: str,
+        grant_id: str,
+    ) -> OrgAccessGrantRevokeResponse:
+        grant, receipt = policy.authorize_org_elevation_grant_revoke(
+            workspace_id=ws_id,
+            grant_id=grant_id,
+        )
+        events.publish(
+            workspace_id=ws_id,
+            bu_id=grant.grantee_bu,
+            event_type="org_updated",
+            phase="org_rbac",
+            title=f"已撤销跨部门授权：{grant.target_table}（{grant.grantee_bu}）",
+            detail=f"已恢复 403 强隔离 · 审计回执 {receipt.receipt_id}",
+            payload={
+                "kind": "grant_revoked",
+                "grant_id": grant.grant_id,
+                "target_table": grant.target_table,
+                "grantee_bu": grant.grantee_bu,
+                "audit_receipt_id": receipt.receipt_id,
+            },
+        )
+        return OrgAccessGrantRevokeResponse(grant_id=grant.grant_id, status="revoked")
+
+    @app.post(
+        "/api/workspaces/{ws_id}/org/processes/{bu_slug}/warm",
+        response_model=OrgProcessWarmResponse,
+        responses=error_responses,
+        tags=["organization"],
+    )
+    async def warm_org_bu_process(
+        ws_id: str,
+        bu_slug: str,
+    ) -> OrgProcessWarmResponse:
+        store.get_workspace(ws_id)
+        if bu_slug not in ("federation", "finance", "ecommerce"):
+            raise StoreNotFoundError("unknown_bu_scope", f"Unknown BU slug: {bu_slug!r}")
+        pool: DshWebPool | None = getattr(app.state, "dsh_web_pool", None)
+        if pool is None:
+            return OrgProcessWarmResponse(
+                bu_slug=bu_slug,  # type: ignore[arg-type]
+                status="unavailable",
+                pid=None,
+            )
+        try:
+            inst = await pool.aensure_started(ws_id, bu_slug)
+        except DshWebBootError as exc:
+            return _error_json(502, "dsh_web_boot_failed", str(exc))  # type: ignore[return-value]
+        events.publish(
+            workspace_id=ws_id,
+            bu_id=SLUG_TO_BU_ID[bu_slug],
+            event_type="org_updated",
+            phase="org_rbac",
+            title=f"已预热 {bu_slug} 部门独立隔离进程（PID {inst.pid}）",
+            detail=f"OS 级隔离 dsh --profile web 子进程就绪（端口 {inst.port}）。",
+            payload={
+                "kind": "process_warmed",
+                "bu_slug": bu_slug,
+                "pid": inst.pid,
+                "status": "running",
+            },
+        )
+        return OrgProcessWarmResponse(
+            bu_slug=bu_slug,  # type: ignore[arg-type]
+            status="running",
+            pid=inst.pid,
         )
 
     @app.post(

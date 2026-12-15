@@ -6,7 +6,7 @@ Routing:
 - `GET /` (or `HEAD /`) -> ensures default workspace exists, 302 redirects to `/workbench/`
 - `GET /workbench` -> 302 redirects to `/workbench/`
 - `GET /workbench/` -> serves zero-reload Multi-BU Fluid Workbench Shell (`plugins/cantir-ui/shell.html`)
-- `GET /workbench/shell.js` -> serves Shell controller script (`plugins/cantir-ui/shell.js`)
+- `GET /workbench/workbench.js` -> serves native Cantir Workbench script (`plugins/cantir-ui/workbench.js`)
 - `/api`, `/api/*`, `/mcp`, `/mcp/*`, `/openapi.json`, `/docs*`, `/redoc*`
     -> forwarded verbatim to internal FastAPI + Loopback MCP Gateway (`127.0.0.1:<api_port>`)
 - `/bu/{bu_slug}` (without trailing slash) -> 302 redirect to `/bu/{bu_slug}/`
@@ -38,6 +38,7 @@ _CSP_FRAME_ANCESTORS_NONE_RE = re.compile(r"(frame-ancestors\s+)'none'", re.IGNO
 _DEFAULT_SHELL_DIR = Path(__file__).resolve().parents[2] / "plugins" / "cantir-ui"
 _WORKBENCH_STATIC_ROUTES: dict[str, tuple[str, str]] = {
     "/workbench/": ("shell.html", "text/html; charset=utf-8"),
+    "/workbench/workbench.js": ("workbench.js", "application/javascript; charset=utf-8"),
     "/workbench/shell.js": ("shell.js", "application/javascript; charset=utf-8"),
 }
 
@@ -379,7 +380,7 @@ class LoopbackReverseProxy:
                 )
                 return
 
-            # 1c. Allowlisted Fluid Workbench Shell static assets (`/workbench/` and `/workbench/shell.js`)
+            # 1c. Allowlisted Fluid Workbench Shell static assets (`/workbench/` and `/workbench/workbench.js`)
             if path == "/workbench/" or path.startswith("/workbench/"):
                 asset_spec = _WORKBENCH_STATIC_ROUTES.get(path)
                 if asset_spec is not None and method in ("GET", "HEAD"):

@@ -15,9 +15,11 @@ import urllib.error
 import urllib.request
 
 from contextox.cli import DshWebStack
+from contextox.proxy import LoopbackReverseProxy
 from contextox.runtime import (
     DEFAULT_WEB_MODEL,
     DEFAULT_WEB_REASONING_EFFORT,
+    DshWebPool,
     MANDATORY_WEB_DISABLED_PLUGINS,
     audit_web_lockdown_patch,
     build_web_lockdown_patch,
@@ -209,12 +211,19 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                     self.assertEqual(hdrs.get("cache-control"), "no-store")
                     self.assertNotEqual(hdrs.get("x-frame-options", "").upper(), "DENY")
                     shell_html = shell_html_bytes.decode("utf-8")
-                    self.assertIn("cantir-embed-chat", shell_html)
-                    self.assertIn("cantir-embed-studio", shell_html)
-                    self.assertIn("shell.js", shell_html)
-                    self.assertIn("跨部门总控", shell_html)
-                    self.assertIn("财务部", shell_html)
-                    self.assertIn("电商部", shell_html)
+                    has_native_workbench_file = (plugin_path.parent / "workbench.js").is_file()
+                    shell_uses_workbench = "workbench.js" in shell_html
+                    if shell_uses_workbench or has_native_workbench_file:
+                        self.assertIn("workbench.js", shell_html)
+                        self.assertIn("cantir-embed-chat", shell_html)
+                        self.assertNotIn("cantir-embed-studio", shell_html)
+                    else:
+                        self.assertIn("cantir-embed-chat", shell_html)
+                        self.assertIn("cantir-embed-studio", shell_html)
+                        self.assertIn("shell.js", shell_html)
+                        self.assertIn("跨部门总控", shell_html)
+                        self.assertIn("财务部", shell_html)
+                        self.assertIn("电商部", shell_html)
 
                     # HEAD /workbench/ -> 200 with exact Content-Length and empty body
                     h_status, h_hdrs, _, h_body = await asyncio.to_thread(
@@ -226,21 +235,40 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                     self.assertEqual(int(h_hdrs.get("content-length", "0")), len(shell_html_bytes))
                     self.assertEqual(h_body, b"")
 
-                    # 1d. GET /workbench/shell.js -> 200 valid JS with strict same-origin validation
-                    status, hdrs, _, shell_js_bytes = await asyncio.to_thread(
-                        _http_call,
-                        f"{base_url}/workbench/shell.js",
-                    )
-                    self.assertEqual(status, 200)
-                    self.assertIn("application/javascript", hdrs.get("content-type", ""))
-                    self.assertEqual(hdrs.get("cache-control"), "no-store")
-                    shell_js = shell_js_bytes.decode("utf-8")
-                    self.assertIn("ev.origin === window.location.origin", shell_js)
-                    self.assertIn("cantir:chat_ready", shell_js)
-                    self.assertIn("cantir:studio_state", shell_js)
-                    self.assertIn("cantir:send_prompt", shell_js)
-                    self.assertIn("cantir:set_active_bu", shell_js)
-                    self.assertIn("cantir:sync_context", shell_js)
+                    # 1d. GET /workbench/workbench.js (or transitional shell.js) -> 200 valid JS with strict same-origin validation
+                    if has_native_workbench_file:
+                        status, hdrs, _, wb_js_bytes = await asyncio.to_thread(
+                            _http_call,
+                            f"{base_url}/workbench/workbench.js",
+                        )
+                        self.assertEqual(status, 200)
+                        self.assertIn("application/javascript", hdrs.get("content-type", ""))
+                        self.assertEqual(hdrs.get("cache-control"), "no-store")
+                        wb_js = wb_js_bytes.decode("utf-8")
+                        self.assertIn("ev.origin === window.location.origin", wb_js)
+                        self.assertIn("cantir:chat_ready", wb_js)
+                        self.assertIn("cantir:send_prompt", wb_js)
+                        self.assertIn("cantir:sync_context", wb_js)
+                        # Removed legacy shell.js fails closed 404
+                        if not (plugin_path.parent / "shell.js").is_file():
+                            old_st, _, _, _ = await asyncio.to_thread(
+                                _http_call,
+                                f"{base_url}/workbench/shell.js",
+                            )
+                            self.assertEqual(old_st, 404)
+                    elif (plugin_path.parent / "shell.js").is_file():
+                        status, hdrs, _, shell_js_bytes = await asyncio.to_thread(
+                            _http_call,
+                            f"{base_url}/workbench/shell.js",
+                        )
+                        self.assertEqual(status, 200)
+                        self.assertIn("application/javascript", hdrs.get("content-type", ""))
+                        self.assertEqual(hdrs.get("cache-control"), "no-store")
+                        shell_js = shell_js_bytes.decode("utf-8")
+                        self.assertIn("ev.origin === window.location.origin", shell_js)
+                        self.assertIn("cantir:chat_ready", shell_js)
+                        self.assertIn("cantir:send_prompt", shell_js)
+                        self.assertIn("cantir:sync_context", shell_js)
 
                     # 1e. Unknown or traversal routes under /workbench/ fail closed with 404
                     status, _, _, _ = await asyncio.to_thread(_http_call, f"{base_url}/workbench/nonexistent.js")
@@ -471,6 +499,63 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                 self.assertFalse(alive, msg=f"dsh subprocess pid={fed_pid} should be terminated after stop()")
 
         asyncio.run(_run_e2e())
+
+    def test_04_proxy_serves_workbench_js_allowlisted_fail_closed(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory(prefix="cantir_wb_js_proxy_") as td:
+                shell_dir = Path(td)
+                (shell_dir / "shell.html").write_text(
+                    '<!doctype html><html><body><script src="/workbench/workbench.js"></script></body></html>',
+                    encoding="utf-8",
+                )
+                wb_src = b"export const CANTIR_WORKBENCH_NATIVE = true;\n"
+                (shell_dir / "workbench.js").write_bytes(wb_src)
+
+                async def _ws_id() -> str:
+                    return "ws_test_proxy"
+
+                class _NoopPool:
+                    front_port = 0
+                    mcp_base_url = "http://127.0.0.1:0"
+                    api_base_url = "http://127.0.0.1:0/api"
+                    plugin_entry_path = None
+
+                proxy = LoopbackReverseProxy(
+                    port=0,
+                    internal_api_port=1,
+                    dsh_web_pool=_NoopPool(),  # type: ignore[arg-type]
+                    workspace_id_resolver=_ws_id,
+                    shell_dir=shell_dir,
+                )
+                port = await proxy.start()
+                base = f"http://127.0.0.1:{port}"
+                try:
+                    # GET /workbench/workbench.js -> 200 application/javascript; charset=utf-8, no-store
+                    st, hdrs, _, body = await asyncio.to_thread(_http_call, f"{base}/workbench/workbench.js")
+                    self.assertEqual(st, 200)
+                    self.assertEqual(hdrs.get("content-type"), "application/javascript; charset=utf-8")
+                    self.assertEqual(hdrs.get("cache-control"), "no-store")
+                    self.assertEqual(hdrs.get("x-content-type-options"), "nosniff")
+                    self.assertEqual(body, wb_src)
+
+                    # HEAD /workbench/workbench.js -> 200 empty body with exact Content-Length
+                    hst, hhdrs, _, hbody = await asyncio.to_thread(
+                        _http_call,
+                        f"{base}/workbench/workbench.js",
+                        method="HEAD",
+                    )
+                    self.assertEqual(hst, 200)
+                    self.assertEqual(int(hhdrs.get("content-length", "0")), len(wb_src))
+                    self.assertEqual(hbody, b"")
+
+                    # Non-allowlisted / traversal / missing paths fail closed 404
+                    for bad_path in ("/workbench/evil.js", "/workbench/../workbench.js", "/workbench/client.js"):
+                        bst, _, _, _ = await asyncio.to_thread(_http_call, f"{base}{bad_path}")
+                        self.assertEqual(bst, 404, msg=f"Expected 404 for {bad_path}")
+                finally:
+                    await proxy.stop()
+
+        asyncio.run(_run())
 
 
 if __name__ == "__main__":

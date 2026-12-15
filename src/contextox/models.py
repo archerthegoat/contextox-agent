@@ -81,6 +81,19 @@ KbStepStatus = Literal["done", "active", "waiting", "locked"]
 KbDraftStatus = Literal["draft", "in_review", "business_confirmed", "merged"]
 KbFieldJsonType = Literal["string", "number", "integer", "boolean", "array", "object"]
 KbConfirmDecision = Literal["approved", "rejected"]
+OrgPersonaRole = Literal["super_admin", "federation_mediator", "bu_analyst", "kb_admin"]
+OrgCreatePersonaRole = Literal["bu_analyst", "federation_mediator", "kb_admin"]
+OrgGrantStatus = Literal["active", "revoked"]
+OrgProcessStatus = Literal["running", "stopped"]
+OrgPermissionEffect = Literal[
+    "owner",
+    "shared",
+    "aggregate",
+    "elevated",
+    "super_admin_masked",
+    "denied",
+]
+KbViewType = Literal["table", "fields", "board", "lineage", "schema"]
 
 BU_TO_MCP_SCOPE: dict[BuId, McpBuScope] = {
     "fin_bu": "bu-finance",
@@ -1143,6 +1156,331 @@ class KbPipelineResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Enterprise Organization, Departments, Personas & 4-Tier Elevation Grants
+# ---------------------------------------------------------------------------
+
+
+class OrgDepartmentRecord(BaseModel):
+    """Persisted enterprise department mapped to an OS-isolated `dsh` BU scope."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dept_id: str
+    workspace_id: str
+    slug: str
+    name_zh: str
+    owner_name: str
+    dsh_bu_scope: BuId
+    accent_color: str
+    description_zh: str = ""
+    is_builtin: bool = False
+    table_count: int = Field(default=0, ge=0)
+    kb_count: int = Field(default=0, ge=0)
+    process_status: OrgProcessStatus = "stopped"
+    process_pid: int | None = None
+    created_at: str
+
+
+class OrgDepartmentCreateRequest(BaseModel):
+    """Request to create a custom business department inside a workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name_zh: str = Field(min_length=1, max_length=80)
+    owner_name: str = Field(min_length=1, max_length=80)
+    dsh_bu_scope: BuId = "federation_mediator"
+    accent_color: str = Field(default="#14B8A6", min_length=4, max_length=32)
+    description_zh: str = Field(default="", max_length=400)
+
+    @field_validator("name_zh", "owner_name", "accent_color")
+    @classmethod
+    def _strip_dept_required(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field cannot be empty or whitespace.")
+        return cleaned
+
+
+class OrgPersonaRecord(BaseModel):
+    """Persisted local simulated member/persona identity bound to a department & role."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    persona_id: str
+    workspace_id: str
+    display_name: str
+    title_zh: str
+    dept_id: str
+    actor_bu: BuId
+    actor_role: OrgPersonaRole
+    scope_summary_zh: str
+    is_default: bool = False
+    is_builtin: bool = False
+    created_at: str
+
+
+class OrgPersonaCreateRequest(BaseModel):
+    """Request to create a custom member persona under an existing department."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: str = Field(min_length=1, max_length=80)
+    title_zh: str = Field(min_length=1, max_length=80)
+    dept_id: str = Field(min_length=1, max_length=80)
+    actor_role: OrgCreatePersonaRole = "bu_analyst"
+
+    @field_validator("display_name", "title_zh", "dept_id")
+    @classmethod
+    def _strip_persona_required(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field cannot be empty or whitespace.")
+        return cleaned
+
+
+class OrgAccessGrantRecord(BaseModel):
+    """Persisted revocable cross-BU masked elevation grant for an ELEVATION_GATED table."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grant_id: str
+    workspace_id: str
+    target_table: str
+    grantee_bu: BuId
+    granted_by: str
+    reason_zh: str = ""
+    status: OrgGrantStatus
+    created_at: str
+    revoked_at: str | None = None
+
+
+class OrgAccessGrantCreateRequest(BaseModel):
+    """Request to issue a revocable cross-BU elevation grant on an ELEVATION_GATED table."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_table: str = Field(min_length=1, max_length=160)
+    grantee_bu: BuId
+    granted_by: str = Field(min_length=1, max_length=120)
+    reason_zh: str = Field(default="", max_length=500)
+
+    @field_validator("target_table", "granted_by")
+    @classmethod
+    def _strip_grant_required(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field cannot be empty or whitespace.")
+        return cleaned
+
+
+class OrgAccessGrantRevokeResponse(BaseModel):
+    """Receipt returned after revoking an organization cross-BU elevation grant."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grant_id: str
+    status: Literal["revoked"] = "revoked"
+
+
+class OrgPermissionCell(BaseModel):
+    """Single `(table, actor)` cell inside the 4-Tier Permission Matrix."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    effect: OrgPermissionEffect
+    label_zh: str
+    grant_id: str | None = None
+    can_grant: bool = False
+
+
+class OrgPermissionByBu(BaseModel):
+    """Per-BU and Super-Admin access cells for a single workspace data asset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fin_bu: OrgPermissionCell
+    ecom_bu: OrgPermissionCell
+    federation_mediator: OrgPermissionCell
+    super_admin: OrgPermissionCell
+
+
+class OrgPermissionMatrixRow(BaseModel):
+    """One data asset row in the workspace 4-Tier Permission Matrix."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    table_name: str
+    owner_bu: str
+    access_tier: AccessTier
+    row_count: int = Field(default=0, ge=0)
+    access_by_bu: OrgPermissionByBu
+
+
+class OrgOverviewResponse(BaseModel):
+    """Unified organization, departments, personas, grants, and 4-tier matrix payload."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    enterprise_name: str
+    departments: list[OrgDepartmentRecord]
+    personas: list[OrgPersonaRecord]
+    grants: list[OrgAccessGrantRecord]
+    permission_matrix: list[OrgPermissionMatrixRow]
+
+
+class OrgProcessWarmResponse(BaseModel):
+    """Result of warming an OS-isolated `dsh --profile web` BU subprocess."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bu_slug: Literal["federation", "finance", "ecommerce"]
+    status: Literal["running", "unavailable"]
+    pid: int | None = None
+
+
+# ---------------------------------------------------------------------------
+# Enterprise Knowledge Base Multi-Views & Lineage Contracts
+# ---------------------------------------------------------------------------
+
+
+class KbViewDataColumn(BaseModel):
+    """Single column descriptor for live Knowledge Base view data."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: str
+    label_zh: str
+    dtype: str
+    access_tier: AccessTier
+
+
+class KbLineageSourceNode(BaseModel):
+    """Zone 0 source table or uploaded asset node in a Knowledge Base lineage graph."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    table_name: str
+    label_zh: str
+    owner_bu: str
+    access_tier: AccessTier
+    row_count: int = Field(default=0, ge=0)
+
+
+class KbLineageTransformNode(BaseModel):
+    """Read-only cleansing / PEP governance transform node in a Knowledge Base lineage graph."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    label_zh: str
+    rules_count: int = Field(default=0, ge=0)
+
+
+class KbLineageKbNode(BaseModel):
+    """Published Knowledge Base model node in a lineage graph."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    label_zh: str
+    version: str
+    field_count: int = Field(default=0, ge=0)
+
+
+class KbLineageConsumerNode(BaseModel):
+    """Authorized consuming department node in a Knowledge Base lineage graph."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    label_zh: str
+    access_label: str
+
+
+class KbLineageEdge(BaseModel):
+    """Directed lineage edge connecting source -> transform -> KB -> consumer nodes."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    from_id: str = Field(alias="from")
+    to: str
+    label_zh: str
+
+
+class KbLineageGraph(BaseModel):
+    """4-column Enterprise Knowledge Base lineage graph."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_nodes: list[KbLineageSourceNode]
+    transform_nodes: list[KbLineageTransformNode]
+    kb_node: KbLineageKbNode
+    consumer_nodes: list[KbLineageConsumerNode]
+    edges: list[KbLineageEdge]
+
+
+class KbSavedViewRecord(BaseModel):
+    """Built-in or user-saved custom view configuration for a Knowledge Base entry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    view_id: str
+    name_zh: str
+    view_type: KbViewType
+    group_by: str | None = None
+    visible_columns: list[str] = Field(default_factory=list)
+    filter_tier: str | None = None
+    is_builtin: bool = False
+    created_at: str | None = None
+
+
+class KbSavedViewCreateRequest(BaseModel):
+    """Request to save a custom named view on an Enterprise Knowledge Base entry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name_zh: str = Field(min_length=1, max_length=80)
+    view_type: KbViewType
+    group_by: str | None = Field(default=None, max_length=80)
+    filter_tier: str | None = Field(default=None, max_length=64)
+    visible_columns: list[str] = Field(default_factory=list, max_length=64)
+
+    @field_validator("name_zh")
+    @classmethod
+    def _strip_view_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("name_zh cannot be empty.")
+        return cleaned
+
+
+class KbSavedViewDeleteResponse(BaseModel):
+    """Receipt returned after deleting a custom saved Knowledge Base view."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    view_id: str
+    deleted: bool = True
+
+
+class KbEntryViewDataResponse(BaseModel):
+    """Live PEP-audited data rows, lineage graph, and saved views for a Knowledge Base entry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    entry_id: str
+    entity_name_zh: str
+    data_columns: list[KbViewDataColumn]
+    data_rows: list[dict[str, Any]]
+    lineage: KbLineageGraph
+    saved_views: list[KbSavedViewRecord]
+    receipt_id: str
+
+
+# ---------------------------------------------------------------------------
 # Compatibility Models for `contextox.local_settings` (Keychain settings)
 # ---------------------------------------------------------------------------
 
@@ -1241,19 +1579,31 @@ __all__ = [
     "KbConfirmationRecord",
     "KbDraftStatus",
     "KbEntryListResponse",
+    "KbEntryViewDataResponse",
     "KbFieldJsonType",
     "KbFinalApprovalState",
     "KbFinalApproveRequest",
     "KbFinalApproveResponse",
+    "KbLineageConsumerNode",
+    "KbLineageEdge",
+    "KbLineageGraph",
+    "KbLineageKbNode",
+    "KbLineageSourceNode",
+    "KbLineageTransformNode",
     "KbPipelineResponse",
     "KbPipelineStepRecord",
     "KbPushReviewRequest",
+    "KbSavedViewCreateRequest",
+    "KbSavedViewDeleteResponse",
+    "KbSavedViewRecord",
     "KbSchemaDraftRecord",
     "KbSchemaDraftUpdateRequest",
     "KbSchemaField",
     "KbStepStatus",
     "KbSuperAdminQuickConfirmRequest",
     "KbSuperAdminQuickConfirmResponse",
+    "KbViewDataColumn",
+    "KbViewType",
     "KnowledgeBaseEntryRecord",
     "MCP_SCOPE_TO_BU",
     "MarketingBridgeSummary",
@@ -1263,6 +1613,23 @@ __all__ = [
     "ModelSettingsResponse",
     "ModelSettingsUpdateRequest",
     "OperatingBuId",
+    "OrgAccessGrantCreateRequest",
+    "OrgAccessGrantRecord",
+    "OrgAccessGrantRevokeResponse",
+    "OrgCreatePersonaRole",
+    "OrgDepartmentCreateRequest",
+    "OrgDepartmentRecord",
+    "OrgGrantStatus",
+    "OrgOverviewResponse",
+    "OrgPermissionByBu",
+    "OrgPermissionCell",
+    "OrgPermissionEffect",
+    "OrgPermissionMatrixRow",
+    "OrgPersonaCreateRequest",
+    "OrgPersonaRecord",
+    "OrgPersonaRole",
+    "OrgProcessStatus",
+    "OrgProcessWarmResponse",
     "PhysicalAnomaly",
     "PhysicalAnomalyReport",
     "PolicyAuditReceipt",

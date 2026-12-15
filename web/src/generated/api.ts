@@ -349,6 +349,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{ws_id}/kb/entries/{entry_id}/view-data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Kb Entry View Data */
+        get: operations["get_kb_entry_view_data_api_workspaces__ws_id__kb_entries__entry_id__view_data_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/kb/entries/{entry_id}/views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Kb Entry View */
+        post: operations["create_kb_entry_view_api_workspaces__ws_id__kb_entries__entry_id__views_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/kb/entries/{entry_id}/views/{view_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Kb Entry View */
+        delete: operations["delete_kb_entry_view_api_workspaces__ws_id__kb_entries__entry_id__views__view_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{ws_id}/kb/final-approve": {
         parameters: {
             query?: never;
@@ -479,6 +530,108 @@ export interface paths {
         get: operations["get_mission_api_workspaces__ws_id__missions__mission_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/org/departments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Org Department */
+        post: operations["create_org_department_api_workspaces__ws_id__org_departments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/org/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Org Access Grant */
+        post: operations["create_org_access_grant_api_workspaces__ws_id__org_grants_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/org/grants/{grant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Org Access Grant */
+        delete: operations["revoke_org_access_grant_api_workspaces__ws_id__org_grants__grant_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/org/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Org Overview */
+        get: operations["get_org_overview_api_workspaces__ws_id__org_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/org/personas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Org Persona */
+        post: operations["create_org_persona_api_workspaces__ws_id__org_personas_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/org/processes/{bu_slug}/warm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Warm Org Bu Process */
+        post: operations["warm_org_bu_process_api_workspaces__ws_id__org_processes__bu_slug__warm_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1821,6 +1974,29 @@ export interface components {
             workspace_id: string;
         };
         /**
+         * KbEntryViewDataResponse
+         * @description Live PEP-audited data rows, lineage graph, and saved views for a Knowledge Base entry.
+         */
+        KbEntryViewDataResponse: {
+            /** Data Columns */
+            data_columns: components["schemas"]["KbViewDataColumn"][];
+            /** Data Rows */
+            data_rows: {
+                [key: string]: unknown;
+            }[];
+            /** Entity Name Zh */
+            entity_name_zh: string;
+            /** Entry Id */
+            entry_id: string;
+            lineage: components["schemas"]["KbLineageGraph"];
+            /** Receipt Id */
+            receipt_id: string;
+            /** Saved Views */
+            saved_views: components["schemas"]["KbSavedViewRecord"][];
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
          * KbFinalApprovalState
          * @description Step 6 High-Privilege Final Approval gate readiness and latest published status.
          */
@@ -1887,6 +2063,101 @@ export interface components {
             schema_draft: components["schemas"]["KbSchemaDraftRecord"];
         };
         /**
+         * KbLineageConsumerNode
+         * @description Authorized consuming department node in a Knowledge Base lineage graph.
+         */
+        KbLineageConsumerNode: {
+            /** Access Label */
+            access_label: string;
+            /** Id */
+            id: string;
+            /** Label Zh */
+            label_zh: string;
+        };
+        /**
+         * KbLineageEdge
+         * @description Directed lineage edge connecting source -> transform -> KB -> consumer nodes.
+         */
+        KbLineageEdge: {
+            /** From */
+            from: string;
+            /** Label Zh */
+            label_zh: string;
+            /** To */
+            to: string;
+        };
+        /**
+         * KbLineageGraph
+         * @description 4-column Enterprise Knowledge Base lineage graph.
+         */
+        KbLineageGraph: {
+            /** Consumer Nodes */
+            consumer_nodes: components["schemas"]["KbLineageConsumerNode"][];
+            /** Edges */
+            edges: components["schemas"]["KbLineageEdge"][];
+            kb_node: components["schemas"]["KbLineageKbNode"];
+            /** Source Nodes */
+            source_nodes: components["schemas"]["KbLineageSourceNode"][];
+            /** Transform Nodes */
+            transform_nodes: components["schemas"]["KbLineageTransformNode"][];
+        };
+        /**
+         * KbLineageKbNode
+         * @description Published Knowledge Base model node in a lineage graph.
+         */
+        KbLineageKbNode: {
+            /**
+             * Field Count
+             * @default 0
+             */
+            field_count: number;
+            /** Id */
+            id: string;
+            /** Label Zh */
+            label_zh: string;
+            /** Version */
+            version: string;
+        };
+        /**
+         * KbLineageSourceNode
+         * @description Zone 0 source table or uploaded asset node in a Knowledge Base lineage graph.
+         */
+        KbLineageSourceNode: {
+            /**
+             * Access Tier
+             * @enum {string}
+             */
+            access_tier: "PRIVATE_NEVER_CROSS" | "ELEVATION_GATED" | "BOUNDARY_AGGREGATE" | "SHARED_CONTRACT";
+            /** Id */
+            id: string;
+            /** Label Zh */
+            label_zh: string;
+            /** Owner Bu */
+            owner_bu: string;
+            /**
+             * Row Count
+             * @default 0
+             */
+            row_count: number;
+            /** Table Name */
+            table_name: string;
+        };
+        /**
+         * KbLineageTransformNode
+         * @description Read-only cleansing / PEP governance transform node in a Knowledge Base lineage graph.
+         */
+        KbLineageTransformNode: {
+            /** Id */
+            id: string;
+            /** Label Zh */
+            label_zh: string;
+            /**
+             * Rules Count
+             * @default 0
+             */
+            rules_count: number;
+        };
+        /**
          * KbPipelineResponse
          * @description Unified 6-Step Knowledge Base Construction Flowchart state payload.
          */
@@ -1941,6 +2212,66 @@ export interface components {
             note: string;
             /** Schema Sha256 */
             schema_sha256: string;
+        };
+        /**
+         * KbSavedViewCreateRequest
+         * @description Request to save a custom named view on an Enterprise Knowledge Base entry.
+         */
+        KbSavedViewCreateRequest: {
+            /** Filter Tier */
+            filter_tier?: string | null;
+            /** Group By */
+            group_by?: string | null;
+            /** Name Zh */
+            name_zh: string;
+            /**
+             * View Type
+             * @enum {string}
+             */
+            view_type: "table" | "fields" | "board" | "lineage" | "schema";
+            /** Visible Columns */
+            visible_columns?: string[];
+        };
+        /**
+         * KbSavedViewDeleteResponse
+         * @description Receipt returned after deleting a custom saved Knowledge Base view.
+         */
+        KbSavedViewDeleteResponse: {
+            /**
+             * Deleted
+             * @default true
+             */
+            deleted: boolean;
+            /** View Id */
+            view_id: string;
+        };
+        /**
+         * KbSavedViewRecord
+         * @description Built-in or user-saved custom view configuration for a Knowledge Base entry.
+         */
+        KbSavedViewRecord: {
+            /** Created At */
+            created_at?: string | null;
+            /** Filter Tier */
+            filter_tier?: string | null;
+            /** Group By */
+            group_by?: string | null;
+            /**
+             * Is Builtin
+             * @default false
+             */
+            is_builtin: boolean;
+            /** Name Zh */
+            name_zh: string;
+            /** View Id */
+            view_id: string;
+            /**
+             * View Type
+             * @enum {string}
+             */
+            view_type: "table" | "fields" | "board" | "lineage" | "schema";
+            /** Visible Columns */
+            visible_columns?: string[];
         };
         /**
          * KbSchemaDraftRecord
@@ -2058,6 +2389,23 @@ export interface components {
              */
             idempotent_replay: boolean;
             schema_draft: components["schemas"]["KbSchemaDraftRecord"];
+        };
+        /**
+         * KbViewDataColumn
+         * @description Single column descriptor for live Knowledge Base view data.
+         */
+        KbViewDataColumn: {
+            /**
+             * Access Tier
+             * @enum {string}
+             */
+            access_tier: "PRIVATE_NEVER_CROSS" | "ELEVATION_GATED" | "BOUNDARY_AGGREGATE" | "SHARED_CONTRACT";
+            /** Dtype */
+            dtype: string;
+            /** Key */
+            key: string;
+            /** Label Zh */
+            label_zh: string;
         };
         /**
          * KnowledgeBaseEntryRecord
@@ -2269,6 +2617,297 @@ export interface components {
             model?: string | null;
             /** Provider */
             provider?: ("deepseek-official" | "openai-compatible") | null;
+        };
+        /**
+         * OrgAccessGrantCreateRequest
+         * @description Request to issue a revocable cross-BU elevation grant on an ELEVATION_GATED table.
+         */
+        OrgAccessGrantCreateRequest: {
+            /** Granted By */
+            granted_by: string;
+            /**
+             * Grantee Bu
+             * @enum {string}
+             */
+            grantee_bu: "fin_bu" | "ecom_bu" | "federation_mediator";
+            /**
+             * Reason Zh
+             * @default
+             */
+            reason_zh: string;
+            /** Target Table */
+            target_table: string;
+        };
+        /**
+         * OrgAccessGrantRecord
+         * @description Persisted revocable cross-BU masked elevation grant for an ELEVATION_GATED table.
+         */
+        OrgAccessGrantRecord: {
+            /** Created At */
+            created_at: string;
+            /** Grant Id */
+            grant_id: string;
+            /** Granted By */
+            granted_by: string;
+            /**
+             * Grantee Bu
+             * @enum {string}
+             */
+            grantee_bu: "fin_bu" | "ecom_bu" | "federation_mediator";
+            /**
+             * Reason Zh
+             * @default
+             */
+            reason_zh: string;
+            /** Revoked At */
+            revoked_at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "revoked";
+            /** Target Table */
+            target_table: string;
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
+         * OrgAccessGrantRevokeResponse
+         * @description Receipt returned after revoking an organization cross-BU elevation grant.
+         */
+        OrgAccessGrantRevokeResponse: {
+            /** Grant Id */
+            grant_id: string;
+            /**
+             * Status
+             * @default revoked
+             * @constant
+             */
+            status: "revoked";
+        };
+        /**
+         * OrgDepartmentCreateRequest
+         * @description Request to create a custom business department inside a workspace.
+         */
+        OrgDepartmentCreateRequest: {
+            /**
+             * Accent Color
+             * @default #14B8A6
+             */
+            accent_color: string;
+            /**
+             * Description Zh
+             * @default
+             */
+            description_zh: string;
+            /**
+             * Dsh Bu Scope
+             * @default federation_mediator
+             * @enum {string}
+             */
+            dsh_bu_scope: "fin_bu" | "ecom_bu" | "federation_mediator";
+            /** Name Zh */
+            name_zh: string;
+            /** Owner Name */
+            owner_name: string;
+        };
+        /**
+         * OrgDepartmentRecord
+         * @description Persisted enterprise department mapped to an OS-isolated `dsh` BU scope.
+         */
+        OrgDepartmentRecord: {
+            /** Accent Color */
+            accent_color: string;
+            /** Created At */
+            created_at: string;
+            /** Dept Id */
+            dept_id: string;
+            /**
+             * Description Zh
+             * @default
+             */
+            description_zh: string;
+            /**
+             * Dsh Bu Scope
+             * @enum {string}
+             */
+            dsh_bu_scope: "fin_bu" | "ecom_bu" | "federation_mediator";
+            /**
+             * Is Builtin
+             * @default false
+             */
+            is_builtin: boolean;
+            /**
+             * Kb Count
+             * @default 0
+             */
+            kb_count: number;
+            /** Name Zh */
+            name_zh: string;
+            /** Owner Name */
+            owner_name: string;
+            /** Process Pid */
+            process_pid?: number | null;
+            /**
+             * Process Status
+             * @default stopped
+             * @enum {string}
+             */
+            process_status: "running" | "stopped";
+            /** Slug */
+            slug: string;
+            /**
+             * Table Count
+             * @default 0
+             */
+            table_count: number;
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
+         * OrgOverviewResponse
+         * @description Unified organization, departments, personas, grants, and 4-tier matrix payload.
+         */
+        OrgOverviewResponse: {
+            /** Departments */
+            departments: components["schemas"]["OrgDepartmentRecord"][];
+            /** Enterprise Name */
+            enterprise_name: string;
+            /** Grants */
+            grants: components["schemas"]["OrgAccessGrantRecord"][];
+            /** Permission Matrix */
+            permission_matrix: components["schemas"]["OrgPermissionMatrixRow"][];
+            /** Personas */
+            personas: components["schemas"]["OrgPersonaRecord"][];
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
+         * OrgPermissionByBu
+         * @description Per-BU and Super-Admin access cells for a single workspace data asset.
+         */
+        OrgPermissionByBu: {
+            ecom_bu: components["schemas"]["OrgPermissionCell"];
+            federation_mediator: components["schemas"]["OrgPermissionCell"];
+            fin_bu: components["schemas"]["OrgPermissionCell"];
+            super_admin: components["schemas"]["OrgPermissionCell"];
+        };
+        /**
+         * OrgPermissionCell
+         * @description Single `(table, actor)` cell inside the 4-Tier Permission Matrix.
+         */
+        OrgPermissionCell: {
+            /**
+             * Can Grant
+             * @default false
+             */
+            can_grant: boolean;
+            /**
+             * Effect
+             * @enum {string}
+             */
+            effect: "owner" | "shared" | "aggregate" | "elevated" | "super_admin_masked" | "denied";
+            /** Grant Id */
+            grant_id?: string | null;
+            /** Label Zh */
+            label_zh: string;
+        };
+        /**
+         * OrgPermissionMatrixRow
+         * @description One data asset row in the workspace 4-Tier Permission Matrix.
+         */
+        OrgPermissionMatrixRow: {
+            access_by_bu: components["schemas"]["OrgPermissionByBu"];
+            /**
+             * Access Tier
+             * @enum {string}
+             */
+            access_tier: "PRIVATE_NEVER_CROSS" | "ELEVATION_GATED" | "BOUNDARY_AGGREGATE" | "SHARED_CONTRACT";
+            /** Owner Bu */
+            owner_bu: string;
+            /**
+             * Row Count
+             * @default 0
+             */
+            row_count: number;
+            /** Table Name */
+            table_name: string;
+        };
+        /**
+         * OrgPersonaCreateRequest
+         * @description Request to create a custom member persona under an existing department.
+         */
+        OrgPersonaCreateRequest: {
+            /**
+             * Actor Role
+             * @default bu_analyst
+             * @enum {string}
+             */
+            actor_role: "bu_analyst" | "federation_mediator" | "kb_admin";
+            /** Dept Id */
+            dept_id: string;
+            /** Display Name */
+            display_name: string;
+            /** Title Zh */
+            title_zh: string;
+        };
+        /**
+         * OrgPersonaRecord
+         * @description Persisted local simulated member/persona identity bound to a department & role.
+         */
+        OrgPersonaRecord: {
+            /**
+             * Actor Bu
+             * @enum {string}
+             */
+            actor_bu: "fin_bu" | "ecom_bu" | "federation_mediator";
+            /**
+             * Actor Role
+             * @enum {string}
+             */
+            actor_role: "super_admin" | "federation_mediator" | "bu_analyst" | "kb_admin";
+            /** Created At */
+            created_at: string;
+            /** Dept Id */
+            dept_id: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Is Builtin
+             * @default false
+             */
+            is_builtin: boolean;
+            /**
+             * Is Default
+             * @default false
+             */
+            is_default: boolean;
+            /** Persona Id */
+            persona_id: string;
+            /** Scope Summary Zh */
+            scope_summary_zh: string;
+            /** Title Zh */
+            title_zh: string;
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
+         * OrgProcessWarmResponse
+         * @description Result of warming an OS-isolated `dsh --profile web` BU subprocess.
+         */
+        OrgProcessWarmResponse: {
+            /**
+             * Bu Slug
+             * @enum {string}
+             */
+            bu_slug: "federation" | "finance" | "ecommerce";
+            /** Pid */
+            pid?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "unavailable";
         };
         /**
          * PhysicalAnomaly
@@ -4361,6 +5000,219 @@ export interface operations {
             };
         };
     };
+    get_kb_entry_view_data_api_workspaces__ws_id__kb_entries__entry_id__view_data_get: {
+        parameters: {
+            query?: {
+                actor_bu?: "fin_bu" | "ecom_bu" | "federation_mediator";
+                actor_role?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                ws_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbEntryViewDataResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_kb_entry_view_api_workspaces__ws_id__kb_entries__entry_id__views_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ws_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KbSavedViewCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbSavedViewRecord"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_kb_entry_view_api_workspaces__ws_id__kb_entries__entry_id__views__view_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ws_id: string;
+                entry_id: string;
+                view_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbSavedViewDeleteResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     final_approve_kb_api_workspaces__ws_id__kb_final_approve_post: {
         parameters: {
             query?: never;
@@ -4869,6 +5721,422 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeMissionRecord"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_org_department_api_workspaces__ws_id__org_departments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ws_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgDepartmentCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgDepartmentRecord"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_org_access_grant_api_workspaces__ws_id__org_grants_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ws_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgAccessGrantCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgAccessGrantRecord"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_org_access_grant_api_workspaces__ws_id__org_grants__grant_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ws_id: string;
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgAccessGrantRevokeResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_org_overview_api_workspaces__ws_id__org_overview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ws_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgOverviewResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_org_persona_api_workspaces__ws_id__org_personas_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ws_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgPersonaCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgPersonaRecord"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    warm_org_bu_process_api_workspaces__ws_id__org_processes__bu_slug__warm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ws_id: string;
+                bu_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgProcessWarmResponse"];
                 };
             };
             /** @description Bad Request */

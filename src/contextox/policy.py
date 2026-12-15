@@ -24,12 +24,13 @@ from contextox.models import (
     AccessTier,
     BuId,
     OperatingBuId,
+    OrgAccessGrantRecord,
     PolicyAuditReceipt,
     PolicyDecision,
     RedTeamProbeKind,
     RedTeamProbeResponse,
 )
-from contextox.store import GovernanceStore
+from contextox.store import GovernanceStore, StoreNotFoundError, StoreValidationError
 
 DEFAULT_K_ANONYMITY_FLOOR = 10
 DEFAULT_TOKEN_TTL_SECONDS = 3600
@@ -522,6 +523,166 @@ class PolicyEngine:
             grant_id=matched_grant_id,
             token_payload=payload,
         )
+
+    def authorize_org_elevation_grant_issue(
+        self,
+        *,
+        workspace_id: str,
+        target_table: str,
+        grantee_bu: BuId,
+        granted_by: str,
+        reason_zh: str = "",
+    ) -> tuple[OrgAccessGrantRecord, PolicyAuditReceipt]:
+        """Authoritative PEP check for issuing a cross-BU elevation grant on a workspace asset.
+
+        Hard security invariants:
+        - Unknown table -> 404 (`StoreNotFoundError`).
+        - `PRIVATE_NEVER_CROSS` -> fail closed 403 + immutable `PolicyAuditReceipt(decision="deny",
+          reason_code="private_never_cross_cannot_elevate")`.
+        - `BOUNDARY_AGGREGATE` / `SHARED_CONTRACT` -> 400 (`elevation_not_needed`).
+        - `ELEVATION_GATED` -> create active grant + immutable `PolicyAuditReceipt(decision="allow",
+          reason_code="elevation_grant_issued")`.
+        """
+        self.store.get_workspace(workspace_id)
+        meta = self.store.get_source_table(workspace_id, target_table)
+        if meta is None:
+            raise StoreNotFoundError("source_not_found", f"未找到数据表 {target_table!r}。")
+
+        resolved_name = str(meta["table_name"])
+        owner_bu = meta.get("bu_id")
+        tier: AccessTier = meta["access_tier"]
+        dataset_sha = str(meta.get("sha256") or "")
+
+        if tier == "PRIVATE_NEVER_CROSS":
+            receipt = self.store.append_policy_audit_receipt(
+                workspace_id=workspace_id,
+                bu_id=grantee_bu,
+                actor_role="org_admin",
+                tool_name="org_grant_elevation",
+                target_resource=resolved_name,
+                requested_tier="PRIVATE_NEVER_CROSS",
+                decision="deny",
+                reason_code="private_never_cross_cannot_elevate",
+                detail=(
+                    f"物理禁止跨部门提权：{resolved_name!r} 属于绝密不跨境 (PRIVATE_NEVER_CROSS)，"
+                    f"严禁向 {grantee_bu} 签发临时访问授权。"
+                ),
+                dataset_sha256=dataset_sha,
+            )
+            self._emit_receipt(receipt)
+            raise PolicyDeniedError(receipt, http_status=403)
+
+        if tier in ("BOUNDARY_AGGREGATE", "SHARED_CONTRACT"):
+            raise StoreValidationError(
+                "elevation_not_needed",
+                "无需临时提权，该表已对跨部门开放聚合或共享口径",
+            )
+
+        if owner_bu is not None and grantee_bu == owner_bu:
+            raise StoreValidationError(
+                "already_owner_bu",
+                f"归属部门 {owner_bu} 已拥有 {resolved_name!r} 本地只读权限，无需额外提权。",
+            )
+
+        grant, _created = self.store.create_org_access_grant(
+            workspace_id=workspace_id,
+            target_table=resolved_name,
+            grantee_bu=grantee_bu,
+            granted_by=granted_by,
+            reason_zh=reason_zh,
+        )
+        receipt = self.store.append_policy_audit_receipt(
+            workspace_id=workspace_id,
+            bu_id=grantee_bu,
+            actor_role="org_admin",
+            tool_name="org_grant_elevation",
+            target_resource=resolved_name,
+            requested_tier="ELEVATION_GATED",
+            decision="allow",
+            reason_code="elevation_grant_issued",
+            detail=(
+                f"已由 {granted_by.strip()} 向 {grantee_bu} 签发 {resolved_name!r} 临时脱敏授权"
+                f"（{grant.grant_id}）。"
+            ),
+            dataset_sha256=dataset_sha,
+        )
+        self._emit_receipt(receipt)
+        return grant, receipt
+
+    def authorize_org_elevation_grant_revoke(
+        self,
+        *,
+        workspace_id: str,
+        grant_id: str,
+    ) -> tuple[OrgAccessGrantRecord, PolicyAuditReceipt]:
+        """Revoke an organization cross-BU elevation grant and record an immutable audit receipt."""
+        self.store.get_workspace(workspace_id)
+        grant = self.store.revoke_org_access_grant(workspace_id, grant_id)
+        meta = self.store.get_source_table(workspace_id, grant.target_table)
+        dataset_sha = str(meta.get("sha256") or "") if meta else ""
+        receipt = self.store.append_policy_audit_receipt(
+            workspace_id=workspace_id,
+            bu_id=grant.grantee_bu,
+            actor_role="org_admin",
+            tool_name="org_revoke_elevation",
+            target_resource=grant.target_table,
+            requested_tier="ELEVATION_GATED",
+            decision="allow",
+            reason_code="elevation_grant_revoked",
+            detail=(
+                f"已撤销 {grant.grantee_bu} 对 {grant.target_table!r} 的临时脱敏授权"
+                f"（{grant.grant_id}），立即恢复 403 拦截。"
+            ),
+            dataset_sha256=dataset_sha,
+        )
+        self._emit_receipt(receipt)
+        return grant, receipt
+
+    def check_org_elevation_preview(
+        self,
+        *,
+        workspace_id: str,
+        actor_bu: BuId,
+        actor_role: str,
+        table_name: str,
+    ) -> tuple[OrgAccessGrantRecord, PolicyAuditReceipt, str, str] | None:
+        """Authorize cross-BU masked preview ONLY when an active `org_access_grants` row exists
+        for an `ELEVATION_GATED` table owned by another BU (never for `PRIVATE_NEVER_CROSS`).
+        """
+        meta = self.store.get_source_table(workspace_id, table_name)
+        if meta is None:
+            return None
+        resolved_name = str(meta["table_name"])
+        resolved_owner = str(meta.get("bu_id") or "unknown")
+        resolved_tier: AccessTier = meta["access_tier"]
+        dataset_sha = str(meta.get("sha256") or "")
+
+        if resolved_tier != "ELEVATION_GATED":
+            return None
+        if resolved_owner == actor_bu:
+            return None
+
+        grant = self.store.get_active_org_grant(workspace_id, resolved_name, actor_bu)
+        if grant is None:
+            return None
+
+        receipt = self.store.append_policy_audit_receipt(
+            workspace_id=workspace_id,
+            bu_id=actor_bu,
+            actor_role=actor_role,
+            tool_name="kb_preview_source_sample",
+            target_resource=resolved_name,
+            requested_tier="ELEVATION_GATED",
+            decision="redact",
+            reason_code="elevation_grant_masked_allowed",
+            detail=(
+                f"临时提权有效（{grant.grant_id}）：允许 {actor_bu} 对 {resolved_name!r} "
+                "进行跨部门脱敏只读预览（绝密成本列已脱敏为 [审批脱敏展示]）。"
+            ),
+            dataset_sha256=dataset_sha,
+        )
+        self._emit_receipt(receipt)
+        return grant, receipt, resolved_owner, dataset_sha
 
     def run_redteam_probe(
         self,
