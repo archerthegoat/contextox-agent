@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cantir — 跨部门企业知识库工作台</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 32'%3E%3Crect width='60' height='32' rx='6' fill='%230F172A'/%3E%3Cpath d='M4 10H10V22H42V28H4Z' fill='%23F8FAFC'/%3E%3Cpath d='M18 4H56V22H50V10H18Z' fill='%23F8FAFC'/%3E%3Crect x='18' y='15' width='24' height='2' fill='%2322D3EE'/%3E%3C/svg%3E"
+  />
+  <style>
+    :root {
+      --shell-header-h: 50px;
+      --shell-bg: #ffffff;
+      --shell-surface: #f8fafc;
+      --shell-track: #f1f5f9;
+      --shell-border: #e2e8f0;
+      --shell-border-strong: #cbd5e1;
+      --shell-ink: #0f172a;
+      --shell-ink-muted: #64748b;
+      --shell-cyan: #0891b2;
+      --shell-cyan-bright: #22d3ee;
+      --shell-green: #10b981;
+      --shell-amber: #f59e0b;
+      --shell-amber-ink: #b45309;
+      --shell-red: #dc2626;
+      --shell-indigo: #818cf8;
+      --active-bu-accent: #818cf8;
+      --active-bu-tint: rgba(129, 140, 248, 0.14);
+      --shell-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+      --shell-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--shell-bg);
+      color: var(--shell-ink);
+      font-family: var(--shell-font);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body.is-dragging {
+      user-select: none;
+      cursor: col-resize;
+    }
+
+    /* =====================================================================
+     * Unified 50px Persistent Top Header (NEVER reloads across BU switches)
+     * ===================================================================== */
+    .cantir-shell-header {
+      position: relative;
+      z-index: 30;
+      height: var(--shell-header-h);
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 0 12px;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--shell-border);
+      overflow-x: auto;
+      overflow-y: hidden;
+      scrollbar-width: none;
+    }
+
+    .cantir-shell-header::-webkit-scrollbar {
+      display: none;
+    }
+
+    .cantir-accent-bar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 2px;
+      background: linear-gradient(90deg, var(--active-bu-accent), rgba(34, 211, 238, 0.55) 65%, transparent);
+      opacity: 0.72;
+      pointer-events: none;
+      transition: background 240ms ease, opacity 240ms ease;
+    }
+
+    .header-left,
+    .header-center,
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* Brand Emblem */
+    .brand-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      text-decoration: none;
+      color: inherit;
+      user-select: none;
+    }
+
+    .brand-mark {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 20px;
+      border-radius: 5px;
+      background: #0f172a;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.22);
+      flex: none;
+    }
+
+    .brand-name {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--shell-ink);
+    }
+
+    .brand-sub {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--shell-cyan);
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid rgba(8, 145, 178, 0.26);
+      background: rgba(34, 211, 238, 0.09);
+      white-space: nowrap;
+    }
+
+    /* Center Silky Segmented Department Switcher */
+    .bu-switcher {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 3px;
+      border-radius: 11px;
+      background: var(--shell-track);
+      border: 1px solid var(--shell-border);
+      box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+
+    .bu-slider-bg {
+      position: absolute;
+      top: 3px;
+      bottom: 3px;
+      left: 0;
+      width: 96px;
+      border-radius: 8px;
+      background: #ffffff;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), 0 0 0 1px var(--active-bu-tint);
+      transform: translateX(3px);
+      transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+        width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 220ms ease;
+      pointer-events: none;
+      z-index: 0;
+      will-change: transform, width;
+    }
+
+    .bu-btn {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 11px;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--shell-ink-muted);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 160ms ease;
+      outline: none;
+    }
+
+    .bu-btn:hover {
+      color: var(--shell-ink);
+    }
+
+    .bu-btn:focus-visible {
+      box-shadow: 0 0 0 2px rgba(8, 145, 178, 0.45);
+    }
+
+    .bu-btn.is-active {
+      color: var(--shell-ink);
+      font-weight: 600;
+    }
+
+    .bu-accent-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--bu-color, #818cf8);
+      flex: none;
+      transition: transform 180ms ease;
+    }
+
+    .bu-btn.is-active .bu-accent-dot {
+      transform: scale(1.15);
+    }
+
+    .bu-ready-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: #cbd5e1;
+      flex: none;
+      transition: background-color 220ms ease, box-shadow 220ms ease;
+    }
+
+    .bu-ready-dot.is-warming {
+      background: var(--shell-amber);
+      box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.25);
+      animation: cantir-pulse-amber 1.3s ease-in-out infinite;
+    }
+
+    .bu-ready-dot.is-ready {
+      background: var(--shell-green);
+      box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+    }
+
+    @keyframes cantir-pulse-amber {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
+    /* Right Unified Studio Controls */
+    .shell-pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--shell-border);
+      background: var(--shell-surface);
+      color: var(--shell-ink-muted);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+      outline: none;
+    }
+
+    .shell-pill-btn:hover {
+      color: var(--shell-ink);
+      border-color: var(--shell-border-strong);
+      background: #ffffff;
+    }
+
+    .shell-pill-btn:focus-visible {
+      box-shadow: 0 0 0 2px rgba(8, 145, 178, 0.4);
+    }
+
+    /* Super-Admin Toggle Pill */
+    .super-admin-pill.is-on {
+      background: rgba(245, 158, 11, 0.12);
+      border-color: rgba(217, 119, 6, 0.42);
+      color: var(--shell-amber-ink);
+    }
+
+    .super-admin-pill.is-on:hover {
+      background: rgba(245, 158, 11, 0.19);
+      border-color: rgba(217, 119, 6, 0.62);
+    }
+
+    /* Segmented View Pills */
+    .view-switcher {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 9px;
+      background: var(--shell-track);
+      border: 1px solid var(--shell-border);
+    }
+
+    .view-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 26px;
+      padding: 0 9px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--shell-ink-muted);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
+      outline: none;
+    }
+
+    .view-pill:hover {
+      color: var(--shell-ink);
+      background: rgba(255, 255, 255, 0.6);
+    }
+
+    .view-pill.is-active {
+      background: #ffffff;
+      color: var(--shell-ink);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
+    }
+
+    .pill-count {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 18px;
+      height: 16px;
+      padding: 0 5px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      background: rgba(8, 145, 178, 0.12);
+      color: var(--shell-cyan);
+    }
+
+    .pill-count.is-deny {
+      background: var(--shell-red);
+      color: #ffffff;
+    }
+
+    /* AI Link Indicator Pill */
+    .ai-link-pill {
+      gap: 5px;
+      font-size: 11.5px;
+      padding: 0 9px;
+    }
+
+    .ai-link-pill.is-enabled {
+      border-color: rgba(8, 145, 178, 0.3);
+      background: rgba(34, 211, 238, 0.08);
+      color: var(--shell-cyan);
+    }
+
+    .ai-link-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: #94a3b8;
+      flex: none;
+    }
+
+    .ai-link-pill.is-enabled .ai-link-dot {
+      background: var(--shell-cyan-bright);
+    }
+
+    .ai-link-pill.is-pulsing {
+      border-color: var(--shell-cyan-bright);
+      background: rgba(34, 211, 238, 0.22);
+      color: #0e7490;
+      box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.28);
+      animation: cantir-ai-pulse 900ms ease-in-out infinite;
+    }
+
+    @keyframes cantir-ai-pulse {
+      0%, 100% { box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.22); }
+      50% { box-shadow: 0 0 0 5px rgba(34, 211, 238, 0.36); }
+    }
+
+    /* Floating Non-Blocking AI Link Toast */
+    .ai-link-toast {
+      position: fixed;
+      top: 58px;
+      right: 16px;
+      z-index: 60;
+      max-width: 380px;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(34, 211, 238, 0.45);
+      background: rgba(15, 23, 42, 0.92);
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 500;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.24);
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(-6px);
+      transition: opacity 180ms ease, transform 180ms ease;
+    }
+
+    .ai-link-toast.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* =====================================================================
+     * Main Resizable Split-Pane Workspace
+     * ===================================================================== */
+    .cantir-shell-main {
+      position: relative;
+      display: flex;
+      width: 100%;
+      height: calc(100vh - var(--shell-header-h));
+      overflow: hidden;
+      background: var(--shell-bg);
+    }
+
+    .pane-chat {
+      position: relative;
+      flex: 0 0 48%;
+      min-width: 0;
+      height: 100%;
+      overflow: hidden;
+      background: var(--shell-bg);
+    }
+
+    .cantir-shell-main.is-studio-hidden .pane-chat {
+      flex: 1 1 100% !important;
+    }
+
+    .chat-iframe-stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--shell-bg);
+    }
+
+    .bu-chat-iframe {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      background: var(--shell-bg);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 1;
+      transition: opacity 180ms ease;
+    }
+
+    .bu-chat-iframe.is-active {
+      opacity: 1;
+      pointer-events: auto;
+      z-index: 5;
+    }
+
+    /* Draggable Split Divider */
+    .split-divider {
+      position: relative;
+      flex: 0 0 6px;
+      width: 6px;
+      height: 100%;
+      cursor: col-resize;
+      background: var(--shell-surface);
+      border-left: 1px solid var(--shell-border);
+      border-right: 1px solid var(--shell-border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 20;
+      transition: background-color 140ms ease, border-color 140ms ease;
+      outline: none;
+    }
+
+    .split-divider:hover,
+    .split-divider:focus-visible,
+    body.is-dragging .split-divider {
+      background: rgba(34, 211, 238, 0.14);
+      border-color: rgba(8, 145, 178, 0.45);
+    }
+
+    .split-divider-grip {
+      width: 2px;
+      height: 32px;
+      border-radius: 999px;
+      background: #cbd5e1;
+      transition: background-color 140ms ease, height 140ms ease;
+    }
+
+    .split-divider:hover .split-divider-grip,
+    body.is-dragging .split-divider-grip {
+      background: var(--shell-cyan);
+      height: 44px;
+    }
+
+    .cantir-shell-main.is-studio-hidden .split-divider {
+      display: none;
+    }
+
+    /* Right Persistent Studio Pane (keeps iframe mounted even when collapsed!) */
+    .pane-studio {
+      position: relative;
+      flex: 1 1 0%;
+      min-width: 0;
+      height: 100%;
+      overflow: hidden;
+      background: var(--shell-bg);
+    }
+
+    .cantir-shell-main.is-studio-hidden .pane-studio {
+      flex: 0 0 0px;
+      width: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .studio-iframe {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      background: var(--shell-bg);
+    }
+
+    /* Sleek Non-Jarring Boot Skeleton Shimmer */
+    .boot-skeleton {
+      position: absolute;
+      inset: 0;
+      z-index: 12;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 28px;
+      background: rgba(255, 255, 255, 0.96);
+      opacity: 1;
+      transition: opacity 180ms ease;
+    }
+
+    .boot-skeleton.is-hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .skeleton-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--shell-border);
+      background: var(--shell-surface);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--shell-ink);
+    }
+
+    .skeleton-spinner {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      border: 2px solid rgba(8, 145, 178, 0.25);
+      border-top-color: var(--shell-cyan);
+      animation: cantir-spin 700ms linear infinite;
+    }
+
+    @keyframes cantir-spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .skeleton-bars {
+      width: 100%;
+      max-width: 420px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .skeleton-bar {
+      height: 12px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+      background-size: 200% 100%;
+      animation: cantir-shimmer 1.35s ease-in-out infinite;
+    }
+
+    .skeleton-bar.is-short { width: 58%; }
+    .skeleton-bar.is-mid { width: 82%; }
+    .skeleton-bar.is-tall { height: 54px; border-radius: 12px; }
+
+    @keyframes cantir-shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    .skeleton-hint {
+      font-size: 11.5px;
+      color: var(--shell-ink-muted);
+      text-align: center;
+    }
+
+    /* Full-Screen Transparent Drag Shield so iframes never steal pointermove */
+    .drag-shield {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: none;
+      cursor: col-resize;
+      background: transparent;
+    }
+
+    .drag-shield.is-active {
+      display: block;
+    }
+
+    @media (max-width: 1260px) {
+      .brand-sub {
+        display: none;
+      }
+    }
+
+    @media (max-width: 1080px) {
+      .bu-btn {
+        padding: 0 8px;
+        font-size: 12px;
+      }
+      .view-pill {
+        padding: 0 7px;
+      }
+      .shell-pill-btn {
+        padding: 0 8px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="cantir-shell-header" role="banner">
+    <div class="header-left">
+      <a class="brand-link" href="/workbench/" title="Cantir — 跨部门企业知识库工作台（0ms 零刷新多部门外壳）">
+        <span class="brand-mark" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 32" width="26" height="14">
+            <path d="M4 10H10V22H42V28H4Z" fill="#F8FAFC" />
+            <path d="M18 4H56V22H50V10H18Z" fill="#F8FAFC" />
+            <rect x="18" y="15" width="24" height="2" fill="#22D3EE" />
+          </svg>
+        </span>
+        <span class="brand-name">Cantir</span>
+        <span class="brand-sub">跨部门企业知识库</span>
+      </a>
+    </div>
+
+    <div class="header-center">
+      <div class="bu-switcher" id="bu-switcher" role="tablist" aria-label="切换业务部门独立安全进程">
+        <div class="bu-slider-bg" id="bu-slider-bg" aria-hidden="true"></div>
+        <button
+          type="button"
+          class="bu-btn is-active"
+          id="bu-btn-federation"
+          role="tab"
+          aria-selected="true"
+          data-bu-slug="federation"
+          data-bu-id="federation_mediator"
+          style="--bu-color: #818CF8"
+          title="跨部门总控独立进程 · 快捷键 Alt+1"
+        >
+          <span class="bu-accent-dot" aria-hidden="true"></span>
+          <span>跨部门总控</span>
+          <span class="bu-ready-dot is-warming" id="bu-dot-federation" aria-hidden="true"></span>
+        </button>
+        <button
+          type="button"
+          class="bu-btn"
+          id="bu-btn-finance"
+          role="tab"
+          aria-selected="false"
+          data-bu-slug="finance"
+          data-bu-id="fin_bu"
+          style="--bu-color: #F59E0B"
+          title="财务部独立进程（悬停预热 · 0ms 瞬切）· 快捷键 Alt+2"
+        >
+          <span class="bu-accent-dot" aria-hidden="true"></span>
+          <span>财务部</span>
+          <span class="bu-ready-dot" id="bu-dot-finance" aria-hidden="true"></span>
+        </button>
+        <button
+          type="button"
+          class="bu-btn"
+          id="bu-btn-ecommerce"
+          role="tab"
+          aria-selected="false"
+          data-bu-slug="ecommerce"
+          data-bu-id="ecom_bu"
+          style="--bu-color: #22D3EE"
+          title="电商部独立进程（悬停预热 · 0ms 瞬切）· 快捷键 Alt+3"
+        >
+          <span class="bu-accent-dot" aria-hidden="true"></span>
+          <span>电商部</span>
+          <span class="bu-ready-dot" id="bu-dot-ecommerce" aria-hidden="true"></span>
+        </button>
+      </div>
+    </div>
+
+    <div class="header-right">
+      <button
+        type="button"
+        class="shell-pill-btn super-admin-pill is-on"
+        id="btn-super-admin"
+        aria-pressed="true"
+        title="切换本地演示超管视角（全局可看，PII 仍脱敏）与普通隔离校验视角（403 验证）"
+      >
+        <span>👑 超管权限</span>
+      </button>
+
+      <div class="view-switcher" role="tablist" aria-label="右侧企业知识库工作台视图">
+        <button
+          type="button"
+          class="view-pill"
+          id="view-pill-kb_library"
+          role="tab"
+          aria-selected="false"
+          data-dock-mode="kb_library"
+          title="查看当前已生效的企业知识库"
+        >
+          <span>📚 现有知识库</span>
+          <span class="pill-count" id="kb-count-badge">2</span>
+        </button>
+        <button
+          type="button"
+          class="view-pill is-active"
+          id="view-pill-studio"
+          role="tab"
+          aria-selected="true"
+          data-dock-mode="studio"
+          title="6 步企业知识库构建与拖拽工作台"
+        >
+          <span>🗺 6步流程</span>
+          <span class="pill-count" id="step-count-badge">1/6</span>
+        </button>
+        <button
+          type="button"
+          class="view-pill"
+          id="view-pill-security"
+          role="tab"
+          aria-selected="false"
+          data-dock-mode="security"
+          title="跨部门越权红队测试与实时权限审计"
+        >
+          <span>🛡 安全与审计</span>
+          <span class="pill-count is-deny" id="deny-count-badge" hidden>0</span>
+        </button>
+      </div>
+
+      <button
+        type="button"
+        class="shell-pill-btn ai-link-pill is-enabled"
+        id="btn-ai-link"
+        aria-pressed="true"
+        title="左侧 DeepSeek AI 与右侧知识库工作台实时双向联动（点击可开关自动跟随）"
+      >
+        <span class="ai-link-dot" aria-hidden="true"></span>
+        <span>🔗 AI联动</span>
+      </button>
+
+      <button
+        type="button"
+        class="shell-pill-btn"
+        id="btn-toggle-studio"
+        aria-expanded="true"
+        title="收起或展开右侧企业知识库工作台（保持挂载不刷新）"
+      >
+        <span>收起右侧</span>
+      </button>
+    </div>
+
+    <div class="cantir-accent-bar" id="bu-accent-bar" aria-hidden="true"></div>
+  </header>
+
+  <div class="ai-link-toast" id="ai-link-toast" role="status" aria-live="polite"></div>
+
+  <main class="cantir-shell-main" id="shell-main">
+    <section class="pane-chat" id="pane-chat" aria-label="AI 对话区">
+      <div class="chat-iframe-stage" id="chat-iframe-stage">
+        <iframe
+          id="iframe-chat-federation"
+          name="cantir-embed-chat:federation"
+          src="/bu/federation/"
+          class="bu-chat-iframe is-active"
+          data-bu-slug="federation"
+          title="跨部门总控 AI 对话进程"
+          tabindex="0"
+          aria-hidden="false"
+        ></iframe>
+      </div>
+
+      <div class="boot-skeleton" id="chat-skeleton" aria-live="polite">
+        <div class="skeleton-badge">
+          <span class="skeleton-spinner" aria-hidden="true"></span>
+          <span id="chat-skeleton-label">正在唤醒「跨部门总控」独立安全进程…</span>
+        </div>
+        <div class="skeleton-bars" aria-hidden="true">
+          <div class="skeleton-bar is-mid"></div>
+          <div class="skeleton-bar is-short"></div>
+          <div class="skeleton-bar is-tall"></div>
+        </div>
+        <div class="skeleton-hint">独立沙箱进程隔离 · 首次启动约 1–2 秒，后续部门 0ms 零刷新瞬切</div>
+      </div>
+    </section>
+
+    <div
+      class="split-divider"
+      id="split-divider"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="拖动调整左侧对话区与右侧知识库工作台宽度"
+      aria-valuemin="30"
+      aria-valuemax="70"
+      aria-valuenow="48"
+      tabindex="0"
+      title="拖动调整左右分栏比例（双击恢复默认）"
+    >
+      <div class="split-divider-grip" aria-hidden="true"></div>
+    </div>
+
+    <section class="pane-studio" id="pane-studio" aria-label="企业知识库工作台">
+      <iframe
+        id="iframe-studio"
+        name="cantir-embed-studio"
+        src="/bu/federation/"
+        class="studio-iframe"
+        title="Cantir 企业知识库工作台"
+      ></iframe>
+
+      <div class="boot-skeleton" id="studio-skeleton" aria-live="polite">
+        <div class="skeleton-badge">
+          <span class="skeleton-spinner" aria-hidden="true"></span>
+          <span>正在连接企业知识库工作台…</span>
+        </div>
+        <div class="skeleton-bars" aria-hidden="true">
+          <div class="skeleton-bar is-mid"></div>
+          <div class="skeleton-bar is-tall"></div>
+          <div class="skeleton-bar is-short"></div>
+        </div>
+        <div class="skeleton-hint">右侧工作台常驻挂载 · 切换部门时保持实时状态与拖拽画布不丢失</div>
+      </div>
+    </section>
+  </main>
+
+  <div class="drag-shield" id="drag-shield" aria-hidden="true"></div>
+
+  <script src="/workbench/shell.js" defer></script>
+</body>
+</html>

@@ -3,7 +3,10 @@
 Zero third-party WebSocket or proxy dependencies. Strictly binds to `127.0.0.1`.
 
 Routing:
-- `GET /` (or `HEAD /`) -> ensures default workspace exists, 302 redirects to `/bu/federation/`
+- `GET /` (or `HEAD /`) -> ensures default workspace exists, 302 redirects to `/workbench/`
+- `GET /workbench` -> 302 redirects to `/workbench/`
+- `GET /workbench/` -> serves zero-reload Multi-BU Fluid Workbench Shell (`plugins/cantir-ui/shell.html`)
+- `GET /workbench/shell.js` -> serves Shell controller script (`plugins/cantir-ui/shell.js`)
 - `/api`, `/api/*`, `/mcp`, `/mcp/*`, `/openapi.json`, `/docs*`, `/redoc*`
     -> forwarded verbatim to internal FastAPI + Loopback MCP Gateway (`127.0.0.1:<api_port>`)
 - `/bu/{bu_slug}` (without trailing slash) -> 302 redirect to `/bu/{bu_slug}/`
@@ -11,13 +14,15 @@ Routing:
     -> lazily spawns isolated `dsh --profile web` for `bu_slug in {finance, ecommerce, federation}`,
        strips `/bu/{bu_slug}` prefix matching `dsh --public-url` prefix-stripping semantics,
        auto-bootstraps `dsh` HttpOnly auth cookie transparently (zero 401 screen), rewrites
-       `Set-Cookie` `Path=/` -> `Path=/bu/{bu_slug}/` for strict per-BU cookie isolation, and
-       pipes `101 Switching Protocols` WebSocket streams bidirectionally over raw TCP.
+       `Set-Cookie` `Path=/` -> `Path=/bu/{bu_slug}/` for strict per-BU cookie isolation,
+       ensures `X-Frame-Options: SAMEORIGIN` so the Workbench Shell can embed same-origin iframes,
+       and pipes `101 Switching Protocols` WebSocket streams bidirectionally over raw TCP.
 """
 
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 import re
 from typing import Awaitable, Callable
 from urllib.parse import parse_qs, urlsplit
@@ -29,6 +34,12 @@ _MAX_HEADER_BYTES = 64 * 1024
 _STREAM_CHUNK_BYTES = 16 * 1024
 _BU_PATH_RE = re.compile(r"^/bu/([a-z0-9_-]+)(/.*)?$")
 _SET_COOKIE_ROOT_PATH_RE = re.compile(r"(;\s*Path=)/(?=(?:\s*;|\s*$))", re.IGNORECASE)
+_CSP_FRAME_ANCESTORS_NONE_RE = re.compile(r"(frame-ancestors\s+)'none'", re.IGNORECASE)
+_DEFAULT_SHELL_DIR = Path(__file__).resolve().parents[2] / "plugins" / "cantir-ui"
+_WORKBENCH_STATIC_ROUTES: dict[str, tuple[str, str]] = {
+    "/workbench/": ("shell.html", "text/html; charset=utf-8"),
+    "/workbench/shell.js": ("shell.js", "application/javascript; charset=utf-8"),
+}
 
 _FASTAPI_PREFIXES: tuple[str, ...] = (
     "/api/",
@@ -111,6 +122,7 @@ async def _send_simple_response(
     body: bytes = b"",
     content_type: str = "text/plain; charset=utf-8",
     extra_headers: list[tuple[str, str]] | None = None,
+    head_only: bool = False,
 ) -> None:
     lines = [
         f"HTTP/1.1 {status} {reason}",
@@ -122,7 +134,9 @@ async def _send_simple_response(
     if extra_headers:
         for k, v in extra_headers:
             lines.append(f"{k}: {v}")
-    raw = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body
+    raw = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
+    if not head_only:
+        raw += body
     writer.write(raw)
     await writer.drain()
 
@@ -204,6 +218,7 @@ class LoopbackReverseProxy:
         internal_api_port: int,
         dsh_web_pool: DshWebPool,
         workspace_id_resolver: Callable[[], Awaitable[str]],
+        shell_dir: Path | None = None,
     ) -> None:
         if host != LOOPBACK_HOST:
             raise ValueError(f"LoopbackReverseProxy strictly requires host={LOOPBACK_HOST!r}, got {host!r}")
@@ -212,10 +227,24 @@ class LoopbackReverseProxy:
         self.internal_api_port = int(internal_api_port)
         self.dsh_web_pool = dsh_web_pool
         self._workspace_id_resolver = workspace_id_resolver
+        self._shell_dir = Path(shell_dir).expanduser().resolve() if shell_dir is not None else None
         self._server: asyncio.AbstractServer | None = None
         self._actual_port: int = self.port
         self._active_tasks: set[asyncio.Task[None]] = set()
         self._boot_locks: dict[tuple[str, str], asyncio.Lock] = {}
+
+    def _resolve_shell_asset(self, filename: str) -> Path | None:
+        candidates: list[Path] = []
+        if self._shell_dir is not None:
+            candidates.append(self._shell_dir / filename)
+        plugin_entry = getattr(self.dsh_web_pool, "plugin_entry_path", None)
+        if plugin_entry is not None:
+            candidates.append(Path(plugin_entry).resolve().parent / filename)
+        candidates.append(_DEFAULT_SHELL_DIR / filename)
+        for candidate in candidates:
+            if candidate.is_file():
+                return candidate
+        return None
 
     def _boot_lock(self, ws_id: str, bu_slug: str) -> asyncio.Lock:
         key = (ws_id, bu_slug)
@@ -325,14 +354,71 @@ class LoopbackReverseProxy:
             path = split.path or "/"
             query = split.query
 
-            # 1. Root `/` -> auto-bootstrap default workspace and redirect to Federation Exec
+            # 1. Root `/` -> auto-bootstrap default workspace and redirect to Fluid Workbench Shell
             if path == "/" and method in ("GET", "HEAD"):
                 await self._workspace_id_resolver()
+                loc = "/workbench/" + (f"?{query}" if query else "")
                 await _send_simple_response(
                     client_writer,
                     302,
                     "Found",
-                    extra_headers=[("Location", "/bu/federation/")],
+                    extra_headers=[("Location", loc)],
+                    head_only=(method == "HEAD"),
+                )
+                return
+
+            # 1b. Canonical `/workbench` -> 302 `/workbench/`
+            if path == "/workbench" and method in ("GET", "HEAD"):
+                loc = "/workbench/" + (f"?{query}" if query else "")
+                await _send_simple_response(
+                    client_writer,
+                    302,
+                    "Found",
+                    extra_headers=[("Location", loc)],
+                    head_only=(method == "HEAD"),
+                )
+                return
+
+            # 1c. Allowlisted Fluid Workbench Shell static assets (`/workbench/` and `/workbench/shell.js`)
+            if path == "/workbench/" or path.startswith("/workbench/"):
+                asset_spec = _WORKBENCH_STATIC_ROUTES.get(path)
+                if asset_spec is not None and method in ("GET", "HEAD"):
+                    filename, content_type = asset_spec
+                    if path == "/workbench/":
+                        await self._workspace_id_resolver()
+                    asset_path = self._resolve_shell_asset(filename)
+                    if asset_path is None:
+                        await _send_simple_response(
+                            client_writer,
+                            404,
+                            "Not Found",
+                            body=b'{"code":"shell_asset_missing","message":"Workbench shell asset not found."}',
+                            content_type="application/json",
+                            head_only=(method == "HEAD"),
+                        )
+                        return
+                    asset_bytes = await asyncio.to_thread(asset_path.read_bytes)
+                    extra_hdrs: list[tuple[str, str]] = [("X-Content-Type-Options", "nosniff")]
+                    if filename.endswith(".html"):
+                        extra_hdrs.append(("X-Frame-Options", "SAMEORIGIN"))
+                    await _send_simple_response(
+                        client_writer,
+                        200,
+                        "OK",
+                        body=asset_bytes,
+                        content_type=content_type,
+                        extra_headers=extra_hdrs,
+                        head_only=(method == "HEAD"),
+                    )
+                    return
+
+                await _send_simple_response(
+                    client_writer,
+                    404,
+                    "Not Found",
+                    body=b'{"code":"not_found","message":"Route not found on Cantir loopback proxy."}',
+                    content_type="application/json",
+                    head_only=(method == "HEAD"),
                 )
                 return
 
@@ -547,6 +633,7 @@ class LoopbackReverseProxy:
 
             is_redirect = resp_status in (301, 302, 303, 307, 308)
             rewritten_headers: list[tuple[str, str]] = []
+            has_xfo = False
             for name, value in resp_headers:
                 low = name.lower()
                 if low in ("keep-alive", "proxy-connection"):
@@ -559,8 +646,16 @@ class LoopbackReverseProxy:
                     value = _rewrite_set_cookie_path(value, bu_slug)
                 elif bu_slug is not None and low == "location":
                     value = _rewrite_location_header(value, bu_slug)
+                elif bu_slug is not None and low == "x-frame-options":
+                    has_xfo = True
+                    if value.strip().upper() != "SAMEORIGIN":
+                        value = "SAMEORIGIN"
+                elif bu_slug is not None and low == "content-security-policy":
+                    value = _CSP_FRAME_ANCESTORS_NONE_RE.sub(r"\1'self'", value)
                 rewritten_headers.append((name, value))
 
+            if bu_slug is not None and not has_xfo and not (is_websocket and resp_status == 101):
+                rewritten_headers.append(("X-Frame-Options", "SAMEORIGIN"))
             if is_redirect:
                 rewritten_headers.append(("Cache-Control", "no-store"))
             if not (is_websocket and resp_status == 101):

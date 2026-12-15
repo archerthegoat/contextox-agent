@@ -168,7 +168,8 @@ async def _serve_dsh_web_forever(stack: DshWebStack) -> int:
             pass
 
     bound_port = await stack.start()
-    print(f"Cantir (dsh-web mode) listening on http://{LOOPBACK_HOST}:{bound_port}")
+    print(f"Cantir (dsh-web mode) listening on http://{LOOPBACK_HOST}:{bound_port}/")
+    print(f"  Fluid Workbench : http://{LOOPBACK_HOST}:{bound_port}/ (redirects to /workbench/)")
     print(f"  Federation Exec : http://{LOOPBACK_HOST}:{bound_port}/bu/federation/")
     print(f"  Finance BU      : http://{LOOPBACK_HOST}:{bound_port}/bu/finance/")
     print(f"  E-commerce BU   : http://{LOOPBACK_HOST}:{bound_port}/bu/ecommerce/")

@@ -190,10 +190,63 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                 front_port = await stack.start()
                 base_url = f"http://127.0.0.1:{front_port}"
                 try:
-                    # 1. GET / -> 302 redirect to /bu/federation/ (and auto-seeds workspace)
+                    # 1. GET / -> 302 redirect to /workbench/ (with Cache-Control: no-store and auto-seeded workspace)
                     status, hdrs, _, _ = await asyncio.to_thread(_http_call, f"{base_url}/")
                     self.assertEqual(status, 302)
-                    self.assertEqual(hdrs.get("location"), "/bu/federation/")
+                    self.assertEqual(hdrs.get("location"), "/workbench/")
+                    self.assertEqual(hdrs.get("cache-control"), "no-store")
+
+                    # 1b. GET /workbench (no slash) -> 302 /workbench/ (Cache-Control: no-store)
+                    status, hdrs, _, _ = await asyncio.to_thread(_http_call, f"{base_url}/workbench")
+                    self.assertEqual(status, 302)
+                    self.assertEqual(hdrs.get("location"), "/workbench/")
+                    self.assertEqual(hdrs.get("cache-control"), "no-store")
+
+                    # 1c. GET /workbench/ -> 200 text/html Fluid Multi-BU Shell (still keeping all 3 dsh procs lazy!)
+                    status, hdrs, _, shell_html_bytes = await asyncio.to_thread(_http_call, f"{base_url}/workbench/")
+                    self.assertEqual(status, 200)
+                    self.assertIn("text/html", hdrs.get("content-type", ""))
+                    self.assertEqual(hdrs.get("cache-control"), "no-store")
+                    self.assertNotEqual(hdrs.get("x-frame-options", "").upper(), "DENY")
+                    shell_html = shell_html_bytes.decode("utf-8")
+                    self.assertIn("cantir-embed-chat", shell_html)
+                    self.assertIn("cantir-embed-studio", shell_html)
+                    self.assertIn("shell.js", shell_html)
+                    self.assertIn("跨部门总控", shell_html)
+                    self.assertIn("财务部", shell_html)
+                    self.assertIn("电商部", shell_html)
+
+                    # HEAD /workbench/ -> 200 with exact Content-Length and empty body
+                    h_status, h_hdrs, _, h_body = await asyncio.to_thread(
+                        _http_call,
+                        f"{base_url}/workbench/",
+                        method="HEAD",
+                    )
+                    self.assertEqual(h_status, 200)
+                    self.assertEqual(int(h_hdrs.get("content-length", "0")), len(shell_html_bytes))
+                    self.assertEqual(h_body, b"")
+
+                    # 1d. GET /workbench/shell.js -> 200 valid JS with strict same-origin validation
+                    status, hdrs, _, shell_js_bytes = await asyncio.to_thread(
+                        _http_call,
+                        f"{base_url}/workbench/shell.js",
+                    )
+                    self.assertEqual(status, 200)
+                    self.assertIn("application/javascript", hdrs.get("content-type", ""))
+                    self.assertEqual(hdrs.get("cache-control"), "no-store")
+                    shell_js = shell_js_bytes.decode("utf-8")
+                    self.assertIn("ev.origin === window.location.origin", shell_js)
+                    self.assertIn("cantir:chat_ready", shell_js)
+                    self.assertIn("cantir:studio_state", shell_js)
+                    self.assertIn("cantir:send_prompt", shell_js)
+                    self.assertIn("cantir:set_active_bu", shell_js)
+                    self.assertIn("cantir:sync_context", shell_js)
+
+                    # 1e. Unknown or traversal routes under /workbench/ fail closed with 404
+                    status, _, _, _ = await asyncio.to_thread(_http_call, f"{base_url}/workbench/nonexistent.js")
+                    self.assertEqual(status, 404)
+                    status, _, _, _ = await asyncio.to_thread(_http_call, f"{base_url}/workbench/../index.js")
+                    self.assertEqual(status, 404)
 
                     # 2. GET /api/cantir/bootstrap -> 200 with seeded workspace + 3 stopped BU slots
                     status, _, _, raw = await asyncio.to_thread(_http_call, f"{base_url}/api/cantir/bootstrap")
@@ -240,13 +293,14 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                     self.assertIn("dsh-auth-", set_cookies[0])
                     cookie_pair = set_cookies[0].split(";", 1)[0]
 
-                    # 6. Follow GET /bu/federation/ with cookie -> HTTP 200 HTML (with real cantir-ui plugin!)
-                    status, _, _, html_bytes = await asyncio.to_thread(
+                    # 6. Follow GET /bu/federation/ with cookie -> HTTP 200 HTML (with real cantir-ui plugin & iframe-safe XFO!)
+                    status, bu_hdrs, _, html_bytes = await asyncio.to_thread(
                         _http_call,
                         f"{base_url}/bu/federation/",
                         headers={"Cookie": cookie_pair},
                     )
                     self.assertEqual(status, 200)
+                    self.assertEqual(bu_hdrs.get("x-frame-options", "").upper(), "SAMEORIGIN")
                     html = html_bytes.decode("utf-8", errors="replace")
                     self.assertIn('<base href="./">', html)
                     self.assertIn("__DSH_BOOT__", html)
@@ -363,7 +417,7 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                     self.assertEqual(status, 401)
                     self.assertEqual(json.loads(mcp_unauth.decode("utf-8"))["code"], "missing_bearer_token")
 
-                    # 12. POST /mcp/bu-finance WITH valid Finance HMAC Bearer token -> HTTP 200 (12 tools)
+                    # 12. POST /mcp/bu-finance WITH valid Finance HMAC Bearer token -> HTTP 200 (14 tools)
                     fin_token = stack.app.state.policy.mint_token(workspace_id=ws_id, bu_id="fin_bu")
                     status, _, _, mcp_ok = await asyncio.to_thread(
                         _http_call,
@@ -378,11 +432,13 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                     )
                     self.assertEqual(status, 200)
                     tools = {t["name"] for t in json.loads(mcp_ok.decode("utf-8"))["result"]["tools"]}
-                    self.assertEqual(len(tools), 12)
+                    self.assertEqual(len(tools), 14)
                     self.assertIn("de_detect_cross_bu_conflicts", tools)
                     self.assertIn("kb_get_pipeline_status", tools)
                     self.assertIn("kb_preview_source_sample", tools)
                     self.assertIn("kb_propose_json_schema", tools)
+                    self.assertIn("kb_list_knowledge_base", tools)
+                    self.assertIn("kb_select_workspace_tables", tools)
 
                     # 13. SSE stream through front-door proxy (`?once=true`) returns 200 text/event-stream
                     status, hdrs, _, sse_raw = await asyncio.to_thread(
