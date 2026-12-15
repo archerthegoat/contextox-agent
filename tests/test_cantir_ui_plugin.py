@@ -21,7 +21,7 @@ PLUGIN_DIR = REPO_ROOT / "plugins" / "cantir-ui"
 
 
 class TestCantirUiPlugin(unittest.TestCase):
-    """Verify `plugins/cantir-ui/` manifest, syntax, branding contract, and live `dsh --profile web` boot."""
+    """Verify `plugins/cantir-ui/` manifest, syntax, 6-step Chinese Studio contract, and live `dsh --profile web` boot."""
 
     def test_manifest_and_js_syntax(self) -> None:
         pkg_path = PLUGIN_DIR / "package.json"
@@ -58,17 +58,18 @@ class TestCantirUiPlugin(unittest.TestCase):
                     f"node --check failed for {js_file.name}: {res.stderr}",
                 )
 
-    def test_cantir_whitelabel_and_governance_contracts(self) -> None:
+    def test_cantir_whitelabel_chinese_6step_and_security_contracts(self) -> None:
         client_src = (PLUGIN_DIR / "client.js").read_text(encoding="utf-8")
 
-        # Exact Scheme A Twin-L SVG geometry + #22D3EE contract line
+        # Exact Scheme A Twin-L SVG geometry + #22D3EE contract line + Chinese branding
         for token in (
             'id: "cantir-ui"',
             "0 0 60 32",
             "M0 8H8V24H44V32H0Z",
             "M16 0H60V24H52V8H16Z",
             "#22D3EE",
-            "Cantir — Cross-BU Decision Brain",
+            "Cantir — 跨部门企业知识库工作台",
+            "企业知识库工作台",
         ):
             self.assertIn(token, client_src, f"Missing branding token: {token}")
 
@@ -85,26 +86,89 @@ class TestCantirUiPlugin(unittest.TestCase):
         ):
             self.assertIn(slot, client_src, f"Missing slot hook: {slot}")
 
-        # Cross-BU OS-isolated process routes & governance endpoints (root-relative `/api/...`)
-        for marker in (
+        # Debounced BU navigation lock, session persistence & OS-isolated routes
+        for nav_marker in (
+            "switchingBu",
+            "buNavigationLocked",
+            "cantir_dock_open",
+            "cantir_active_step",
+            "切换中…",
             "/bu/finance/",
             "/bu/ecommerce/",
             "/bu/federation/",
+            "跨部门总控",
+            "财务部",
+            "电商部",
+        ):
+            self.assertIn(nav_marker, client_src, f"Missing navigation/debounce marker: {nav_marker}")
+
+        # Security Lockdown & Red-Team markers MUST stay intact
+        for sec_marker in (
             "local-simulated-bu-actor",
             "Lockdown Active · session-log OFF · 0 coding tools",
-            "/api/cantir/bootstrap",
-            "/api/workspaces/",
+            "安全沙箱已锁",
+            "安全与审计",
             "finance_read_ecom_pii",
             "finance_read_sku_cost",
             "ecom_read_finance_pnl",
             "forged_hmac_token",
             "k_anonymity_small_bucket",
-            "Zone 1 物理清理",
-            "跨 BU 口径桥",
-            "零泄露红队测试",
-            "已批准契约与审计",
+            "财务越权读电商手机号",
+            "财务越权读SKU底价",
+            "电商越权读财务总账",
+            "伪造签名令牌",
+            "k-匿名小样本拦截",
         ):
-            self.assertIn(marker, client_src, f"Missing functional marker: {marker}")
+            self.assertIn(sec_marker, client_src, f"Missing security marker: {sec_marker}")
+
+        # Chinese access tier translations & 4 Starter Prompt Cards
+        for ui_marker in (
+            "绝密不跨境",
+            "审批脱敏可见",
+            "仅聚合可见",
+            "共享口径",
+            "① 查看原库脏数据",
+            "② 物理清洗与字段设计",
+            "③ 跨部门口径对账",
+            "④ 越权隔离安全测试",
+        ):
+            self.assertIn(ui_marker, client_src, f"Missing Chinese UI marker: {ui_marker}")
+
+        # 6-Step Visual Flowchart & Pipeline Contract Markers
+        for flow_marker in (
+            "知识库流程",
+            "接入与上传",
+            "原库预览",
+            "清洗重处理",
+            "JSON设计",
+            "业务确认",
+            "终审入库",
+            "权限网关已拦截（403）",
+            "自动检测并执行只读清洗",
+            "清洗前 vs 清洗后样本对比",
+            "财务部口径确认",
+            "电商部业务确认",
+            "高权限终审 · 正式合入知识库",
+            "已正式入库 · 企业知识库 v1.0 生效",
+            "已生效企业知识库",
+            "/api/cantir/bootstrap?auto_seed=true",
+            "/uploads",
+            "/connections",
+            "/preview?actor_bu=",
+            "/kb/pipeline",
+            "/kb/schema-draft",
+            "/kb/push-review",
+            "/kb/business-confirm",
+            "/kb/final-approve",
+            "kb_source_uploaded",
+            "kb_schema_updated",
+            "kb_review_pushed",
+            "kb_business_confirmed",
+            "kb_entry_published",
+            "policy_audit_receipt",
+            "silver_views_compiled",
+        ):
+            self.assertIn(flow_marker, client_src, f"Missing 6-step KB flow marker: {flow_marker}")
 
     def test_live_dsh_profile_web_boots_cantir_ui_plugin(self) -> None:
         dsh_bin = Path(bundled_runtime_path()).resolve()

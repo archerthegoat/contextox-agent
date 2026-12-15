@@ -1,7 +1,7 @@
 {
   "name": "cantir-ui",
-  "version": "0.1.0",
-  "description": "Cantir Cross-BU Decision Brain Cordis UI plugin for DeepSeek Harness (dsh --profile web)",
+  "version": "0.2.0",
+  "description": "Cantir 跨部门企业知识库工作台 Cordis UI 插件（6 步可视化知识库流程，适配 dsh --profile web）",
   "private": true,
   "type": "module",
   "main": "./index.js",

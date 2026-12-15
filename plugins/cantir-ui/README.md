@@ -1,29 +1,25 @@
-# `cantir-ui` — Cantir Cordis UI Plugin for `dsh --profile web`
+# `cantir-ui` — Cantir 跨部门企业知识库工作台 Cordis UI 插件
 
-Zero-dependency, zero-build Cordis UI plugin that transforms DeepSeek Harness (`dsh --profile web`) directly into the white-labeled **Cantir Cross-BU Decision Brain** without forking `deepseek-harness`.
+零新增依赖、零构建步骤的 Cordis UI 插件，直接将 DeepSeek Harness（`dsh --profile web`）白标升级为 **Cantir 跨部门企业知识库工作台**，围绕 **6 步可视化知识库构建流程图** 与左侧对话智能体无缝协同。
 
-## Architecture
+## 架构文件
 
-- `package.json`: Declares `"exports": { "./client": "./client.js" }` and `"dsh": { "client": { "platform": "web", "inject": [...] } }`.
-- `index.js`: Minimal host Cordis entry activated via `--patch` (`- insert: [{ id: cantir-ui, name: <abs_path>/plugins/cantir-ui/index.js }]`).
-- `client.js`: Self-contained `window.__ModuleLoader__.load({ id: "cantir-ui", ... })` React module using `React.createElement` (no JSX build step, no extra npm packages).
+- `package.json`：声明 `"exports": { "./client": "./client.js" }` 与 `"dsh": { "client": { "platform": "web", "inject": [...] } }`。
+- `index.js`：极简宿主 Cordis 入口，通过 `--patch` 挂载，使 `dsh-web-app` 将 `cantir-ui` 注入 `window.__DSH_BOOT__`。
+- `client.js`：自包含的 `window.__ModuleLoader__.load({ id: "cantir-ui", ... })` React 模块（使用 `React.createElement`，无需 JSX 编译或额外 npm 包）。
 
-## Hooked UI Slots
+## 核心界面与 6 步知识库流程
 
-| Slot | Kind | Priority / ID | Purpose |
-|---|---|---|---|
-| `sidebar.brand.mark` | `single` | `-10` | Approved Scheme A Twin-L cantilever SVG + `#22D3EE` contract line |
-| `sidebar.brand.name` | `single` | `-10` | `Cantir` wordmark + `Cross-BU` pill |
-| `conversation.hero.brand.mark` | `single` | `-10` | Replaces DeepSeek `HeroFish` with `Cantir` mark |
-| `conversation.hero.frame` | `hoc` | `cantir-hero-frame` | Renders 4 clickable Starter Prompt Cards in hero phase |
-| `conversation.header.leading` | `single` | `-10` | Cross-BU OS-isolation switcher (`/bu/finance/`, `/bu/ecommerce/`, `/bu/federation/`), `local-simulated-bu-actor` & Lockdown pills, quick Seed button, and Governance Dock trigger |
-| `sidebar.right.pane.tab` + `sidebar.right.pane.tab.title` | `keyed` | `cantir-ui/governance` | Native Right DockKit tab (`kind: cantir-governance`) for Sources & Zone 1 Cleansing, DE Bridge & Dual-BU Sign-Off, and PEP Red-Team & Audit Log |
-| `shell.overlay` | `list` | `cantir-governance-drawer` | Seamless toggleable right drawer fallback when no Right DockKit session is active |
+| 挂载槽位 (Slot) | 用途 |
+|---|---|
+| `sidebar.brand.mark` / `sidebar.brand.name` | Cantir 双 L 悬臂几何标志 + `Cantir · 企业知识库工作台` |
+| `conversation.hero.brand.mark` / `conversation.hero.frame` | 中文欢迎页 + 4 张一键引导快捷指令卡片 |
+| `conversation.header.leading` | 单行极简中文顶栏：防抖三进程部门切换（`跨部门总控` / `财务部` / `电商部`）、`安全沙箱已锁`、`知识库流程`、`安全与审计` |
+| `sidebar.right.pane.tab` + `shell.overlay` | 自动展开的右侧 6 步可视化知识库流程工作台（① 接入与上传 → ② 原库预览 → ③ 清洗重处理 → ④ JSON 设计 → ⑤ 业务确认 → ⑥ 终审入库）及独立「安全与审计」面板 |
 
-## Verification
-
-Run the empirical `dsh --profile web` boot & contract test:
+## 验证命令
 
 ```bash
+node --check plugins/cantir-ui/index.js && node --check plugins/cantir-ui/client.js
 uv run python -m unittest tests/test_cantir_ui_plugin.py -v
 ```
