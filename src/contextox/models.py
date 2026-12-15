@@ -204,6 +204,7 @@ class DataSourceRecord(BaseModel):
     access_status: SourceAccessStatus
     access_reason: str
     silver_compiled: bool = False
+    preview_allowed: bool | None = None
 
 
 class SourceListResponse(BaseModel):
@@ -213,6 +214,7 @@ class SourceListResponse(BaseModel):
 
     workspace_id: str
     actor_bu: BuId
+    actor_role: str | None = None
     actor_mode: ActorMode = "local-simulated-bu-actor"
     sources: list[DataSourceRecord]
 
@@ -969,6 +971,38 @@ class KbBusinessConfirmResponse(BaseModel):
     idempotent_replay: bool = False
 
 
+class KbSuperAdminQuickConfirmRequest(BaseModel):
+    """Local Demo Super-Admin dual-BU quick proxy confirmation request (CAS-protected)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: int = Field(ge=1)
+    schema_sha256: str = Field(min_length=64, max_length=64)
+    approver_name: str = Field(min_length=1, max_length=120)
+    note: str = Field(default="", max_length=500)
+
+    @field_validator("approver_name")
+    @classmethod
+    def _strip_quick_approver(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("approver_name cannot be empty.")
+        return cleaned
+
+
+class KbSuperAdminQuickConfirmResponse(BaseModel):
+    """Result of recording local Demo Super-Admin proxy confirmations for Finance & E-commerce BUs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirmations: list[KbConfirmationRecord]
+    schema_draft: KbSchemaDraftRecord
+    business_review: KbBusinessReviewState
+    final_approval_unlocked: bool
+    audit_receipt: PolicyAuditReceipt
+    idempotent_replay: bool = False
+
+
 class KbFinalApproveRequest(BaseModel):
     """Step 6 High-Privilege Final Knowledge Base Merge Gate request."""
 
@@ -999,17 +1033,70 @@ class KnowledgeBaseEntryRecord(BaseModel):
     draft_id: str
     version: str
     title_zh: str
+    entity_name_zh: str = ""
+    summary_zh: str = ""
+    source_tables: list[str] = Field(default_factory=list)
+    fields: list[KbSchemaField] = Field(default_factory=list)
+    status: Literal["active", "superseded", "archived"] = "active"
     schema_version: int = Field(ge=1)
     schema_sha256: str
     contract_sha256: str | None = None
     merged_at: str
+    published_at: str = ""
     approved_by: str
+    approver_name: str = ""
     approver_role: str
     approval_note: str = ""
     fields_count: int = Field(ge=1)
     compiled_json_schema: dict[str, Any]
     business_confirmers: list[KbConfirmationRecord]
     audit_receipt_id: str
+
+
+class KbEntryListResponse(BaseModel):
+    """List of active/published Enterprise Knowledge Base entries for a workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    entries: list[KnowledgeBaseEntryRecord]
+
+
+class KbCloneDraftRequest(BaseModel):
+    """Optional overrides when cloning an existing Enterprise KB entry into Step 4 draft."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entity_name_zh: str | None = Field(default=None, max_length=160)
+
+
+class KbCloneDraftResponse(BaseModel):
+    """Result of cloning an existing Enterprise KB entry into the editable Step 4 draft."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cloned_from_entry_id: str
+    schema_draft: KbSchemaDraftRecord
+    selected_tables: list[str] = Field(default_factory=list)
+
+
+class KbCanvasTablesUpdateRequest(BaseModel):
+    """Persisted ordered multi-table drag-and-drop canvas update request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tables: list[str] = Field(max_length=64)
+    source: Literal["user_drag", "ai_agent"] = "user_drag"
+
+
+class KbCanvasTablesResponse(BaseModel):
+    """Persisted ordered multi-table Knowledge Base canvas response."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    tables: list[str]
+    updated_at: str
 
 
 class KbFinalApprovalState(BaseModel):
@@ -1052,6 +1139,7 @@ class KbPipelineResponse(BaseModel):
     business_review: KbBusinessReviewState
     final_approval: KbFinalApprovalState
     kb_entries: list[KnowledgeBaseEntryRecord]
+    selected_tables: list[str] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -1145,9 +1233,14 @@ __all__ = [
     "KbBusinessConfirmRequest",
     "KbBusinessConfirmResponse",
     "KbBusinessReviewState",
+    "KbCanvasTablesResponse",
+    "KbCanvasTablesUpdateRequest",
+    "KbCloneDraftRequest",
+    "KbCloneDraftResponse",
     "KbConfirmDecision",
     "KbConfirmationRecord",
     "KbDraftStatus",
+    "KbEntryListResponse",
     "KbFieldJsonType",
     "KbFinalApprovalState",
     "KbFinalApproveRequest",
@@ -1159,6 +1252,8 @@ __all__ = [
     "KbSchemaDraftUpdateRequest",
     "KbSchemaField",
     "KbStepStatus",
+    "KbSuperAdminQuickConfirmRequest",
+    "KbSuperAdminQuickConfirmResponse",
     "KnowledgeBaseEntryRecord",
     "MCP_SCOPE_TO_BU",
     "MarketingBridgeSummary",

@@ -13,7 +13,7 @@ from typing import Any, AsyncIterator, Literal
 from uuid import uuid4
 
 import duckdb
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -61,12 +61,19 @@ from contextox.models import (
     HealthResponse,
     KbBusinessConfirmRequest,
     KbBusinessConfirmResponse,
+    KbCanvasTablesResponse,
+    KbCanvasTablesUpdateRequest,
+    KbCloneDraftRequest,
+    KbCloneDraftResponse,
+    KbEntryListResponse,
     KbFinalApproveRequest,
     KbFinalApproveResponse,
     KbPipelineResponse,
     KbPushReviewRequest,
     KbSchemaDraftRecord,
     KbSchemaDraftUpdateRequest,
+    KbSuperAdminQuickConfirmRequest,
+    KbSuperAdminQuickConfirmResponse,
     MissionListResponse,
     ModelSettingsResponse,
     ModelSettingsUpdateRequest,
@@ -774,17 +781,22 @@ def create_app(
     def list_sources(
         ws_id: str,
         actor_bu: BuId = Query(default="fin_bu"),
+        actor_role: str = Query(default="bu_analyst"),
     ) -> SourceListResponse:
         active_grants = {
             g.target_resource
             for g in store.list_active_grants(ws_id, grantee_bu=actor_bu)
         }
         sources = store.annotate_sources_for_bu(
-            ws_id, actor_bu, active_grant_resources=active_grants
+            ws_id,
+            actor_bu,
+            active_grant_resources=active_grants,
+            actor_role=actor_role,
         )
         return SourceListResponse(
             workspace_id=ws_id,
             actor_bu=actor_bu,
+            actor_role=actor_role,
             sources=sources,
         )
 
@@ -1060,7 +1072,9 @@ def create_app(
         actor_bu: BuId = Query(default="ecom_bu"),
         stage: PreviewStage = Query(default="raw"),
         limit: int = Query(default=10, ge=1, le=20),
+        actor_role: str = Query(default="bu_analyst"),
     ) -> Any:
+        is_super_admin = actor_role == "super_admin"
         preview, denied = execute_pep_guarded_preview(
             store,
             policy,
@@ -1069,6 +1083,8 @@ def create_app(
             table_name=table_name,
             stage=stage,
             limit=limit,
+            actor_role=("super_admin" if is_super_admin else None),
+            allow_super_admin_workbench_bypass=is_super_admin,
         )
         if denied is not None:
             return JSONResponse(status_code=403, content=denied.model_dump())
@@ -1083,6 +1099,103 @@ def create_app(
     )
     def get_kb_pipeline(ws_id: str) -> KbPipelineResponse:
         return store.get_kb_pipeline_state(ws_id)
+
+    @app.get(
+        "/api/workspaces/{ws_id}/kb/entries",
+        response_model=KbEntryListResponse,
+        responses=error_responses,
+        tags=["kb-pipeline"],
+    )
+    def list_kb_entries(ws_id: str) -> KbEntryListResponse:
+        return KbEntryListResponse(
+            workspace_id=ws_id,
+            entries=store.list_kb_entries(ws_id),
+        )
+
+    @app.post(
+        "/api/workspaces/{ws_id}/kb/entries/{entry_id}/clone-draft",
+        response_model=KbCloneDraftResponse,
+        responses=error_responses,
+        tags=["kb-pipeline"],
+    )
+    def clone_kb_entry_to_draft(
+        ws_id: str,
+        entry_id: str,
+        payload: KbCloneDraftRequest | None = Body(default=None),
+    ) -> KbCloneDraftResponse:
+        resp = store.clone_kb_entry_to_draft(
+            workspace_id=ws_id,
+            entry_id=entry_id,
+            entity_name_zh=(payload.entity_name_zh if payload is not None else None),
+        )
+        draft = resp.schema_draft
+        selected_cnt = sum(1 for f in draft.fields if f.selected)
+        events.publish(
+            workspace_id=ws_id,
+            bu_id="federation_mediator",
+            event_type="kb_schema_updated",
+            phase="kb_schema",
+            title=f"已基于现有知识库克隆草案（v{draft.version}）",
+            detail=f"模型「{draft.entity_name_zh}」· 已载入 {selected_cnt} 个字段 · 指纹 {draft.schema_sha256[:12]}…",
+            payload={
+                "draft_id": draft.draft_id,
+                "version": draft.version,
+                "schema_sha256": draft.schema_sha256,
+                "status": draft.status,
+                "cloned_from_entry_id": resp.cloned_from_entry_id,
+            },
+        )
+        events.publish(
+            workspace_id=ws_id,
+            bu_id="federation_mediator",
+            event_type="kb_tables_updated",
+            phase="kb_canvas",
+            title=f"已同步知识库关联源表至画布（{len(resp.selected_tables)} 张）",
+            detail=f"关联源表：{', '.join(resp.selected_tables) if resp.selected_tables else '（未变更）'}",
+            payload={
+                "workspace_id": ws_id,
+                "tables": resp.selected_tables,
+                "selected_tables": resp.selected_tables,
+                "source": "clone_draft",
+                "cloned_from_entry_id": resp.cloned_from_entry_id,
+            },
+        )
+        return resp
+
+    @app.put(
+        "/api/workspaces/{ws_id}/kb/canvas-tables",
+        response_model=KbCanvasTablesResponse,
+        responses=error_responses,
+        tags=["kb-pipeline"],
+    )
+    def update_kb_canvas_tables(
+        ws_id: str,
+        payload: KbCanvasTablesUpdateRequest,
+    ) -> KbCanvasTablesResponse:
+        resp = store.update_workspace_canvas_tables(
+            workspace_id=ws_id,
+            tables=payload.tables,
+            source=payload.source,
+        )
+        events.publish(
+            workspace_id=ws_id,
+            bu_id="federation_mediator",
+            event_type="kb_tables_updated",
+            phase="kb_canvas",
+            title=f"知识库多表画布已更新（共 {len(resp.tables)} 张表）",
+            detail=(
+                f"来源：{'拖拽编排' if payload.source == 'user_drag' else 'AI 协同'} · "
+                f"{', '.join(resp.tables) if resp.tables else '（空画布）'}"
+            ),
+            payload={
+                "workspace_id": ws_id,
+                "tables": resp.tables,
+                "selected_tables": resp.tables,
+                "source": payload.source,
+                "updated_at": resp.updated_at,
+            },
+        )
+        return resp
 
     @app.put(
         "/api/workspaces/{ws_id}/kb/schema-draft",
@@ -1207,6 +1320,47 @@ def create_app(
                     "version": payload.version,
                     "schema_sha256": payload.schema_sha256,
                     "final_approval_unlocked": resp.final_approval_unlocked,
+                },
+            )
+        return resp
+
+    @app.post(
+        "/api/workspaces/{ws_id}/kb/super-admin-quick-confirm",
+        response_model=KbSuperAdminQuickConfirmResponse,
+        responses=error_responses,
+        tags=["kb-pipeline"],
+    )
+    def super_admin_quick_confirm_kb(
+        ws_id: str,
+        payload: KbSuperAdminQuickConfirmRequest,
+    ) -> KbSuperAdminQuickConfirmResponse:
+        resp = store.super_admin_quick_confirm_kb(
+            workspace_id=ws_id,
+            version=payload.version,
+            schema_sha256=payload.schema_sha256,
+            approver_name=payload.approver_name,
+            note=payload.note,
+        )
+        if not resp.idempotent_replay:
+            policy._emit_receipt(resp.audit_receipt)
+            events.publish(
+                workspace_id=ws_id,
+                bu_id="federation_mediator",
+                event_type="kb_business_confirmed",
+                phase="kb_business_confirm",
+                title=f"超管演示代签已完成财务部与电商部双边确认（v{payload.version}）",
+                detail=(
+                    f"由 {payload.approver_name.strip()}（本地演示超管）代签记录双部门不可篡改确认回执，"
+                    "第 6 步高权限终审入库已解锁！"
+                ),
+                payload={
+                    "super_admin_proxy": True,
+                    "approver_name": payload.approver_name.strip(),
+                    "confirmed_bus": ["fin_bu", "ecom_bu"],
+                    "version": payload.version,
+                    "schema_sha256": payload.schema_sha256,
+                    "final_approval_unlocked": resp.final_approval_unlocked,
+                    "audit_receipt_id": resp.audit_receipt.receipt_id,
                 },
             )
         return resp

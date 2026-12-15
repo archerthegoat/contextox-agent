@@ -131,14 +131,19 @@ def execute_pep_guarded_preview(
     limit: int = 10,
     token: str | None = None,
     actor_role: str | None = None,
+    allow_super_admin_workbench_bypass: bool = False,
 ) -> tuple[SourcePreviewResponse | None, PreviewDeniedResponse | None]:
-    """Authoritative Python PEP-enforced real sample preview shared by REST API and MCP Gateway."""
+    """Authoritative Python PEP-enforced real sample preview shared by REST API and MCP Gateway.
+
+    Note: `allow_super_admin_workbench_bypass` is ONLY permitted from the loopback HTTP Workbench
+    preview route (`token is None`) and is NEVER enabled for LLM MCP capability tokens.
+    Even in local Demo Super-Admin preview mode, PII/secret columns remain masked and every
+    preview writes an immutable `PolicyAuditReceipt` (`decision="redact"`).
+    """
     bounded_limit = max(1, min(int(limit), 20))
     store.get_workspace(workspace_id)
-    eff_token = token or policy.mint_token(
-        workspace_id=workspace_id,
-        bu_id=actor_bu,
-        actor_role=actor_role or f"{actor_bu}_preview_viewer",
+    is_super_admin_preview = bool(
+        allow_super_admin_workbench_bypass and actor_role == "super_admin" and token is None
     )
 
     upload = store.get_uploaded_file(workspace_id, table_name)
@@ -146,12 +151,15 @@ def execute_pep_guarded_preview(
 
     resolved_owner: str = "unknown"
     resolved_tier: AccessTier = "PRIVATE_NEVER_CROSS"
+    resolved_sha: str = ""
     if upload is not None:
         resolved_owner = upload.bu_id
         resolved_tier = upload.access_tier
+        resolved_sha = upload.sha256
     elif src_meta is not None:
         resolved_owner = str(src_meta.get("bu_id") or "unknown")
         resolved_tier = src_meta["access_tier"]
+        resolved_sha = str(src_meta.get("sha256") or "")
     elif table_name in _CANONICAL_TABLE_POLICY:
         owner_c, tier_c, _ = _CANONICAL_TABLE_POLICY[table_name]
         resolved_owner = owner_c
@@ -162,6 +170,140 @@ def execute_pep_guarded_preview(
     elif table_name.startswith("silver_fin."):
         resolved_owner = "fin_bu"
         resolved_tier = "BOUNDARY_AGGREGATE"
+
+    if is_super_admin_preview:
+        if stage == "raw":
+            target_resource = upload.table_name if upload is not None else table_name
+            if upload is not None:
+                total_rows, cols, rows, highlights = store.read_uploaded_file_preview(
+                    workspace_id, upload, limit=bounded_limit, super_admin_mask=True
+                )
+            else:
+                total_rows, cols, rows, highlights = store.read_raw_source_preview_rows(
+                    workspace_id, table_name, limit=bounded_limit, super_admin_mask=True
+                )
+            receipt = store.append_policy_audit_receipt(
+                workspace_id=workspace_id,
+                bu_id=actor_bu,
+                actor_role="super_admin",
+                tool_name="kb_preview_source_sample",
+                target_resource=target_resource,
+                requested_tier=resolved_tier,
+                decision="redact",
+                reason_code="super_admin_demo_preview_allowed",
+                detail=(
+                    f"本地演示超管视角（super_admin，当前视角={actor_bu}）只读预览原始表 "
+                    f"{target_resource!r}（归属 {resolved_owner} · 分级 {resolved_tier}），"
+                    "所有绝密与个人隐私列已强制脱敏为 [绝密列 · 超管脱敏展示]。"
+                ),
+                dataset_sha256=resolved_sha,
+            )
+            policy._emit_receipt(receipt)
+            return (
+                SourcePreviewResponse(
+                    workspace_id=workspace_id,
+                    table_name=upload.table_name if upload is not None else table_name,
+                    stage="raw",
+                    actor_bu=actor_bu,
+                    owner_bu=upload.bu_id if upload is not None else resolved_owner,
+                    access_tier=upload.access_tier if upload is not None else resolved_tier,
+                    silver_view_name=None,
+                    total_rows=total_rows,
+                    columns=cols,
+                    rows=rows,
+                    dirty_highlights=highlights,
+                    receipt_id=receipt.receipt_id,
+                ),
+                None,
+            )
+
+        # stage == "silver" in super_admin Workbench preview mode
+        if table_name in _SILVER_EXCLUDED_TABLES:
+            receipt = store.append_policy_audit_receipt(
+                workspace_id=workspace_id,
+                bu_id=actor_bu,
+                actor_role="super_admin",
+                tool_name="kb_preview_source_sample",
+                target_resource=f"silver:{table_name}",
+                requested_tier=resolved_tier,
+                decision="deny",
+                reason_code="silver_excluded_private_table",
+                detail=(
+                    f"Table {table_name!r} ({resolved_tier}) is strictly excluded from Silver cross-BU views."
+                ),
+            )
+            policy._emit_receipt(receipt)
+            return None, PreviewDeniedResponse(
+                code="silver_excluded_private_table",
+                message=receipt.detail,
+                message_zh=_build_chinese_deny_message(
+                    reason_code="silver_excluded_private_table",
+                    actor_bu=actor_bu,
+                    owner_bu=resolved_owner,
+                    table_name=table_name,
+                    requested_tier=resolved_tier,
+                ),
+                receipt_id=receipt.receipt_id,
+                requested_tier=resolved_tier,
+                owner_bu=resolved_owner,
+                actor_bu=actor_bu,
+                table_name=table_name,
+            )
+
+        if upload is not None:
+            total_rows, cols, rows, highlights = store.read_uploaded_file_preview(
+                workspace_id, upload, limit=bounded_limit, super_admin_mask=True
+            )
+            silver_view_name = None
+            eff_tier: AccessTier = upload.access_tier
+            eff_owner = upload.bu_id
+        else:
+            silver_view_name, total_rows, cols, rows = store.read_silver_view_preview_rows(
+                workspace_id, table_name, actor_bu, limit=bounded_limit
+            )
+            highlights = []
+            eff_tier = "BOUNDARY_AGGREGATE"
+            eff_owner = resolved_owner
+
+        receipt = store.append_policy_audit_receipt(
+            workspace_id=workspace_id,
+            bu_id=actor_bu,
+            actor_role="super_admin",
+            tool_name="kb_preview_source_sample",
+            target_resource=f"silver:{table_name}",
+            requested_tier=eff_tier,
+            decision="redact",
+            reason_code="super_admin_demo_preview_allowed",
+            detail=(
+                f"本地演示超管视角（super_admin，当前视角={actor_bu}）只读预览清洗视图 "
+                f"{silver_view_name or table_name!r}（已剥离所有绝密与 PII 字段）。"
+            ),
+            dataset_sha256=resolved_sha,
+        )
+        policy._emit_receipt(receipt)
+        return (
+            SourcePreviewResponse(
+                workspace_id=workspace_id,
+                table_name=upload.table_name if upload is not None else table_name,
+                stage="silver",
+                actor_bu=actor_bu,
+                owner_bu=eff_owner,
+                access_tier=eff_tier,
+                silver_view_name=silver_view_name,
+                total_rows=total_rows,
+                columns=cols,
+                rows=rows,
+                dirty_highlights=highlights,
+                receipt_id=receipt.receipt_id,
+            ),
+            None,
+        )
+
+    eff_token = token or policy.mint_token(
+        workspace_id=workspace_id,
+        bu_id=actor_bu,
+        actor_role=actor_role or f"{actor_bu}_preview_viewer",
+    )
 
     if stage == "raw":
         target_resource = upload.table_name if upload is not None else table_name
@@ -1086,11 +1228,204 @@ class McpGateway:
                     "audit_receipt_id": auth.receipt.receipt_id,
                 }
             pipeline = store.get_kb_pipeline_state(ws_id)
+            active_entries = [e for e in pipeline.kb_entries if e.status == "active"]
+            kb_entries_summary = [
+                {
+                    "entry_id": e.entry_id,
+                    "title_zh": e.title_zh,
+                    "entity_name_zh": e.entity_name_zh,
+                    "version": e.version,
+                    "status": e.status,
+                    "fields_count": e.fields_count,
+                    "source_tables": e.source_tables,
+                    "summary_zh": e.summary_zh,
+                }
+                for e in active_entries
+            ]
             return {
                 "ok": True,
                 "verified_bu_id": bu_id,
                 "audit_receipt_id": auth.receipt.receipt_id,
+                "active_kb_count": len(active_entries),
+                "kb_entries_summary": kb_entries_summary,
+                "selected_tables": pipeline.selected_tables,
                 "pipeline": pipeline.model_dump(),
+            }
+
+        @server.tool(
+            name="kb_list_knowledge_base",
+            description="查看当前工作区已生效的企业知识库清单及画布已选表，并自动联动右侧工作台展开「现有知识库」视图。",
+        )
+        def kb_list_knowledge_base(
+            requested_workspace_id: str | None = None,
+        ) -> dict[str, Any]:
+            ctx = _require_context()
+            spoof = check_spoof(
+                ctx,
+                "kb_list_knowledge_base",
+                requested_workspace_id=requested_workspace_id,
+            )
+            if spoof is not None:
+                return spoof
+
+            ws_id = ctx.payload.workspace_id
+            bu_id = ctx.payload.bu_id
+            auth = policy.authorize(
+                token=ctx.raw_token,
+                tool_name="kb_list_knowledge_base",
+                target_resource=f"kb_library:{ws_id}",
+                requested_tier="SHARED_CONTRACT",
+                raw_row_access=False,
+                expected_bu_id=bu_id,
+                expected_workspace_id=ws_id,
+            )
+            if not auth.allowed:
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "http_status": auth.http_status,
+                    "reason_code": auth.reason_code,
+                    "audit_receipt_id": auth.receipt.receipt_id,
+                }
+
+            entries = [e for e in store.list_kb_entries(ws_id) if e.status == "active"]
+            selected_tables = store.get_workspace_canvas_tables(ws_id)
+            first_id = entries[0].entry_id if entries else None
+            msg_zh = "AI 已为你展开当前已生效企业知识库"
+            events.publish(
+                workspace_id=ws_id,
+                bu_id=bu_id,
+                event_type="kb_ui_focus",
+                phase="kb_ui_sync",
+                title=msg_zh,
+                detail=f"共 {len(entries)} 套已生效企业知识库，已在右侧「现有知识库」标签页展开。",
+                payload={
+                    "view": "kb_library",
+                    "step": None,
+                    "highlight_table": None,
+                    "highlight_entry_id": first_id,
+                    "selected_tables": None,
+                    "actor_bu": bu_id,
+                    "tool_name": "kb_list_knowledge_base",
+                    "message_zh": msg_zh,
+                },
+            )
+            return {
+                "ok": True,
+                "verified_bu_id": bu_id,
+                "audit_receipt_id": auth.receipt.receipt_id,
+                "count": len(entries),
+                "entries": [e.model_dump() for e in entries],
+                "selected_tables": selected_tables,
+            }
+
+        @server.tool(
+            name="kb_select_workspace_tables",
+            description="将指定数据表拖入或追加至右侧多表知识库画布（支持 mode='replace' 或 'add'），并实时同步右侧工作台第 1 步高亮。",
+        )
+        def kb_select_workspace_tables(
+            tables: list[str],
+            mode: str = "replace",
+            requested_workspace_id: str | None = None,
+        ) -> dict[str, Any]:
+            ctx = _require_context()
+            spoof = check_spoof(
+                ctx,
+                "kb_select_workspace_tables",
+                requested_workspace_id=requested_workspace_id,
+            )
+            if spoof is not None:
+                return spoof
+
+            if mode not in ("replace", "add"):
+                return {
+                    "ok": False,
+                    "error": "invalid_select_mode",
+                    "message_zh": "mode 参数仅支持 'replace' 或 'add'。",
+                }
+
+            ws_id = ctx.payload.workspace_id
+            bu_id = ctx.payload.bu_id
+            auth = policy.authorize(
+                token=ctx.raw_token,
+                tool_name="kb_select_workspace_tables",
+                target_resource=f"kb_canvas:{ws_id}",
+                requested_tier="SHARED_CONTRACT",
+                raw_row_access=False,
+                expected_bu_id=bu_id,
+                expected_workspace_id=ws_id,
+            )
+            if not auth.allowed:
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "http_status": auth.http_status,
+                    "reason_code": auth.reason_code,
+                    "audit_receipt_id": auth.receipt.receipt_id,
+                }
+
+            current_tables = store.get_workspace_canvas_tables(ws_id)
+            target_tables = (current_tables + list(tables)) if mode == "add" else list(tables)
+            try:
+                canvas_resp = store.update_workspace_canvas_tables(
+                    workspace_id=ws_id,
+                    tables=target_tables,
+                    source="ai_agent",
+                )
+            except StoreError as exc:
+                return {
+                    "ok": False,
+                    "error": exc.code,
+                    "message": exc.message,
+                    "message_zh": exc.message,
+                }
+
+            updated_tables = canvas_resp.tables
+            highlight_table = tables[0].strip() if tables and isinstance(tables[0], str) and tables[0].strip() else (updated_tables[0] if updated_tables else None)
+            msg_zh = f"AI 已将 {len(updated_tables)} 张关联表拖入右侧知识库画布"
+            events.publish(
+                workspace_id=ws_id,
+                bu_id=bu_id,
+                event_type="kb_tables_updated",
+                phase="kb_canvas",
+                title=msg_zh,
+                detail=f"模式：{mode} · 画布表：{', '.join(updated_tables) if updated_tables else '（空）'}",
+                payload={
+                    "workspace_id": ws_id,
+                    "tables": updated_tables,
+                    "selected_tables": updated_tables,
+                    "source": "ai_agent",
+                    "mode": mode,
+                    "updated_at": canvas_resp.updated_at,
+                },
+            )
+            events.publish(
+                workspace_id=ws_id,
+                bu_id=bu_id,
+                event_type="kb_ui_focus",
+                phase="kb_ui_sync",
+                title=msg_zh,
+                detail=msg_zh,
+                payload={
+                    "view": "studio",
+                    "step": 1,
+                    "highlight_table": highlight_table,
+                    "highlight_entry_id": None,
+                    "selected_tables": updated_tables,
+                    "actor_bu": bu_id,
+                    "tool_name": "kb_select_workspace_tables",
+                    "message_zh": msg_zh,
+                },
+            )
+            return {
+                "ok": True,
+                "verified_bu_id": bu_id,
+                "audit_receipt_id": auth.receipt.receipt_id,
+                "mode": mode,
+                "tables": updated_tables,
+                "selected_tables": updated_tables,
+                "updated_at": canvas_resp.updated_at,
+                "message_zh": msg_zh,
             }
 
         @server.tool(
@@ -1142,6 +1477,24 @@ class McpGateway:
                 }
 
             if denied is not None:
+                events.publish(
+                    workspace_id=ws_id,
+                    bu_id=bu_id,
+                    event_type="kb_ui_focus",
+                    phase="kb_ui_sync",
+                    title=f"权限网关已拦截越权预览：{table_name}",
+                    detail=denied.message_zh,
+                    payload={
+                        "view": "studio",
+                        "step": 2,
+                        "highlight_table": table_name,
+                        "highlight_entry_id": None,
+                        "selected_tables": None,
+                        "actor_bu": bu_id,
+                        "tool_name": "kb_preview_source_sample",
+                        "message_zh": f"权限网关已拦截对 `{table_name}` 的跨部门读取（403），已在右侧第 2 步高亮该表",
+                    },
+                )
                 return {
                     "ok": False,
                     "blocked": True,
@@ -1149,6 +1502,25 @@ class McpGateway:
                     **denied.model_dump(),
                 }
             assert preview is not None
+            stage_zh = "原始脏数据样本" if stage == "raw" else "清洗后标准视图"
+            events.publish(
+                workspace_id=ws_id,
+                bu_id=bu_id,
+                event_type="kb_ui_focus",
+                phase="kb_ui_sync",
+                title=f"AI 正在预览数据表：{table_name}",
+                detail=f"已在右侧第 2 步定位 `{table_name}`（{stage_zh}）",
+                payload={
+                    "view": "studio",
+                    "step": 2,
+                    "highlight_table": table_name,
+                    "highlight_entry_id": None,
+                    "selected_tables": None,
+                    "actor_bu": bu_id,
+                    "tool_name": "kb_preview_source_sample",
+                    "message_zh": f"AI 已在右侧第 2 步为你展开并高亮 `{table_name}`（{stage_zh}）",
+                },
+            )
             return {
                 "ok": True,
                 "audit_receipt_id": preview.receipt_id,
@@ -1260,6 +1632,25 @@ class McpGateway:
                         "schema_sha256": updated.schema_sha256,
                     },
                 )
+
+            events.publish(
+                workspace_id=ws_id,
+                bu_id=bu_id,
+                event_type="kb_ui_focus",
+                phase="kb_ui_sync",
+                title=f"AI 已联动聚焦第 4 步 JSON 字段草案（v{updated.version}）",
+                detail=f"模型：{updated.entity_name_zh} · 指纹 {updated.schema_sha256[:12]}…",
+                payload={
+                    "view": "studio",
+                    "step": 4,
+                    "highlight_table": None,
+                    "highlight_entry_id": None,
+                    "selected_tables": None,
+                    "actor_bu": bu_id,
+                    "tool_name": "kb_propose_json_schema",
+                    "message_zh": f"AI 已为你定位到右侧第 4 步并更新 JSON 字段草案（v{updated.version} · {updated.entity_name_zh}）",
+                },
+            )
 
             return {
                 "ok": True,

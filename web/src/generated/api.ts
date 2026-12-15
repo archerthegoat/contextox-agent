@@ -298,6 +298,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{ws_id}/kb/canvas-tables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Kb Canvas Tables */
+        put: operations["update_kb_canvas_tables_api_workspaces__ws_id__kb_canvas_tables_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/kb/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Kb Entries */
+        get: operations["list_kb_entries_api_workspaces__ws_id__kb_entries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/kb/entries/{entry_id}/clone-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clone Kb Entry To Draft */
+        post: operations["clone_kb_entry_to_draft_api_workspaces__ws_id__kb_entries__entry_id__clone_draft_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{ws_id}/kb/final-approve": {
         parameters: {
             query?: never;
@@ -360,6 +411,23 @@ export interface paths {
         /** Update Kb Schema Draft */
         put: operations["update_kb_schema_draft_api_workspaces__ws_id__kb_schema_draft_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/kb/super-admin-quick-confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Super Admin Quick Confirm Kb */
+        post: operations["super_admin_quick_confirm_kb_api_workspaces__ws_id__kb_super_admin_quick_confirm_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1039,6 +1107,8 @@ export interface components {
              * @enum {string}
              */
             post_silver_tier: "PRIVATE_NEVER_CROSS" | "ELEVATION_GATED" | "BOUNDARY_AGGREGATE" | "SHARED_CONTRACT";
+            /** Preview Allowed */
+            preview_allowed?: boolean | null;
             /** Relative Path */
             relative_path: string;
             /** Row Count */
@@ -1655,6 +1725,51 @@ export interface components {
             pushed_sha256?: string | null;
         };
         /**
+         * KbCanvasTablesResponse
+         * @description Persisted ordered multi-table Knowledge Base canvas response.
+         */
+        KbCanvasTablesResponse: {
+            /** Tables */
+            tables: string[];
+            /** Updated At */
+            updated_at: string;
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
+         * KbCanvasTablesUpdateRequest
+         * @description Persisted ordered multi-table drag-and-drop canvas update request.
+         */
+        KbCanvasTablesUpdateRequest: {
+            /**
+             * Source
+             * @default user_drag
+             * @enum {string}
+             */
+            source: "user_drag" | "ai_agent";
+            /** Tables */
+            tables: string[];
+        };
+        /**
+         * KbCloneDraftRequest
+         * @description Optional overrides when cloning an existing Enterprise KB entry into Step 4 draft.
+         */
+        KbCloneDraftRequest: {
+            /** Entity Name Zh */
+            entity_name_zh?: string | null;
+        };
+        /**
+         * KbCloneDraftResponse
+         * @description Result of cloning an existing Enterprise KB entry into the editable Step 4 draft.
+         */
+        KbCloneDraftResponse: {
+            /** Cloned From Entry Id */
+            cloned_from_entry_id: string;
+            schema_draft: components["schemas"]["KbSchemaDraftRecord"];
+            /** Selected Tables */
+            selected_tables?: string[];
+        };
+        /**
          * KbConfirmationRecord
          * @description HMAC-signed same-workspace BU business confirmation bound to exact (version, schema_sha256).
          */
@@ -1692,6 +1807,16 @@ export interface components {
             signed_schema_sha256: string;
             /** Signed Version */
             signed_version: number;
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
+         * KbEntryListResponse
+         * @description List of active/published Enterprise Knowledge Base entries for a workspace.
+         */
+        KbEntryListResponse: {
+            /** Entries */
+            entries: components["schemas"]["KnowledgeBaseEntryRecord"][];
             /** Workspace Id */
             workspace_id: string;
         };
@@ -1773,6 +1898,8 @@ export interface components {
             /** Kb Entries */
             kb_entries: components["schemas"]["KnowledgeBaseEntryRecord"][];
             schema_draft: components["schemas"]["KbSchemaDraftRecord"];
+            /** Selected Tables */
+            selected_tables?: string[];
             /** Steps */
             steps: components["schemas"]["KbPipelineStepRecord"][];
             /** Uploads */
@@ -1898,6 +2025,41 @@ export interface components {
             source_mapping: string;
         };
         /**
+         * KbSuperAdminQuickConfirmRequest
+         * @description Local Demo Super-Admin dual-BU quick proxy confirmation request (CAS-protected).
+         */
+        KbSuperAdminQuickConfirmRequest: {
+            /** Approver Name */
+            approver_name: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Schema Sha256 */
+            schema_sha256: string;
+            /** Version */
+            version: number;
+        };
+        /**
+         * KbSuperAdminQuickConfirmResponse
+         * @description Result of recording local Demo Super-Admin proxy confirmations for Finance & E-commerce BUs.
+         */
+        KbSuperAdminQuickConfirmResponse: {
+            audit_receipt: components["schemas"]["PolicyAuditReceipt"];
+            business_review: components["schemas"]["KbBusinessReviewState"];
+            /** Confirmations */
+            confirmations: components["schemas"]["KbConfirmationRecord"][];
+            /** Final Approval Unlocked */
+            final_approval_unlocked: boolean;
+            /**
+             * Idempotent Replay
+             * @default false
+             */
+            idempotent_replay: boolean;
+            schema_draft: components["schemas"]["KbSchemaDraftRecord"];
+        };
+        /**
          * KnowledgeBaseEntryRecord
          * @description Immutable published enterprise Knowledge Base entry sealed after dual confirmation + admin gate.
          */
@@ -1909,6 +2071,11 @@ export interface components {
             approval_note: string;
             /** Approved By */
             approved_by: string;
+            /**
+             * Approver Name
+             * @default
+             */
+            approver_name: string;
             /** Approver Role */
             approver_role: string;
             /** Audit Receipt Id */
@@ -1923,16 +2090,41 @@ export interface components {
             contract_sha256?: string | null;
             /** Draft Id */
             draft_id: string;
+            /**
+             * Entity Name Zh
+             * @default
+             */
+            entity_name_zh: string;
             /** Entry Id */
             entry_id: string;
+            /** Fields */
+            fields?: components["schemas"]["KbSchemaField"][];
             /** Fields Count */
             fields_count: number;
             /** Merged At */
             merged_at: string;
+            /**
+             * Published At
+             * @default
+             */
+            published_at: string;
             /** Schema Sha256 */
             schema_sha256: string;
             /** Schema Version */
             schema_version: number;
+            /** Source Tables */
+            source_tables?: string[];
+            /**
+             * Status
+             * @default active
+             * @enum {string}
+             */
+            status: "active" | "superseded" | "archived";
+            /**
+             * Summary Zh
+             * @default
+             */
+            summary_zh: string;
             /** Title Zh */
             title_zh: string;
             /** Version */
@@ -2525,6 +2717,8 @@ export interface components {
              * @constant
              */
             actor_mode: "local-simulated-bu-actor";
+            /** Actor Role */
+            actor_role?: string | null;
             /** Sources */
             sources: components["schemas"]["DataSourceRecord"][];
             /** Workspace Id */
@@ -3957,6 +4151,216 @@ export interface operations {
             };
         };
     };
+    update_kb_canvas_tables_api_workspaces__ws_id__kb_canvas_tables_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ws_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KbCanvasTablesUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbCanvasTablesResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_kb_entries_api_workspaces__ws_id__kb_entries_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ws_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbEntryListResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clone_kb_entry_to_draft_api_workspaces__ws_id__kb_entries__entry_id__clone_draft_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ws_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["KbCloneDraftRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbCloneDraftResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     final_approve_kb_api_workspaces__ws_id__kb_final_approve_post: {
         parameters: {
             query?: never;
@@ -4188,6 +4592,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KbSchemaDraftRecord"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    super_admin_quick_confirm_kb_api_workspaces__ws_id__kb_super_admin_quick_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ws_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KbSuperAdminQuickConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbSuperAdminQuickConfirmResponse"];
                 };
             };
             /** @description Bad Request */
@@ -4589,6 +5064,7 @@ export interface operations {
         parameters: {
             query?: {
                 actor_bu?: "fin_bu" | "ecom_bu" | "federation_mediator";
+                actor_role?: string;
             };
             header?: never;
             path: {
@@ -4660,6 +5136,7 @@ export interface operations {
                 actor_bu?: "fin_bu" | "ecom_bu" | "federation_mediator";
                 stage?: "raw" | "silver";
                 limit?: number;
+                actor_role?: string;
             };
             header?: never;
             path: {

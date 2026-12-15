@@ -60,6 +60,8 @@ from contextox.models import (
     ExecutionMode,
     KbBusinessConfirmResponse,
     KbBusinessReviewState,
+    KbCanvasTablesResponse,
+    KbCloneDraftResponse,
     KbConfirmDecision,
     KbConfirmationRecord,
     KbFinalApprovalState,
@@ -68,6 +70,7 @@ from contextox.models import (
     KbPipelineStepRecord,
     KbSchemaDraftRecord,
     KbSchemaField,
+    KbSuperAdminQuickConfirmResponse,
     KnowledgeBaseEntryRecord,
     MissionStatus,
     OperatingBuId,
@@ -465,6 +468,10 @@ CREATE TABLE IF NOT EXISTS knowledge_base_entries (
     draft_id TEXT NOT NULL,
     version TEXT NOT NULL,
     title_zh TEXT NOT NULL,
+    summary_zh TEXT NOT NULL DEFAULT '',
+    source_tables_json TEXT NOT NULL DEFAULT '[]',
+    fields_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'active',
     schema_version INTEGER NOT NULL,
     schema_sha256 TEXT NOT NULL,
     contract_sha256 TEXT,
@@ -478,6 +485,14 @@ CREATE TABLE IF NOT EXISTS knowledge_base_entries (
     merged_at TEXT NOT NULL,
     FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
     FOREIGN KEY (draft_id) REFERENCES kb_schema_drafts(draft_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS kb_workspace_canvas (
+    workspace_id TEXT PRIMARY KEY,
+    tables_json TEXT NOT NULL DEFAULT '[]',
+    updated_source TEXT NOT NULL DEFAULT 'system_seed',
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_kb_entries_ws_merged
@@ -561,6 +576,27 @@ class GovernanceStore:
             con = self._connect()
             try:
                 con.executescript(_SCHEMA_SQL)
+                # Backward-compatible SQLite column migrations for pre-existing DB files
+                kb_cols = {
+                    str(r["name"])
+                    for r in con.execute("PRAGMA table_info(knowledge_base_entries)").fetchall()
+                }
+                if "summary_zh" not in kb_cols:
+                    con.execute(
+                        "ALTER TABLE knowledge_base_entries ADD COLUMN summary_zh TEXT NOT NULL DEFAULT ''"
+                    )
+                if "source_tables_json" not in kb_cols:
+                    con.execute(
+                        "ALTER TABLE knowledge_base_entries ADD COLUMN source_tables_json TEXT NOT NULL DEFAULT '[]'"
+                    )
+                if "fields_json" not in kb_cols:
+                    con.execute(
+                        "ALTER TABLE knowledge_base_entries ADD COLUMN fields_json TEXT NOT NULL DEFAULT '[]'"
+                    )
+                if "status" not in kb_cols:
+                    con.execute(
+                        "ALTER TABLE knowledge_base_entries ADD COLUMN status TEXT NOT NULL DEFAULT 'active'"
+                    )
                 now = utc_now_rfc3339()
                 con.execute(
                     """
@@ -841,6 +877,8 @@ class GovernanceStore:
                         now,
                     ),
                 )
+            self._ensure_seeded_canvas_in_tx(con, ws_id)
+            self._ensure_baseline_kb_entries_in_tx(con, ws_id)
             row = con.execute("SELECT * FROM workspaces WHERE workspace_id = ?", (ws_id,)).fetchone()
             assert row is not None
             return self._hydrate_workspace(con, row)
@@ -936,9 +974,12 @@ class GovernanceStore:
         workspace_id: str,
         actor_bu: BuId,
         active_grant_resources: set[str] | None = None,
+        *,
+        actor_role: str = "bu_analyst",
     ) -> list[DataSourceRecord]:
         raw_sources = self.list_source_tables_raw(workspace_id)
         grants = active_grant_resources or set()
+        is_super_admin = actor_role == "super_admin"
         records: list[DataSourceRecord] = []
         for src in raw_sources:
             owner_bu: OperatingBuId = src["bu_id"]
@@ -997,6 +1038,7 @@ class GovernanceStore:
                     access_status=status,
                     access_reason=reason,
                     silver_compiled=silver_compiled,
+                    preview_allowed=(True if is_super_admin else status == "ALLOWED_RAW"),
                 )
             )
         return records
@@ -2428,24 +2470,204 @@ class GovernanceStore:
             KbConfirmationRecord.model_validate(item)
             for item in json.loads(row["business_confirmers_json"])
         ]
+        compiled_schema = json.loads(row["compiled_json_schema_json"])
+        keys = set(row.keys())
+        summary_zh = str(row["summary_zh"]) if "summary_zh" in keys and row["summary_zh"] is not None else ""
+        source_tables: list[str] = (
+            list(json.loads(row["source_tables_json"] or "[]"))
+            if "source_tables_json" in keys
+            else []
+        )
+        raw_fields_json = row["fields_json"] if "fields_json" in keys else "[]"
+        parsed_fields = [
+            KbSchemaField.model_validate(item) for item in json.loads(raw_fields_json or "[]")
+        ]
+        if not parsed_fields and isinstance(compiled_schema.get("properties"), dict):
+            for fkey, prop in compiled_schema["properties"].items():
+                if not isinstance(prop, dict):
+                    continue
+                jtype = str(prop.get("type") or "string")
+                if jtype not in ("string", "number", "integer", "boolean", "array", "object"):
+                    jtype = "string"
+                tier = str(prop.get("x-access-tier") or "BOUNDARY_AGGREGATE")
+                if tier not in (
+                    "PRIVATE_NEVER_CROSS",
+                    "ELEVATION_GATED",
+                    "BOUNDARY_AGGREGATE",
+                    "SHARED_CONTRACT",
+                ):
+                    tier = "BOUNDARY_AGGREGATE"
+                parsed_fields.append(
+                    KbSchemaField(
+                        key=str(fkey),
+                        label_zh=str(prop.get("title") or fkey),
+                        json_type=jtype,  # type: ignore[arg-type]
+                        source_mapping=str(prop.get("x-source-mapping") or ""),
+                        formula_zh=str(prop.get("x-formula-zh") or ""),
+                        access_tier=tier,  # type: ignore[arg-type]
+                        selected=True,
+                        description_zh=str(prop.get("description") or ""),
+                    )
+                )
+        raw_status = str(row["status"]) if "status" in keys and row["status"] else "active"
+        if raw_status not in ("active", "superseded", "archived"):
+            raw_status = "active"
+        title_zh = str(row["title_zh"])
+        approved_by = str(row["approved_by"])
+        merged_at = str(row["merged_at"])
         return KnowledgeBaseEntryRecord(
             entry_id=row["entry_id"],
             workspace_id=row["workspace_id"],
             draft_id=row["draft_id"],
             version=row["version"],
-            title_zh=row["title_zh"],
+            title_zh=title_zh,
+            entity_name_zh=title_zh,
+            summary_zh=summary_zh,
+            source_tables=source_tables,
+            fields=parsed_fields,
+            status=raw_status,  # type: ignore[arg-type]
             schema_version=int(row["schema_version"]),
             schema_sha256=row["schema_sha256"],
             contract_sha256=row["contract_sha256"],
-            merged_at=row["merged_at"],
-            approved_by=row["approved_by"],
+            merged_at=merged_at,
+            published_at=merged_at,
+            approved_by=approved_by,
+            approver_name=approved_by,
             approver_role=row["approver_role"],
             approval_note=row["approval_note"],
             fields_count=int(row["fields_count"]),
-            compiled_json_schema=json.loads(row["compiled_json_schema_json"]),
+            compiled_json_schema=compiled_schema,
             business_confirmers=confirmers,
             audit_receipt_id=row["audit_receipt_id"],
         )
+
+    def _ensure_seeded_canvas_in_tx(self, con: sqlite3.Connection, ws_id: str) -> list[str]:
+        existing = con.execute(
+            "SELECT tables_json FROM kb_workspace_canvas WHERE workspace_id = ?",
+            (ws_id,),
+        ).fetchone()
+        if existing is not None:
+            return [str(t) for t in json.loads(existing["tables_json"] or "[]")]
+        ws_row = con.execute(
+            "SELECT seeded FROM workspaces WHERE workspace_id = ?",
+            (ws_id,),
+        ).fetchone()
+        if ws_row is None or not bool(ws_row["seeded"]):
+            return []
+        valid_tables = {
+            str(r["table_name"])
+            for r in con.execute(
+                "SELECT table_name FROM source_tables WHERE workspace_id = ?",
+                (ws_id,),
+            ).fetchall()
+        }
+        default_tables = [t for t in _DEFAULT_SEEDED_CANVAS_TABLES if t in valid_tables]
+        if not default_tables:
+            default_tables = list(_DEFAULT_SEEDED_CANVAS_TABLES)
+        now = utc_now_rfc3339()
+        con.execute(
+            """
+            INSERT OR IGNORE INTO kb_workspace_canvas
+                (workspace_id, tables_json, updated_source, updated_at)
+            VALUES (?, ?, 'system_seed', ?)
+            """,
+            (ws_id, json.dumps(default_tables, ensure_ascii=False), now),
+        )
+        return default_tables
+
+    def _ensure_baseline_kb_entries_in_tx(self, con: sqlite3.Connection, ws_id: str) -> None:
+        ws_row = con.execute(
+            "SELECT seeded FROM workspaces WHERE workspace_id = ?",
+            (ws_id,),
+        ).fetchone()
+        if ws_row is None or not bool(ws_row["seeded"]):
+            return
+        cnt_row = con.execute(
+            "SELECT COUNT(*) AS cnt FROM knowledge_base_entries WHERE workspace_id = ?",
+            (ws_id,),
+        ).fetchone()
+        if cnt_row is not None and int(cnt_row["cnt"]) > 0:
+            return
+
+        draft_row = self._ensure_draft_row_in_tx(con, ws_id)
+        draft_id = str(draft_row["draft_id"])
+        approver_name = "陈明（企业超管）"
+
+        for spec in _baseline_kb_entry_specs():
+            base_entry_id = str(spec["entry_id"])
+            # Preserve exact canonical ID for primary workspace; disambiguate if another workspace in the same DB holds it.
+            clash = con.execute(
+                "SELECT workspace_id FROM knowledge_base_entries WHERE entry_id = ?",
+                (base_entry_id,),
+            ).fetchone()
+            entry_id = (
+                base_entry_id
+                if clash is None
+                else f"{base_entry_id}_{ws_id[-6:]}"
+            )
+            title_zh = str(spec["title_zh"])
+            summary_zh = str(spec["summary_zh"])
+            source_tables: list[str] = list(spec["source_tables"])
+            fields: list[KbSchemaField] = list(spec["fields"])
+            merged_at = str(spec["merged_at"])
+            compiled, sha = _compile_kb_json_schema(ws_id, title_zh, fields)
+
+            confirmers: list[KbConfirmationRecord] = []
+            for bu_id in ("fin_bu", "ecom_bu"):
+                typed_bu: OperatingBuId = bu_id
+                conf_hmac = self._compute_kb_confirm_hmac(
+                    workspace_id=ws_id,
+                    draft_id=draft_id,
+                    actor_bu=typed_bu,
+                    decision="approved",
+                    version=1,
+                    schema_sha256=sha,
+                    confirmed_at=merged_at,
+                )
+                confirmers.append(
+                    KbConfirmationRecord(
+                        confirmation_id=f"kbc_{entry_id}_{typed_bu}",
+                        workspace_id=ws_id,
+                        draft_id=draft_id,
+                        actor_bu=typed_bu,
+                        actor_mode="local-simulated-bu-actor",
+                        decision="approved",
+                        signed_version=1,
+                        signed_schema_sha256=sha,
+                        note=f"企业基线标准库双边确认（{title_zh}）",
+                        receipt_hmac_sha256=conf_hmac,
+                        confirmed_at=merged_at,
+                    )
+                )
+
+            con.execute(
+                """
+                INSERT INTO knowledge_base_entries
+                    (entry_id, workspace_id, draft_id, version, title_zh, summary_zh,
+                     source_tables_json, fields_json, status, schema_version,
+                     schema_sha256, contract_sha256, compiled_json_schema_json, fields_count,
+                     business_confirmers_json, approved_by, approver_role, approval_note,
+                     audit_receipt_id, merged_at)
+                VALUES (?, ?, ?, 'v1.0.0', ?, ?, ?, ?, 'active', 1, ?, NULL, ?, ?, ?, ?, 'kb_admin', ?, ?, ?)
+                """,
+                (
+                    entry_id,
+                    ws_id,
+                    draft_id,
+                    title_zh,
+                    summary_zh,
+                    json.dumps(source_tables, ensure_ascii=False),
+                    json.dumps([f.model_dump() for f in fields], ensure_ascii=False),
+                    sha,
+                    json.dumps(compiled, ensure_ascii=False),
+                    len(fields),
+                    json.dumps([c.model_dump() for c in confirmers], ensure_ascii=False),
+                    approver_name,
+                    f"预置企业基线知识库：{summary_zh}",
+                    f"aud_{entry_id}",
+                    merged_at,
+                ),
+            )
 
     def _ensure_draft_row_in_tx(self, con: sqlite3.Connection, ws_id: str) -> sqlite3.Row:
         row = con.execute(
@@ -2769,6 +2991,199 @@ class GovernanceStore:
                 idempotent_replay=False,
             )
 
+    def super_admin_quick_confirm_kb(
+        self,
+        *,
+        workspace_id: str,
+        version: int,
+        schema_sha256: str,
+        approver_name: str,
+        note: str = "",
+    ) -> KbSuperAdminQuickConfirmResponse:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_workspace(ws_id)
+        approver_clean = approver_name.strip()
+        if not approver_clean:
+            raise StoreValidationError("invalid_approver_name", "approver_name 不能为空。")
+        now = utc_now_rfc3339()
+
+        with self._tx(immediate=True) as con:
+            cur = self._ensure_draft_row_in_tx(con, ws_id)
+            draft_id = str(cur["draft_id"])
+            cur_version = int(cur["version"])
+            cur_sha = str(cur["schema_sha256"])
+            cur_status = str(cur["status"])
+
+            if version != cur_version:
+                raise StoreConflictError(
+                    "kb_schema_version_conflict",
+                    f"版本冲突：预期版本 v{cur_version}，收到 v{version}，请刷新后再确认。",
+                )
+            if schema_sha256 != cur_sha:
+                raise StoreConflictError(
+                    "kb_schema_hash_mismatch",
+                    f"JSON 结构哈希不匹配（当前锁定 {cur_sha[:12]}…），无法执行超管代签。",
+                )
+
+            if cur_status == "business_confirmed":
+                prior_rcpt = con.execute(
+                    """
+                    SELECT * FROM policy_audit_receipts
+                    WHERE workspace_id = ? AND tool_name = 'kb_super_admin_quick_confirm'
+                      AND dataset_sha256 = ?
+                    ORDER BY created_at DESC LIMIT 1
+                    """,
+                    (ws_id, cur_sha),
+                ).fetchone()
+                if prior_rcpt is not None:
+                    review_state = self._build_business_review_state_in_tx(con, ws_id, cur)
+                    audit_obj = PolicyAuditReceipt(
+                        receipt_id=prior_rcpt["receipt_id"],
+                        workspace_id=prior_rcpt["workspace_id"],
+                        bu_id=prior_rcpt["bu_id"],
+                        actor_role=prior_rcpt["actor_role"],
+                        tool_name=prior_rcpt["tool_name"],
+                        target_resource=prior_rcpt["target_resource"],
+                        requested_tier=prior_rcpt["requested_tier"],
+                        decision=prior_rcpt["decision"],
+                        reason_code=prior_rcpt["reason_code"],
+                        detail=prior_rcpt["detail"],
+                        dataset_sha256=prior_rcpt["dataset_sha256"],
+                        created_at=prior_rcpt["created_at"],
+                    )
+                    return KbSuperAdminQuickConfirmResponse(
+                        confirmations=review_state.confirmations,
+                        schema_draft=self._row_to_kb_schema_draft(cur),
+                        business_review=review_state,
+                        final_approval_unlocked=True,
+                        audit_receipt=audit_obj,
+                        idempotent_replay=True,
+                    )
+
+            if cur_status != "in_review" or cur["pushed_sha256"] != cur_sha:
+                raise StoreConflictError(
+                    "kb_draft_not_in_review",
+                    "当前草案不处于「待业务确认（in_review）」状态，请先在第 4 步锁定并推送至第 5 步。",
+                )
+
+            proxy_note = (
+                f"[超管演示代签 · {approver_clean}] {note.strip()}"
+                if note.strip()
+                else f"[超管演示代签 · {approver_clean}] 本地演示超管代签完成财务部与电商部双边业务确认"
+            )
+
+            for bu_id in ("fin_bu", "ecom_bu"):
+                typed_bu: OperatingBuId = bu_id
+                existing = con.execute(
+                    """
+                    SELECT * FROM kb_confirmations
+                    WHERE workspace_id = ? AND draft_id = ? AND actor_bu = ?
+                      AND signed_version = ? AND signed_schema_sha256 = ?
+                    """,
+                    (ws_id, draft_id, typed_bu, cur_version, cur_sha),
+                ).fetchone()
+                if existing is not None:
+                    if existing["decision"] != "approved":
+                        raise StoreConflictError(
+                            "kb_confirmation_already_recorded",
+                            f"{typed_bu} 已对 v{cur_version} 记录了 {existing['decision']} 决定，不可覆盖。",
+                        )
+                    continue
+                conf_id = f"kbc_{typed_bu}_{uuid4().hex[:10]}"
+                receipt_hmac = self._compute_kb_confirm_hmac(
+                    workspace_id=ws_id,
+                    draft_id=draft_id,
+                    actor_bu=typed_bu,
+                    decision="approved",
+                    version=cur_version,
+                    schema_sha256=cur_sha,
+                    confirmed_at=now,
+                )
+                con.execute(
+                    """
+                    INSERT INTO kb_confirmations
+                        (confirmation_id, workspace_id, draft_id, actor_bu, actor_mode, decision,
+                         signed_version, signed_schema_sha256, note, receipt_hmac_sha256, confirmed_at)
+                    VALUES (?, ?, ?, ?, 'local-simulated-bu-actor', 'approved', ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        conf_id,
+                        ws_id,
+                        draft_id,
+                        typed_bu,
+                        cur_version,
+                        cur_sha,
+                        proxy_note,
+                        receipt_hmac,
+                        now,
+                    ),
+                )
+
+            con.execute(
+                """
+                UPDATE kb_schema_drafts
+                SET status = 'business_confirmed', updated_at = ?
+                WHERE workspace_id = ? AND draft_id = ?
+                """,
+                (now, ws_id, draft_id),
+            )
+
+            audit_receipt = PolicyAuditReceipt(
+                receipt_id=f"aud_{uuid4().hex[:14]}",
+                workspace_id=ws_id,
+                bu_id="federation_mediator",
+                actor_role="super_admin",
+                tool_name="kb_super_admin_quick_confirm",
+                target_resource=f"kb_draft:{draft_id}",
+                requested_tier="SHARED_CONTRACT",
+                decision="allow",
+                reason_code="super_admin_demo_dual_confirm_proxy",
+                detail=(
+                    f"本地演示超管（{approver_clean}）一键代签完成财务部与电商部双边业务确认"
+                    f"（v{cur_version} · {cur_sha[:12]}…），第 6 步高权限终审闸门已解锁。"
+                ),
+                dataset_sha256=cur_sha,
+                created_at=now,
+            )
+            con.execute(
+                """
+                INSERT INTO policy_audit_receipts
+                    (receipt_id, workspace_id, bu_id, actor_role, tool_name, target_resource,
+                     requested_tier, decision, reason_code, detail, dataset_sha256, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    audit_receipt.receipt_id,
+                    audit_receipt.workspace_id,
+                    audit_receipt.bu_id,
+                    audit_receipt.actor_role,
+                    audit_receipt.tool_name,
+                    audit_receipt.target_resource,
+                    audit_receipt.requested_tier,
+                    audit_receipt.decision,
+                    audit_receipt.reason_code,
+                    audit_receipt.detail,
+                    audit_receipt.dataset_sha256,
+                    audit_receipt.created_at,
+                ),
+            )
+
+            updated_row = con.execute(
+                "SELECT * FROM kb_schema_drafts WHERE workspace_id = ? AND draft_id = ?",
+                (ws_id, draft_id),
+            ).fetchone()
+            assert updated_row is not None
+            draft_obj = self._row_to_kb_schema_draft(updated_row)
+            review_state = self._build_business_review_state_in_tx(con, ws_id, updated_row)
+            return KbSuperAdminQuickConfirmResponse(
+                confirmations=review_state.confirmations,
+                schema_draft=draft_obj,
+                business_review=review_state,
+                final_approval_unlocked=True,
+                audit_receipt=audit_receipt,
+                idempotent_replay=False,
+            )
+
     def final_approve_kb_merge(
         self,
         *,
@@ -2868,7 +3283,10 @@ class GovernanceStore:
                 )
 
             existing_cnt_row = con.execute(
-                "SELECT COUNT(*) AS cnt FROM knowledge_base_entries WHERE workspace_id = ?",
+                """
+                SELECT COUNT(*) AS cnt FROM knowledge_base_entries
+                WHERE workspace_id = ? AND entry_id NOT LIKE 'kbe_baseline_%'
+                """,
                 (ws_id,),
             ).fetchone()
             minor_idx = int(existing_cnt_row["cnt"]) if existing_cnt_row is not None else 0
@@ -2890,7 +3308,13 @@ class GovernanceStore:
                 contract_sha = canonical_sha256([str(r["payload_sha256"]) for r in contract_rows])
 
             draft_obj = self._row_to_kb_schema_draft(cur)
-            selected_count = sum(1 for f in draft_obj.fields if f.selected)
+            selected_fields_list = [f for f in draft_obj.fields if f.selected]
+            selected_count = len(selected_fields_list)
+            canvas_tables = self._ensure_seeded_canvas_in_tx(con, ws_id)
+            summary_zh = (
+                note.strip()
+                or f"基于 {len(canvas_tables)} 张关联数据源构建的企业统一知识库（{selected_count} 项核心字段，双边确认后经高权限终审生效）。"
+            )
             audit_receipt = PolicyAuditReceipt(
                 receipt_id=f"aud_{uuid4().hex[:14]}",
                 workspace_id=ws_id,
@@ -2933,11 +3357,12 @@ class GovernanceStore:
             con.execute(
                 """
                 INSERT INTO knowledge_base_entries
-                    (entry_id, workspace_id, draft_id, version, title_zh, schema_version,
+                    (entry_id, workspace_id, draft_id, version, title_zh, summary_zh,
+                     source_tables_json, fields_json, status, schema_version,
                      schema_sha256, contract_sha256, compiled_json_schema_json, fields_count,
                      business_confirmers_json, approved_by, approver_role, approval_note,
                      audit_receipt_id, merged_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'kb_admin', ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, 'kb_admin', ?, ?, ?)
                 """,
                 (
                     entry_id,
@@ -2945,6 +3370,9 @@ class GovernanceStore:
                     draft_id,
                     semver,
                     draft_obj.entity_name_zh,
+                    summary_zh,
+                    json.dumps(canvas_tables, ensure_ascii=False),
+                    json.dumps([f.model_dump() for f in selected_fields_list], ensure_ascii=False),
                     cur_version,
                     cur_sha,
                     contract_sha,
@@ -2983,7 +3411,10 @@ class GovernanceStore:
 
     def list_kb_entries(self, workspace_id: str) -> list[KnowledgeBaseEntryRecord]:
         ws_id = _validate_id(workspace_id, "workspace_id")
-        self.get_workspace(ws_id)
+        ws = self.get_workspace(ws_id)
+        if ws.seeded:
+            with self._tx(immediate=True) as con:
+                self._ensure_baseline_kb_entries_in_tx(con, ws_id)
         with self._lock:
             con = self._connect()
             try:
@@ -2999,10 +3430,186 @@ class GovernanceStore:
             finally:
                 con.close()
 
+    def get_workspace_canvas_tables(self, workspace_id: str) -> list[str]:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_workspace(ws_id)
+        with self._tx(immediate=True) as con:
+            return self._ensure_seeded_canvas_in_tx(con, ws_id)
+
+    def update_workspace_canvas_tables(
+        self,
+        *,
+        workspace_id: str,
+        tables: list[str],
+        source: str = "user_drag",
+    ) -> KbCanvasTablesResponse:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_workspace(ws_id)
+        now = utc_now_rfc3339()
+
+        with self._tx(immediate=True) as con:
+            valid_tables: set[str] = {
+                str(r["table_name"])
+                for r in con.execute(
+                    "SELECT table_name FROM source_tables WHERE workspace_id = ?",
+                    (ws_id,),
+                ).fetchall()
+            }
+            valid_tables.update(
+                str(r["table_name"])
+                for r in con.execute(
+                    "SELECT table_name FROM uploaded_files WHERE workspace_id = ?",
+                    (ws_id,),
+                ).fetchall()
+            )
+            deduped: list[str] = []
+            seen: set[str] = set()
+            for raw_name in tables:
+                cleaned = str(raw_name or "").strip()
+                if not cleaned or cleaned not in valid_tables:
+                    raise StoreValidationError(
+                        "unknown_canvas_table",
+                        f"工作区 {ws_id!r} 中不存在数据表 {raw_name!r}，无法加入知识库画布。",
+                    )
+                if cleaned not in seen:
+                    seen.add(cleaned)
+                    deduped.append(cleaned)
+
+            con.execute(
+                """
+                INSERT INTO kb_workspace_canvas
+                    (workspace_id, tables_json, updated_source, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(workspace_id) DO UPDATE SET
+                    tables_json = excluded.tables_json,
+                    updated_source = excluded.updated_source,
+                    updated_at = excluded.updated_at
+                """,
+                (ws_id, json.dumps(deduped, ensure_ascii=False), source, now),
+            )
+            return KbCanvasTablesResponse(
+                workspace_id=ws_id,
+                tables=deduped,
+                updated_at=now,
+            )
+
+    def clone_kb_entry_to_draft(
+        self,
+        *,
+        workspace_id: str,
+        entry_id: str,
+        entity_name_zh: str | None = None,
+    ) -> KbCloneDraftResponse:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        ws = self.get_workspace(ws_id)
+        now = utc_now_rfc3339()
+
+        with self._tx(immediate=True) as con:
+            if ws.seeded:
+                self._ensure_baseline_kb_entries_in_tx(con, ws_id)
+            row = con.execute(
+                """
+                SELECT * FROM knowledge_base_entries
+                WHERE workspace_id = ? AND entry_id = ?
+                """,
+                (ws_id, entry_id),
+            ).fetchone()
+            if row is None:
+                raise StoreNotFoundError(
+                    "kb_entry_not_found",
+                    f"工作区 {ws_id!r} 中未找到知识库条目 {entry_id!r}。",
+                )
+            entry = self._row_to_kb_entry(row)
+            cloned_fields = [f.model_copy(update={"selected": True}) for f in entry.fields]
+            if not cloned_fields:
+                cloned_fields = _default_kb_schema_fields()
+
+            target_title = (
+                entity_name_zh.strip()
+                if entity_name_zh and entity_name_zh.strip()
+                else f"{entry.title_zh}（迭代修订版）"
+            )
+            compiled, new_sha = _compile_kb_json_schema(ws_id, target_title, cloned_fields)
+            cur = self._ensure_draft_row_in_tx(con, ws_id)
+            new_version = int(cur["version"]) + 1
+            con.execute(
+                """
+                UPDATE kb_schema_drafts
+                SET version = ?,
+                    schema_sha256 = ?,
+                    status = 'draft',
+                    entity_name_zh = ?,
+                    fields_json = ?,
+                    compiled_json_schema_json = ?,
+                    pushed_sha256 = NULL,
+                    pushed_note = '',
+                    pushed_at = NULL,
+                    updated_at = ?
+                WHERE workspace_id = ? AND draft_id = ?
+                """,
+                (
+                    new_version,
+                    new_sha,
+                    target_title,
+                    json.dumps([f.model_dump() for f in cloned_fields], ensure_ascii=False),
+                    json.dumps(compiled, ensure_ascii=False),
+                    now,
+                    ws_id,
+                    cur["draft_id"],
+                ),
+            )
+
+            valid_tables: set[str] = {
+                str(r["table_name"])
+                for r in con.execute(
+                    "SELECT table_name FROM source_tables WHERE workspace_id = ?",
+                    (ws_id,),
+                ).fetchall()
+            }
+            valid_tables.update(
+                str(r["table_name"])
+                for r in con.execute(
+                    "SELECT table_name FROM uploaded_files WHERE workspace_id = ?",
+                    (ws_id,),
+                ).fetchall()
+            )
+            cloned_tables = [t for t in entry.source_tables if t in valid_tables]
+            if cloned_tables:
+                deduped_tables = list(dict.fromkeys(cloned_tables))
+                con.execute(
+                    """
+                    INSERT INTO kb_workspace_canvas
+                        (workspace_id, tables_json, updated_source, updated_at)
+                    VALUES (?, ?, 'clone_draft', ?)
+                    ON CONFLICT(workspace_id) DO UPDATE SET
+                        tables_json = excluded.tables_json,
+                        updated_source = excluded.updated_source,
+                        updated_at = excluded.updated_at
+                    """,
+                    (ws_id, json.dumps(deduped_tables, ensure_ascii=False), now),
+                )
+                canvas_tables = deduped_tables
+            else:
+                canvas_tables = self._ensure_seeded_canvas_in_tx(con, ws_id)
+
+            updated_draft_row = con.execute(
+                "SELECT * FROM kb_schema_drafts WHERE workspace_id = ? AND draft_id = ?",
+                (ws_id, cur["draft_id"]),
+            ).fetchone()
+            assert updated_draft_row is not None
+            return KbCloneDraftResponse(
+                cloned_from_entry_id=entry.entry_id,
+                schema_draft=self._row_to_kb_schema_draft(updated_draft_row),
+                selected_tables=canvas_tables,
+            )
+
     def get_kb_pipeline_state(self, workspace_id: str) -> KbPipelineResponse:
         ws_id = _validate_id(workspace_id, "workspace_id")
         ws = self.get_workspace(ws_id)
         with self._tx(immediate=True) as con:
+            if ws.seeded:
+                self._ensure_baseline_kb_entries_in_tx(con, ws_id)
+            selected_tables = self._ensure_seeded_canvas_in_tx(con, ws_id)
             draft_row = self._ensure_draft_row_in_tx(con, ws_id)
             draft = self._row_to_kb_schema_draft(draft_row)
             review_state = self._build_business_review_state_in_tx(con, ws_id, draft_row)
@@ -3043,7 +3650,21 @@ class GovernanceStore:
         ingest_done = bool(ws.seeded or uploads or connections)
         step2_done = bool(preview_done or silver_count > 0)
         selected_fields = sum(1 for f in draft.fields if f.selected)
-        latest_entry = entries[0] if entries else None
+        latest_merged_entry = (
+            next(
+                (
+                    e
+                    for e in entries
+                    if e.schema_sha256 == draft.schema_sha256
+                    and not e.entry_id.startswith("kbe_baseline_")
+                ),
+                None,
+            )
+            or next(
+                (e for e in entries if not e.entry_id.startswith("kbe_baseline_")),
+                None,
+            )
+        )
 
         step1_status = "done" if ingest_done else "active"
         step2_status = "done" if step2_done else ("active" if ingest_done else "waiting")
@@ -3064,7 +3685,7 @@ class GovernanceStore:
         else:
             step5_status = "waiting"
 
-        if draft.status == "merged" and latest_entry is not None:
+        if draft.status == "merged" and latest_merged_entry is not None:
             step6_status = "done"
         elif draft.status == "business_confirmed":
             step6_status = "active"
@@ -3082,8 +3703,8 @@ class GovernanceStore:
         else:
             step5_summary = "待第 4 步锁定 JSON 字段结构后推送业务双边确认"
 
-        if latest_entry is not None and draft.status == "merged":
-            step6_summary = f"已正式入库 {latest_entry.version} · 终审人：{latest_entry.approved_by}"
+        if latest_merged_entry is not None and draft.status == "merged":
+            step6_summary = f"已正式入库 {latest_merged_entry.version} · 终审人：{latest_merged_entry.approved_by}"
         elif draft.status == "business_confirmed":
             step6_summary = "双边业务确认已达标，等待高权限管理员终审正式合入知识库"
         else:
@@ -3147,11 +3768,11 @@ class GovernanceStore:
 
         final_approval = KbFinalApprovalState(
             unlocked=(draft.status == "business_confirmed"),
-            approved=(draft.status == "merged" and latest_entry is not None),
-            approved_by=latest_entry.approved_by if latest_entry is not None else None,
-            approved_at=latest_entry.merged_at if latest_entry is not None else None,
-            approved_sha256=latest_entry.schema_sha256 if latest_entry is not None else None,
-            entry_id=latest_entry.entry_id if latest_entry is not None else None,
+            approved=(draft.status == "merged" and latest_merged_entry is not None),
+            approved_by=latest_merged_entry.approved_by if latest_merged_entry is not None else None,
+            approved_at=latest_merged_entry.merged_at if latest_merged_entry is not None else None,
+            approved_sha256=latest_merged_entry.schema_sha256 if latest_merged_entry is not None else None,
+            entry_id=latest_merged_entry.entry_id if latest_merged_entry is not None else None,
             silver_ready=silver_ready,
             schema_locked=review_state.pushed,
             business_confirmed=(draft.status in ("business_confirmed", "merged")),
@@ -3166,6 +3787,7 @@ class GovernanceStore:
             business_review=review_state,
             final_approval=final_approval,
             kb_entries=entries,
+            selected_tables=selected_tables,
         )
 
     # -----------------------------------------------------------------------
@@ -3178,6 +3800,7 @@ class GovernanceStore:
         upload: UploadedFileRecord,
         *,
         limit: int = 10,
+        super_admin_mask: bool = False,
     ) -> tuple[int, list[PreviewColumnMeta], list[dict[str, Any]], list[DirtyCellHighlight]]:
         bounded = max(1, min(limit, 20))
         file_path = (self.data_dir / upload.relative_path).resolve()
@@ -3188,7 +3811,25 @@ class GovernanceStore:
                 f"上传文件 {upload.filename!r} 在工作区目录中不存在。",
             )
         total_rows, cols, rows = _read_uploaded_preview_rows(file_path, upload.kind, bounded)
-        return total_rows, cols, rows, []
+        sensitive_cols = set(DEFAULT_PII_OR_SECRET_COLUMNS)
+        masked_cols = [
+            PreviewColumnMeta(
+                name=c.name,
+                dtype=c.dtype,
+                sensitive_stripped=(c.name in sensitive_cols),
+            )
+            for c in cols
+        ]
+        masked_rows: list[dict[str, Any]] = []
+        for row in rows:
+            out: dict[str, Any] = {}
+            for k, v in row.items():
+                if k in sensitive_cols:
+                    out[k] = _mask_sensitive_value(k, v, super_admin=super_admin_mask)
+                else:
+                    out[k] = v
+            masked_rows.append(out)
+        return total_rows, masked_cols, masked_rows, []
 
     def read_raw_source_preview_rows(
         self,
@@ -3196,6 +3837,7 @@ class GovernanceStore:
         table_name: str,
         *,
         limit: int = 10,
+        super_admin_mask: bool = False,
     ) -> tuple[int, list[PreviewColumnMeta], list[dict[str, Any]], list[DirtyCellHighlight]]:
         bounded = max(1, min(limit, 20))
         ws = self.get_workspace(workspace_id)
@@ -3291,7 +3933,9 @@ class GovernanceStore:
             row_dict: dict[str, Any] = {}
             for cname, raw_val in zip(col_names, tup):
                 if cname in sensitive_cols:
-                    row_dict[cname] = _mask_sensitive_value(cname, raw_val)
+                    row_dict[cname] = _mask_sensitive_value(
+                        cname, raw_val, super_admin=super_admin_mask
+                    )
                 else:
                     row_dict[cname] = _json_safe_value(raw_val)
             rows.append(row_dict)
@@ -3507,6 +4151,150 @@ _ALLOWED_UPLOAD_EXTENSIONS: dict[str, UploadFileKind] = {
     ".xlsx": "xlsx",
 }
 _DEFAULT_KB_ENTITY_NAME_ZH = "青岚轻户外 · 跨部门经营与营销统一知识模型"
+_DEFAULT_SEEDED_CANVAS_TABLES: tuple[str, ...] = (
+    "ods_ch_order_events_raw",
+    "fin_recognized_rev_gl",
+    "fin_accrued_mktg_ledger",
+    "ods_erp_returns_clawbacks_raw",
+)
+
+
+def _baseline_kb_entry_specs() -> list[dict[str, Any]]:
+    """Canonical pre-seeded active Enterprise Knowledge Base entries for Qinglan Outdoor."""
+    return [
+        {
+            "entry_id": "kbe_baseline_channel_sku",
+            "title_zh": "《青岚轻户外 · 渠道与商品主数据标准库》",
+            "summary_zh": "统一全渠道编码、活动归属与商品主数据标准，消除抖音/天猫/京东旧活动ID孤儿映射。",
+            "source_tables": ["dim_channel_campaign_map_dirty", "ods_ch_order_events_raw"],
+            "merged_at": "2026-10-01T08:00:00Z",
+            "fields": [
+                KbSchemaField(
+                    key="channel_id",
+                    label_zh="标准渠道编码",
+                    json_type="string",
+                    source_mapping="dim_channel_campaign_map_dirty.channel_id",
+                    formula_zh="统一映射 CH1 抖音 / CH2 小红书 / CH3 天猫 / CH4 私域小程序",
+                    access_tier="SHARED_CONTRACT",
+                    selected=True,
+                    description_zh="全公司主渠道唯一编码，消除首尾空格与渠道别名漂移。",
+                ),
+                KbSchemaField(
+                    key="channel_name_zh",
+                    label_zh="渠道中文名称",
+                    json_type="string",
+                    source_mapping="dim_channel_campaign_map_dirty.channel_name_zh",
+                    formula_zh="按标准 channel_id 唯一关联官方中文名称",
+                    access_tier="SHARED_CONTRACT",
+                    selected=True,
+                    description_zh="财务报表与电商看板统一展示的中文渠道名。",
+                ),
+                KbSchemaField(
+                    key="campaign_id",
+                    label_zh="标准投放活动ID",
+                    json_type="string",
+                    source_mapping="dim_channel_campaign_map_dirty.raw_campaign_id",
+                    formula_zh="TRIM + UPPER 规范化，旧孤儿活动 ID 统一映射至对应主渠道归因池",
+                    access_tier="SHARED_CONTRACT",
+                    selected=True,
+                    description_zh="消除抖音/天猫/京东历史孤儿活动 ID 导致的归因丢失。",
+                ),
+                KbSchemaField(
+                    key="sku_key",
+                    label_zh="商品标准 SKU 编码",
+                    json_type="string",
+                    source_mapping="ods_ch_order_events_raw.raw_sku_num",
+                    formula_zh="将纯数字 SKU 左补零统一规范为 SKU-XXXXX 标准主键",
+                    access_tier="SHARED_CONTRACT",
+                    selected=True,
+                    description_zh="打通订单、退货与仓储履约三套系统的商品主数据键。",
+                ),
+                KbSchemaField(
+                    key="sku_category",
+                    label_zh="商品核心品类",
+                    json_type="string",
+                    source_mapping="silver_ecom.entity.sku_category",
+                    formula_zh="按轻量冲锋衣 / 露营装备 / 徒步背包三大主品类归集",
+                    access_tier="SHARED_CONTRACT",
+                    selected=True,
+                    description_zh="用于跨部门品类毛利与退货率结构对比。",
+                ),
+                KbSchemaField(
+                    key="is_active_channel",
+                    label_zh="是否活跃在投渠道",
+                    json_type="boolean",
+                    source_mapping="dim_channel_campaign_map_dirty.is_active",
+                    formula_zh="当月有效订单数 >= 10 且未停投时为 true",
+                    access_tier="SHARED_CONTRACT",
+                    selected=True,
+                    description_zh="过滤历史测试与下线渠道，保证看板口径纯净。",
+                ),
+            ],
+        },
+        {
+            "entry_id": "kbe_baseline_rev_recognition",
+            "title_zh": "《青岚轻户外 · 财务收入确认与退货口径规范》",
+            "summary_zh": "明确 2026-10 电商 GMV（3,200万）→ 有效成交（2,640万）→ 财务净确收（2,190万）的三数对账规则与 T+21 退货扣减口径。",
+            "source_tables": [
+                "fin_recognized_rev_gl",
+                "ods_erp_returns_clawbacks_raw",
+                "ods_ch_order_events_raw",
+            ],
+            "merged_at": "2026-10-01T08:05:00Z",
+            "fields": [
+                KbSchemaField(
+                    key="fiscal_month",
+                    label_zh="财报归属月份",
+                    json_type="string",
+                    source_mapping="fin_recognized_rev_gl.fiscal_month / ods_ch_order_events_raw.event_ts_utc",
+                    formula_zh="统一将 UTC 时间戳转换为北京时间 (Asia/Shanghai, UTC+8) 后按 YYYY-MM 归集",
+                    access_tier="SHARED_CONTRACT",
+                    selected=True,
+                    description_zh="消除月末晚间 UTC 跨月漂移，确保电商与财务按同一自然月对账。",
+                ),
+                KbSchemaField(
+                    key="gmv_paid_wan",
+                    label_zh="电商支付 GMV (万元)",
+                    json_type="number",
+                    source_mapping="ods_ch_order_events_raw.pay_amt_fen",
+                    formula_zh="按 order_id 最新版本去重并剔除压测脏单后汇总支付额（分 ÷ 100 ÷ 10,000）",
+                    access_tier="BOUNDARY_AGGREGATE",
+                    selected=True,
+                    description_zh="2026-10 电商支付口径基准：¥3,200 万（仅以 k>=10 聚合值跨部门可见）。",
+                ),
+                KbSchemaField(
+                    key="valid_order_wan",
+                    label_zh="电商有效成交额 (万元)",
+                    json_type="number",
+                    source_mapping="silver_ecom.ledger_entry[ECOM_VALID_SALES]",
+                    formula_zh="gmv_paid_wan − 发货前 7 天取消及秒退金额 (PRE_SHIP_7D)",
+                    access_tier="BOUNDARY_AGGREGATE",
+                    selected=True,
+                    description_zh="2026-10 三数桥中段：¥2,640 万，剔除发货前无效取消单。",
+                ),
+                KbSchemaField(
+                    key="t21_return_wan",
+                    label_zh="T+21 跨期退货扣减 (万元)",
+                    json_type="number",
+                    source_mapping="ods_erp_returns_clawbacks_raw.refund_amt_cny",
+                    formula_zh="按 webhook_retry_seq 去重后，回溯原订单归属月扣减 8–21 天退货冲减额",
+                    access_tier="BOUNDARY_AGGREGATE",
+                    selected=True,
+                    description_zh="解决直播电商跨月退货错配问题，避免单月收入与 ROI 虚高。",
+                ),
+                KbSchemaField(
+                    key="fin_net_revenue_wan",
+                    label_zh="财务净确收收入 (万元)",
+                    json_type="number",
+                    source_mapping="fin_recognized_rev_gl.recognized_rev_cny",
+                    formula_zh="valid_order_wan − 平台补贴冲减 − t21_return_wan − 月末在途递延（ASC 606 净额法）",
+                    access_tier="BOUNDARY_AGGREGATE",
+                    selected=True,
+                    description_zh="2026-10 财务总账权威净确收：¥2,190 万，作为跨部门考核统一收入基数。",
+                ),
+            ],
+        },
+    ]
 
 
 def _default_kb_schema_fields() -> list[KbSchemaField]:
@@ -3901,7 +4689,9 @@ def _json_safe_value(val: Any) -> Any:
     return str(val)
 
 
-def _mask_sensitive_value(col_name: str, val: Any) -> str:
+def _mask_sensitive_value(col_name: str, val: Any, *, super_admin: bool = False) -> str:
+    if super_admin:
+        return "[绝密列 · 超管脱敏展示]"
     text = str(val or "")
     if "phone" in col_name and len(text) >= 7:
         return f"{text[:3]}****{text[-4:]}"

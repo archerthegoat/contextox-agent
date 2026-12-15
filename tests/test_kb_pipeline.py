@@ -569,11 +569,15 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                 self.assertTrue(replay.json()["idempotent_replay"])
                 self.assertEqual(replay.json()["entry"]["entry_id"], m_body["entry"]["entry_id"])
 
-                # Pipeline readback confirms Step 6 done + entry listed
+                # Pipeline readback confirms Step 6 done + 2 pre-seeded baselines + 1 newly published entry
                 pipe_final = client.get(f"/api/workspaces/{ws_id}/kb/pipeline").json()
                 self.assertEqual(pipe_final["steps"][5]["status"], "done")
                 self.assertTrue(pipe_final["final_approval"]["approved"])
-                self.assertEqual(len(pipe_final["kb_entries"]), 1)
+                self.assertEqual(len(pipe_final["kb_entries"]), 3)
+                self.assertEqual(pipe_final["kb_entries"][0]["entry_id"], m_body["entry"]["entry_id"])
+                entry_ids = {e["entry_id"] for e in pipe_final["kb_entries"]}
+                self.assertIn("kbe_baseline_channel_sku", entry_ids)
+                self.assertIn("kbe_baseline_rev_recognition", entry_ids)
 
                 # Verify SSE emitted all KB lifecycle events
                 sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true").text
@@ -779,10 +783,10 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                 front_port = await proxy.start()
                 base_url = f"http://127.0.0.1:{front_port}"
                 try:
-                    # Root `/` -> 302 /bu/federation/ + Cache-Control: no-store
+                    # Root `/` -> 302 `/bu/federation/` or `/workbench/` + Cache-Control: no-store
                     st, hdrs, _ = await asyncio.to_thread(_http_call, f"{base_url}/")
                     self.assertEqual(st, 302)
-                    self.assertEqual(hdrs.get("location"), "/bu/federation/")
+                    self.assertIn(hdrs.get("location"), ("/bu/federation/", "/workbench/"))
                     self.assertEqual(hdrs.get("cache-control"), "no-store")
 
                     # Trailing slash `/bu/finance` -> 302 /bu/finance/ + Cache-Control: no-store
@@ -832,6 +836,561 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                     await proxy.stop()
 
         asyncio.run(_run_proxy_checks())
+
+    def test_06_super_admin_preview_sources_quick_confirm_and_mcp_never_bypasses(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cantir_kb_sa_") as td:
+            app = create_app(data_dir=Path(td))
+            with TestClient(app) as client:
+                ws_id = client.post("/api/workspaces", json={"name": "Super Admin Demo Test"}).json()["workspace_id"]
+                self.assertEqual(client.post(f"/api/workspaces/{ws_id}/seed", json={"seed": 42}).status_code, 200)
+
+                # Upload a Finance-owned PRIVATE file to verify super-admin preview also spans uploads
+                up_resp = client.post(
+                    f"/api/workspaces/{ws_id}/uploads",
+                    json={
+                        "filename": "vip_contacts.csv",
+                        "content_text": "order_id,user_phone,user_address,amount\nO1,13800138000,北京市朝阳区1号,999\n",
+                        "bu_id": "ecom_bu",
+                        "kind": "csv",
+                        "access_tier": "PRIVATE_NEVER_CROSS",
+                    },
+                )
+                self.assertEqual(up_resp.status_code, 201, msg=up_resp.text)
+                upload_tbl = up_resp.json()["table_name"]
+
+                # 1. GET /sources?actor_role=bu_analyst vs super_admin
+                norm_sources = {
+                    s["table_name"]: s
+                    for s in client.get(
+                        f"/api/workspaces/{ws_id}/sources?actor_bu=fin_bu&actor_role=bu_analyst"
+                    ).json()["sources"]
+                }
+                self.assertFalse(norm_sources["ods_ch_order_events_raw"]["preview_allowed"])
+                self.assertEqual(norm_sources["ods_ch_order_events_raw"]["access_tier"], "PRIVATE_NEVER_CROSS")
+                self.assertEqual(norm_sources["ods_ch_order_events_raw"]["bu_id"], "ecom_bu")
+
+                sa_sources_resp = client.get(
+                    f"/api/workspaces/{ws_id}/sources?actor_bu=fin_bu&actor_role=super_admin"
+                )
+                self.assertEqual(sa_sources_resp.status_code, 200)
+                self.assertEqual(sa_sources_resp.json()["actor_role"], "super_admin")
+                sa_sources = {s["table_name"]: s for s in sa_sources_resp.json()["sources"]}
+                for src in sa_sources.values():
+                    self.assertTrue(src["preview_allowed"])
+                # Exact access_tier & owner_bu are preserved even in super_admin mode!
+                self.assertEqual(sa_sources["ods_ch_order_events_raw"]["access_tier"], "PRIVATE_NEVER_CROSS")
+                self.assertEqual(sa_sources["ods_ch_order_events_raw"]["bu_id"], "ecom_bu")
+                self.assertEqual(sa_sources["fin_company_pnl"]["bu_id"], "fin_bu")
+
+                # 2. Ordinary role cross-BU raw preview STILL returns fail-closed 403!
+                deny_norm = client.get(
+                    f"/api/workspaces/{ws_id}/sources/ods_ch_order_events_raw/preview?actor_bu=fin_bu&stage=raw&actor_role=bu_analyst"
+                )
+                self.assertEqual(deny_norm.status_code, 403)
+                self.assertEqual(deny_norm.json()["code"], "private_never_cross_denied")
+
+                # 3. Super-admin Workbench preview allows ALL tables while strictly masking PII -> "[绝密列 · 超管脱敏展示]"
+                sa_ecom = client.get(
+                    f"/api/workspaces/{ws_id}/sources/ods_ch_order_events_raw/preview?actor_bu=fin_bu&stage=raw&limit=5&actor_role=super_admin"
+                )
+                self.assertEqual(sa_ecom.status_code, 200, msg=sa_ecom.text)
+                sa_ecom_body = sa_ecom.json()
+                self.assertEqual(len(sa_ecom_body["rows"]), 5)
+                self.assertTrue(sa_ecom_body["receipt_id"].startswith("aud_"))
+                for row in sa_ecom_body["rows"]:
+                    self.assertEqual(row["user_phone"], "[绝密列 · 超管脱敏展示]")
+                    self.assertEqual(row["user_address"], "[绝密列 · 超管脱敏展示]")
+
+                sa_fin = client.get(
+                    f"/api/workspaces/{ws_id}/sources/fin_company_pnl/preview?actor_bu=ecom_bu&stage=raw&limit=5&actor_role=super_admin"
+                )
+                self.assertEqual(sa_fin.status_code, 200, msg=sa_fin.text)
+                for row in sa_fin.json()["rows"]:
+                    self.assertEqual(row["cash_runway_months"], "[绝密列 · 超管脱敏展示]")
+
+                sa_upl = client.get(
+                    f"/api/workspaces/{ws_id}/sources/{upload_tbl}/preview?actor_bu=fin_bu&stage=raw&limit=5&actor_role=super_admin"
+                )
+                self.assertEqual(sa_upl.status_code, 200, msg=sa_upl.text)
+                self.assertEqual(sa_upl.json()["rows"][0]["user_phone"], "[绝密列 · 超管脱敏展示]")
+                self.assertEqual(sa_upl.json()["rows"][0]["user_address"], "[绝密列 · 超管脱敏展示]")
+
+                # Confirm immutable PolicyAuditReceipt recorded decision="redact" + reason_code="super_admin_demo_preview_allowed"
+                audits = client.get(f"/api/workspaces/{ws_id}/audit-receipts").json()["receipts"]
+                sa_receipts = [
+                    r for r in audits if r["reason_code"] == "super_admin_demo_preview_allowed"
+                ]
+                self.assertGreaterEqual(len(sa_receipts), 3)
+                for rcpt in sa_receipts:
+                    self.assertEqual(rcpt["decision"], "redact")
+                    self.assertEqual(rcpt["actor_role"], "super_admin")
+
+                # 4. SECURITY INVARIANT: Even an MCP token minted with actor_role="super_admin" MUST STILL be 403 blocked!
+                sa_mcp_token = app.state.policy.mint_token(
+                    workspace_id=ws_id, bu_id="fin_bu", actor_role="super_admin"
+                )
+                mcp_res = client.post(
+                    "/mcp/bu-finance",
+                    headers=_mcp_headers(sa_mcp_token),
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 99,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "kb_preview_source_sample",
+                            "arguments": {"table_name": "ods_ch_order_events_raw", "stage": "raw", "limit": 3},
+                        },
+                    },
+                )
+                self.assertEqual(mcp_res.status_code, 200)
+                mcp_body = json.loads(mcp_res.json()["result"]["content"][0]["text"])
+                self.assertFalse(mcp_body["ok"])
+                self.assertTrue(mcp_body["blocked"])
+                self.assertEqual(mcp_body["http_status"], 403)
+                self.assertNotIn("rows", mcp_body)
+
+                # 5. POST /kb/super-admin-quick-confirm CAS & Dual-BU proxy confirmations
+                draft = client.get(f"/api/workspaces/{ws_id}/kb/pipeline").json()["schema_draft"]
+                # Fails closed (409) before push-review (status == "draft")
+                pre_qc = client.post(
+                    f"/api/workspaces/{ws_id}/kb/super-admin-quick-confirm",
+                    json={
+                        "version": draft["version"],
+                        "schema_sha256": draft["schema_sha256"],
+                        "approver_name": "陈明（企业超管）",
+                    },
+                )
+                self.assertEqual(pre_qc.status_code, 409)
+                self.assertEqual(pre_qc.json()["code"], "kb_draft_not_in_review")
+
+                # Push review -> in_review
+                self.assertEqual(
+                    client.post(
+                        f"/api/workspaces/{ws_id}/kb/push-review",
+                        json={"schema_sha256": draft["schema_sha256"], "note": "待双边确认"},
+                    ).status_code,
+                    200,
+                )
+
+                # Wrong sha256 -> 409; wrong version -> 409; extra field -> 422
+                bad_sha = client.post(
+                    f"/api/workspaces/{ws_id}/kb/super-admin-quick-confirm",
+                    json={
+                        "version": draft["version"],
+                        "schema_sha256": "a" * 64,
+                        "approver_name": "陈明（企业超管）",
+                    },
+                )
+                self.assertEqual(bad_sha.status_code, 409)
+
+                bad_ver = client.post(
+                    f"/api/workspaces/{ws_id}/kb/super-admin-quick-confirm",
+                    json={
+                        "version": draft["version"] + 9,
+                        "schema_sha256": draft["schema_sha256"],
+                        "approver_name": "陈明（企业超管）",
+                    },
+                )
+                self.assertEqual(bad_ver.status_code, 409)
+
+                bad_extra = client.post(
+                    f"/api/workspaces/{ws_id}/kb/super-admin-quick-confirm",
+                    json={
+                        "version": draft["version"],
+                        "schema_sha256": draft["schema_sha256"],
+                        "approver_name": "陈明（企业超管）",
+                        "unexpected_key": True,
+                    },
+                )
+                self.assertEqual(bad_extra.status_code, 422)
+
+                # Valid quick-confirm -> advances to business_confirmed + unlocks Step 6 + emits SSE kb_business_confirmed
+                qc_ok = client.post(
+                    f"/api/workspaces/{ws_id}/kb/super-admin-quick-confirm",
+                    json={
+                        "version": draft["version"],
+                        "schema_sha256": draft["schema_sha256"],
+                        "approver_name": "陈明（企业超管）",
+                        "note": "现场演示快速双边代签",
+                    },
+                )
+                self.assertEqual(qc_ok.status_code, 200, msg=qc_ok.text)
+                qc_body = qc_ok.json()
+                self.assertFalse(qc_body["idempotent_replay"])
+                self.assertEqual(qc_body["schema_draft"]["status"], "business_confirmed")
+                self.assertTrue(qc_body["final_approval_unlocked"])
+                self.assertTrue(qc_body["business_review"]["fin_confirmed"])
+                self.assertTrue(qc_body["business_review"]["ecom_confirmed"])
+                self.assertEqual({c["actor_bu"] for c in qc_body["confirmations"]}, {"fin_bu", "ecom_bu"})
+                for c in qc_body["confirmations"]:
+                    self.assertIn("超管演示代签", c["note"])
+                self.assertEqual(qc_body["audit_receipt"]["reason_code"], "super_admin_demo_dual_confirm_proxy")
+
+                # Idempotent replay works cleanly
+                qc_replay = client.post(
+                    f"/api/workspaces/{ws_id}/kb/super-admin-quick-confirm",
+                    json={
+                        "version": draft["version"],
+                        "schema_sha256": draft["schema_sha256"],
+                        "approver_name": "陈明（企业超管）",
+                    },
+                )
+                self.assertEqual(qc_replay.status_code, 200)
+                self.assertTrue(qc_replay.json()["idempotent_replay"])
+
+                sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true").text
+                self.assertIn("event: kb_business_confirmed", sse_text)
+
+                # Now Step 6 high-privilege final-approve succeeds!
+                final_ok = client.post(
+                    f"/api/workspaces/{ws_id}/kb/final-approve",
+                    json={
+                        "actor_role": "kb_admin",
+                        "approver_name": "陈明（企业超管）",
+                        "version": draft["version"],
+                        "schema_sha256": draft["schema_sha256"],
+                    },
+                )
+                self.assertEqual(final_ok.status_code, 200, msg=final_ok.text)
+                self.assertEqual(final_ok.json()["schema_draft"]["status"], "merged")
+
+    def test_07_preseeded_baseline_kb_entries_and_clone_to_draft(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cantir_kb_base_") as td:
+            app = create_app(data_dir=Path(td))
+            with TestClient(app) as client:
+                ws_id = client.post("/api/workspaces", json={"name": "Baseline KB Test"}).json()["workspace_id"]
+                self.assertEqual(client.post(f"/api/workspaces/{ws_id}/seed", json={"seed": 42}).status_code, 200)
+
+                # 1. GET /kb/entries & GET /kb/pipeline immediately include 2 active baseline KBs
+                entries_resp = client.get(f"/api/workspaces/{ws_id}/kb/entries")
+                self.assertEqual(entries_resp.status_code, 200, msg=entries_resp.text)
+                entries = entries_resp.json()["entries"]
+                self.assertEqual(len(entries), 2)
+
+                by_id = {e["entry_id"]: e for e in entries}
+                self.assertIn("kbe_baseline_channel_sku", by_id)
+                self.assertIn("kbe_baseline_rev_recognition", by_id)
+
+                ch_kb = by_id["kbe_baseline_channel_sku"]
+                self.assertEqual(ch_kb["title_zh"], "《青岚轻户外 · 渠道与商品主数据标准库》")
+                self.assertEqual(ch_kb["entity_name_zh"], ch_kb["title_zh"])
+                self.assertEqual(ch_kb["status"], "active")
+                self.assertEqual(ch_kb["version"], "v1.0.0")
+                self.assertEqual(ch_kb["approver_name"], "陈明（企业超管）")
+                self.assertEqual(ch_kb["approved_by"], "陈明（企业超管）")
+                self.assertEqual(ch_kb["fields_count"], 6)
+                self.assertEqual(
+                    [f["key"] for f in ch_kb["fields"]],
+                    ["channel_id", "channel_name_zh", "campaign_id", "sku_key", "sku_category", "is_active_channel"],
+                )
+                self.assertEqual(
+                    ch_kb["source_tables"],
+                    ["dim_channel_campaign_map_dirty", "ods_ch_order_events_raw"],
+                )
+                self.assertIn("抖音/天猫/京东", ch_kb["summary_zh"])
+
+                rev_kb = by_id["kbe_baseline_rev_recognition"]
+                self.assertEqual(rev_kb["title_zh"], "《青岚轻户外 · 财务收入确认与退货口径规范》")
+                self.assertEqual(rev_kb["status"], "active")
+                self.assertEqual(rev_kb["version"], "v1.0.0")
+                self.assertEqual(rev_kb["approver_name"], "陈明（企业超管）")
+                self.assertEqual(rev_kb["fields_count"], 5)
+                self.assertEqual(
+                    [f["key"] for f in rev_kb["fields"]],
+                    ["fiscal_month", "gmv_paid_wan", "valid_order_wan", "t21_return_wan", "fin_net_revenue_wan"],
+                )
+                self.assertEqual(
+                    rev_kb["source_tables"],
+                    ["fin_recognized_rev_gl", "ods_erp_returns_clawbacks_raw", "ods_ch_order_events_raw"],
+                )
+                self.assertIn("3,200万", rev_kb["summary_zh"])
+
+                # Repeated GET /kb/pipeline stays idempotent (still 2 entries, Step 6 NOT prematurely approved!)
+                pipe = client.get(f"/api/workspaces/{ws_id}/kb/pipeline").json()
+                self.assertEqual(len(pipe["kb_entries"]), 2)
+                self.assertFalse(pipe["final_approval"]["approved"])
+                self.assertIsNone(pipe["final_approval"]["entry_id"])
+
+                # 2. Clone baseline entry into editable Step 4 draft
+                clone_resp = client.post(
+                    f"/api/workspaces/{ws_id}/kb/entries/kbe_baseline_rev_recognition/clone-draft",
+                    json={"entity_name_zh": "财务收入确认规范 v2 迭代草案"},
+                )
+                self.assertEqual(clone_resp.status_code, 200, msg=clone_resp.text)
+                cloned = clone_resp.json()
+                self.assertEqual(cloned["cloned_from_entry_id"], "kbe_baseline_rev_recognition")
+                self.assertEqual(cloned["schema_draft"]["version"], 2)
+                self.assertEqual(cloned["schema_draft"]["status"], "draft")
+                self.assertEqual(cloned["schema_draft"]["entity_name_zh"], "财务收入确认规范 v2 迭代草案")
+                self.assertEqual(
+                    [f["key"] for f in cloned["schema_draft"]["fields"]],
+                    ["fiscal_month", "gmv_paid_wan", "valid_order_wan", "t21_return_wan", "fin_net_revenue_wan"],
+                )
+                self.assertEqual(
+                    cloned["selected_tables"],
+                    ["fin_recognized_rev_gl", "ods_erp_returns_clawbacks_raw", "ods_ch_order_events_raw"],
+                )
+
+                # Clone with NO request body also works and bumps version to 3
+                clone_empty = client.post(
+                    f"/api/workspaces/{ws_id}/kb/entries/kbe_baseline_channel_sku/clone-draft"
+                )
+                self.assertEqual(clone_empty.status_code, 200, msg=clone_empty.text)
+                self.assertEqual(clone_empty.json()["schema_draft"]["version"], 3)
+                self.assertEqual(len(clone_empty.json()["schema_draft"]["fields"]), 6)
+
+                # Unknown entry_id -> 404 fail closed
+                not_found = client.post(
+                    f"/api/workspaces/{ws_id}/kb/entries/kbe_nonexistent/clone-draft",
+                    json={},
+                )
+                self.assertEqual(not_found.status_code, 404)
+
+                # SSE stream received both kb_schema_updated and kb_tables_updated
+                sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true").text
+                self.assertIn("event: kb_schema_updated", sse_text)
+                self.assertIn("event: kb_tables_updated", sse_text)
+
+    def test_08_canvas_tables_persistence_validation_and_new_mcp_sync_tools(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cantir_kb_canvas_") as td:
+            app = create_app(data_dir=Path(td))
+            with TestClient(app) as client:
+                ws_id = client.post("/api/workspaces", json={"name": "Canvas & Sync Test"}).json()["workspace_id"]
+                self.assertEqual(client.post(f"/api/workspaces/{ws_id}/seed", json={"seed": 42}).status_code, 200)
+
+                # 1. Default seeded selected_tables on GET /kb/pipeline
+                pipe0 = client.get(f"/api/workspaces/{ws_id}/kb/pipeline").json()
+                self.assertEqual(
+                    pipe0["selected_tables"],
+                    [
+                        "ods_ch_order_events_raw",
+                        "fin_recognized_rev_gl",
+                        "fin_accrued_mktg_ledger",
+                        "ods_erp_returns_clawbacks_raw",
+                    ],
+                )
+
+                # 2. PUT /kb/canvas-tables validates unknown table (400), deduplicates preserving order, persists
+                bad_tbl = client.put(
+                    f"/api/workspaces/{ws_id}/kb/canvas-tables",
+                    json={"tables": ["ods_ch_order_events_raw", "nonexistent_table_xyz"], "source": "user_drag"},
+                )
+                self.assertEqual(bad_tbl.status_code, 400)
+                self.assertEqual(bad_tbl.json()["code"], "unknown_canvas_table")
+
+                bad_extra = client.put(
+                    f"/api/workspaces/{ws_id}/kb/canvas-tables",
+                    json={"tables": ["fin_recognized_rev_gl"], "extra_field": 123},
+                )
+                self.assertEqual(bad_extra.status_code, 422)
+
+                up_csv = client.post(
+                    f"/api/workspaces/{ws_id}/uploads",
+                    json={
+                        "filename": "promo_rules.csv",
+                        "content_text": "channel_id,discount\nCH1,0.1\n",
+                        "bu_id": "ecom_bu",
+                        "kind": "csv",
+                    },
+                ).json()
+                put_ok = client.put(
+                    f"/api/workspaces/{ws_id}/kb/canvas-tables",
+                    json={
+                        "tables": [
+                            "fin_recognized_rev_gl",
+                            "ods_ch_order_events_raw",
+                            "fin_recognized_rev_gl",
+                            up_csv["table_name"],
+                        ],
+                        "source": "user_drag",
+                    },
+                )
+                self.assertEqual(put_ok.status_code, 200, msg=put_ok.text)
+                self.assertEqual(
+                    put_ok.json()["tables"],
+                    ["fin_recognized_rev_gl", "ods_ch_order_events_raw", up_csv["table_name"]],
+                )
+
+                # Persisted readback via GET /kb/pipeline
+                pipe1 = client.get(f"/api/workspaces/{ws_id}/kb/pipeline").json()
+                self.assertEqual(
+                    pipe1["selected_tables"],
+                    ["fin_recognized_rev_gl", "ods_ch_order_events_raw", up_csv["table_name"]],
+                )
+
+                # 3. MCP tools: kb_list_knowledge_base, kb_select_workspace_tables, enhanced kb_get_pipeline_status + SSE kb_ui_focus
+                policy = app.state.policy
+                ecom_tok = policy.mint_token(workspace_id=ws_id, bu_id="ecom_bu")
+                med_tok = policy.mint_token(workspace_id=ws_id, bu_id="federation_mediator")
+
+                # kb_list_knowledge_base
+                r_list_kb = client.post(
+                    "/mcp/federation-mediator",
+                    headers=_mcp_headers(med_tok),
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 10,
+                        "method": "tools/call",
+                        "params": {"name": "kb_list_knowledge_base", "arguments": {}},
+                    },
+                )
+                self.assertEqual(r_list_kb.status_code, 200)
+                kb_list_body = json.loads(r_list_kb.json()["result"]["content"][0]["text"])
+                self.assertTrue(kb_list_body["ok"])
+                self.assertEqual(kb_list_body["count"], 2)
+                self.assertEqual(len(kb_list_body["entries"]), 2)
+                self.assertEqual(len(kb_list_body["selected_tables"]), 3)
+
+                # Spoofing workspace_id on kb_list_knowledge_base -> rejected!
+                r_spoof_kb = client.post(
+                    "/mcp/federation-mediator",
+                    headers=_mcp_headers(med_tok),
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 11,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "kb_list_knowledge_base",
+                            "arguments": {"requested_workspace_id": "ws_other_tenant"},
+                        },
+                    },
+                )
+                self.assertTrue(json.loads(r_spoof_kb.json()["result"]["content"][0]["text"])["blocked"])
+
+                # kb_select_workspace_tables (replace + add + invalid table)
+                r_sel_replace = client.post(
+                    "/mcp/bu-ecommerce",
+                    headers=_mcp_headers(ecom_tok),
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 12,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "kb_select_workspace_tables",
+                            "arguments": {
+                                "tables": ["ods_ch_order_events_raw", "dim_channel_campaign_map_dirty"],
+                                "mode": "replace",
+                            },
+                        },
+                    },
+                )
+                sel_rep_body = json.loads(r_sel_replace.json()["result"]["content"][0]["text"])
+                self.assertTrue(sel_rep_body["ok"])
+                self.assertEqual(
+                    sel_rep_body["selected_tables"],
+                    ["ods_ch_order_events_raw", "dim_channel_campaign_map_dirty"],
+                )
+
+                r_sel_add = client.post(
+                    "/mcp/bu-ecommerce",
+                    headers=_mcp_headers(ecom_tok),
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 13,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "kb_select_workspace_tables",
+                            "arguments": {
+                                "tables": ["fin_recognized_rev_gl"],
+                                "mode": "add",
+                            },
+                        },
+                    },
+                )
+                sel_add_body = json.loads(r_sel_add.json()["result"]["content"][0]["text"])
+                self.assertTrue(sel_add_body["ok"])
+                self.assertEqual(
+                    sel_add_body["selected_tables"],
+                    ["ods_ch_order_events_raw", "dim_channel_campaign_map_dirty", "fin_recognized_rev_gl"],
+                )
+
+                # Invalid table in kb_select_workspace_tables -> clean error
+                r_sel_bad = client.post(
+                    "/mcp/bu-ecommerce",
+                    headers=_mcp_headers(ecom_tok),
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 14,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "kb_select_workspace_tables",
+                            "arguments": {"tables": ["no_such_table"]},
+                        },
+                    },
+                )
+                self.assertFalse(json.loads(r_sel_bad.json()["result"]["content"][0]["text"])["ok"])
+
+                # Enhanced kb_get_pipeline_status includes active_kb_count, kb_entries_summary, selected_tables
+                r_status = client.post(
+                    "/mcp/bu-ecommerce",
+                    headers=_mcp_headers(ecom_tok),
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 15,
+                        "method": "tools/call",
+                        "params": {"name": "kb_get_pipeline_status", "arguments": {}},
+                    },
+                )
+                status_body = json.loads(r_status.json()["result"]["content"][0]["text"])
+                self.assertTrue(status_body["ok"])
+                self.assertEqual(status_body["active_kb_count"], 2)
+                self.assertEqual(len(status_body["kb_entries_summary"]), 2)
+                self.assertEqual(
+                    status_body["selected_tables"],
+                    ["ods_ch_order_events_raw", "dim_channel_campaign_map_dirty", "fin_recognized_rev_gl"],
+                )
+
+                # Trigger kb_preview_source_sample & kb_propose_json_schema to verify kb_ui_focus SSE payloads
+                client.post(
+                    "/mcp/bu-ecommerce",
+                    headers=_mcp_headers(ecom_tok),
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 16,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "kb_preview_source_sample",
+                            "arguments": {"table_name": "ods_ch_order_events_raw", "stage": "raw", "limit": 3},
+                        },
+                    },
+                )
+                client.post(
+                    "/mcp/bu-ecommerce",
+                    headers=_mcp_headers(ecom_tok),
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 17,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "kb_propose_json_schema",
+                            "arguments": {"entity_name_zh": "AI 联动草案"},
+                        },
+                    },
+                )
+
+                # Verify SSE emitted kb_tables_updated and all 4 kb_ui_focus payloads
+                sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true").text
+                self.assertIn("event: kb_tables_updated", sse_text)
+                self.assertIn("event: kb_ui_focus", sse_text)
+
+                focus_payloads = []
+                for block in sse_text.split("\n\n"):
+                    if "event: kb_ui_focus" in block:
+                        for line in block.splitlines():
+                            if line.startswith("data: "):
+                                focus_payloads.append(json.loads(line[6:])["payload"])
+                focus_by_tool = {p["tool_name"]: p for p in focus_payloads}
+                self.assertEqual(focus_by_tool["kb_list_knowledge_base"]["view"], "kb_library")
+                self.assertIsNone(focus_by_tool["kb_list_knowledge_base"]["step"])
+                self.assertIsNotNone(focus_by_tool["kb_list_knowledge_base"]["highlight_entry_id"])
+                self.assertEqual(focus_by_tool["kb_select_workspace_tables"]["view"], "studio")
+                self.assertEqual(focus_by_tool["kb_select_workspace_tables"]["step"], 1)
+                self.assertEqual(focus_by_tool["kb_preview_source_sample"]["step"], 2)
+                self.assertEqual(
+                    focus_by_tool["kb_preview_source_sample"]["highlight_table"],
+                    "ods_ch_order_events_raw",
+                )
+                self.assertEqual(focus_by_tool["kb_propose_json_schema"]["step"], 4)
 
 
 if __name__ == "__main__":
