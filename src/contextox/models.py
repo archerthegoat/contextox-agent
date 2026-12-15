@@ -72,6 +72,15 @@ RedTeamProbeKind = Literal[
     "forged_hmac_token",
     "k_anonymity_small_bucket",
 ]
+UploadFileKind = Literal["csv", "json", "md", "txt", "xlsx"]
+UploadFileKindInput = Literal["auto", "csv", "json", "md", "txt", "xlsx"]
+DbAdapterKind = Literal["clickhouse_http", "postgres_ro", "duckdb_local"]
+DbConnectionStatus = Literal["connected", "configured_readonly", "error"]
+PreviewStage = Literal["raw", "silver"]
+KbStepStatus = Literal["done", "active", "waiting", "locked"]
+KbDraftStatus = Literal["draft", "in_review", "business_confirmed", "merged"]
+KbFieldJsonType = Literal["string", "number", "integer", "boolean", "array", "object"]
+KbConfirmDecision = Literal["approved", "rejected"]
 
 BU_TO_MCP_SCOPE: dict[BuId, McpBuScope] = {
     "fin_bu": "bu-finance",
@@ -677,6 +686,375 @@ class ErrorResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# 6-Step Knowledge Base Construction Pipeline Contracts
+# ---------------------------------------------------------------------------
+
+
+class UploadFileJsonRequest(BaseModel):
+    """JSON upload payload for workspace knowledge files (text or base64)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str = Field(min_length=1, max_length=255)
+    content_text: str | None = None
+    content_base64: str | None = None
+    bu_id: BuId = "ecom_bu"
+    kind: UploadFileKindInput = "auto"
+    description: str = Field(default="", max_length=500)
+    access_tier: AccessTier = "SHARED_CONTRACT"
+
+
+class UploadedFileRecord(BaseModel):
+    """Persisted metadata & deterministic profile for an uploaded workspace knowledge file."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    upload_id: str
+    workspace_id: str
+    bu_id: BuId
+    filename: str
+    table_name: str
+    kind: UploadFileKind
+    relative_path: str
+    access_tier: AccessTier = "SHARED_CONTRACT"
+    byte_size: int = Field(ge=0)
+    row_count: int = Field(ge=0)
+    column_count: int = Field(ge=0)
+    columns: list[str] = Field(default_factory=list)
+    snippet: str = ""
+    sha256: str
+    description: str = ""
+    created_at: str
+
+
+class DbConnectionCreateRequest(BaseModel):
+    """Read-only external/local DB connection registration (passwords are never persisted)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=120)
+    adapter_kind: DbAdapterKind
+    bu_id: BuId = "ecom_bu"
+    host: str = Field(default="127.0.0.1", max_length=255)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    database: str = Field(default="default", min_length=1, max_length=255)
+    username: str = Field(default="readonly", max_length=120)
+    password: SecretStr | None = None
+    readonly_mode: bool = True
+
+    @field_validator("name", "database")
+    @classmethod
+    def _strip_conn_required(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field cannot be empty or whitespace.")
+        return cleaned
+
+
+class DbConnectionRecord(BaseModel):
+    """Registered read-only DB connection metadata (never includes password)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    connection_id: str
+    workspace_id: str
+    bu_id: BuId
+    name: str
+    adapter_kind: DbAdapterKind
+    host: str
+    port: int | None = None
+    database: str
+    username: str
+    readonly_mode: bool = True
+    status: DbConnectionStatus
+    status_zh: str
+    health_message_zh: str
+    created_at: str
+
+
+class DbConnectionListResponse(BaseModel):
+    """Registered read-only DB connections in a workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    connections: list[DbConnectionRecord]
+
+
+class PreviewColumnMeta(BaseModel):
+    """Column metadata for PEP-guarded table sample previews."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    dtype: str
+    sensitive_stripped: bool = False
+
+
+class DirtyCellHighlight(BaseModel):
+    """Deterministic dirty-data cell highlight badge for raw sample inspection."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    row_index: int = Field(ge=0)
+    column: str
+    badge_zh: str
+    detail_zh: str
+
+
+class SourcePreviewResponse(BaseModel):
+    """PEP-guarded bounded sample preview of raw Zone 0, uploaded file, or Silver view."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    table_name: str
+    stage: PreviewStage
+    actor_bu: BuId
+    owner_bu: str
+    access_tier: AccessTier
+    silver_view_name: str | None = None
+    total_rows: int = Field(ge=0)
+    columns: list[PreviewColumnMeta]
+    rows: list[dict[str, Any]]
+    dirty_highlights: list[DirtyCellHighlight] = Field(default_factory=list)
+    receipt_id: str
+
+
+class PreviewDeniedResponse(BaseModel):
+    """Structured HTTP 403 PEP denial payload with Chinese explanation and immutable receipt."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: str
+    message: str
+    message_zh: str
+    receipt_id: str
+    requested_tier: AccessTier
+    owner_bu: str
+    actor_bu: BuId
+    table_name: str
+
+
+class KbPipelineStepRecord(BaseModel):
+    """Single step in the 6-Step Knowledge Base Construction Flowchart."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    step_id: Literal[
+        "1_ingest",
+        "2_preview",
+        "3_cleanse",
+        "4_schema",
+        "5_business_confirm",
+        "6_final_approve",
+    ]
+    index: int = Field(ge=1, le=6)
+    title_zh: str
+    status: KbStepStatus
+    summary_zh: str
+
+
+class KbSchemaField(BaseModel):
+    """Single editable field inside the workspace Knowledge Base JSON Schema Draft."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(min_length=1, max_length=100, pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+    label_zh: str = Field(min_length=1, max_length=160)
+    json_type: KbFieldJsonType
+    source_mapping: str = Field(default="", max_length=300)
+    formula_zh: str = Field(default="", max_length=400)
+    access_tier: AccessTier = "BOUNDARY_AGGREGATE"
+    selected: bool = True
+    description_zh: str = Field(default="", max_length=400)
+
+
+class KbSchemaDraftRecord(BaseModel):
+    """Editable versioned JSON Schema Draft for the workspace Knowledge Base."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    draft_id: str
+    workspace_id: str
+    version: int = Field(ge=1)
+    schema_sha256: str
+    status: KbDraftStatus
+    entity_name_zh: str
+    fields: list[KbSchemaField]
+    compiled_json_schema: dict[str, Any]
+    created_at: str
+    updated_at: str
+
+
+class KbSchemaDraftUpdateRequest(BaseModel):
+    """Request to update the editable JSON Schema Draft fields and entity title."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entity_name_zh: str = Field(min_length=1, max_length=160)
+    fields: list[KbSchemaField] = Field(min_length=1, max_length=64)
+
+    @field_validator("entity_name_zh")
+    @classmethod
+    def _strip_entity_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("entity_name_zh cannot be empty.")
+        return cleaned
+
+
+class KbPushReviewRequest(BaseModel):
+    """Freeze exact schema_sha256 and push JSON Schema Draft to same-workspace business review."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_sha256: str = Field(min_length=64, max_length=64)
+    note: str = Field(default="", max_length=500)
+
+
+class KbConfirmationRecord(BaseModel):
+    """HMAC-signed same-workspace BU business confirmation bound to exact (version, schema_sha256)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirmation_id: str
+    workspace_id: str
+    draft_id: str
+    actor_bu: OperatingBuId
+    actor_mode: ActorMode = "local-simulated-bu-actor"
+    decision: KbConfirmDecision
+    signed_version: int = Field(ge=1)
+    signed_schema_sha256: str
+    note: str = ""
+    receipt_hmac_sha256: str
+    confirmed_at: str
+
+
+class KbBusinessReviewState(BaseModel):
+    """Aggregated Step 5 Dual-BU business review posture inside the workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pushed: bool
+    pushed_sha256: str | None = None
+    pushed_note: str = ""
+    pushed_at: str | None = None
+    fin_confirmed: bool
+    ecom_confirmed: bool
+    confirmations: list[KbConfirmationRecord] = Field(default_factory=list)
+
+
+class KbBusinessConfirmRequest(BaseModel):
+    """CAS-protected Step 5 business-side confirmation by Finance BU or E-commerce BU."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    actor_bu: OperatingBuId
+    decision: KbConfirmDecision = "approved"
+    version: int = Field(ge=1)
+    schema_sha256: str = Field(min_length=64, max_length=64)
+    note: str = Field(default="", max_length=500)
+
+
+class KbBusinessConfirmResponse(BaseModel):
+    """Result of recording one BU's Step 5 business confirmation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirmation: KbConfirmationRecord
+    schema_draft: KbSchemaDraftRecord
+    business_review: KbBusinessReviewState
+    final_approval_unlocked: bool
+    idempotent_replay: bool = False
+
+
+class KbFinalApproveRequest(BaseModel):
+    """Step 6 High-Privilege Final Knowledge Base Merge Gate request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    actor_role: str = Field(min_length=1, max_length=80)
+    approver_name: str = Field(min_length=1, max_length=120)
+    version: int = Field(ge=1)
+    schema_sha256: str = Field(min_length=64, max_length=64)
+    note: str = Field(default="", max_length=500)
+
+    @field_validator("actor_role", "approver_name")
+    @classmethod
+    def _strip_final_required(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field cannot be empty or whitespace.")
+        return cleaned
+
+
+class KnowledgeBaseEntryRecord(BaseModel):
+    """Immutable published enterprise Knowledge Base entry sealed after dual confirmation + admin gate."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entry_id: str
+    workspace_id: str
+    draft_id: str
+    version: str
+    title_zh: str
+    schema_version: int = Field(ge=1)
+    schema_sha256: str
+    contract_sha256: str | None = None
+    merged_at: str
+    approved_by: str
+    approver_role: str
+    approval_note: str = ""
+    fields_count: int = Field(ge=1)
+    compiled_json_schema: dict[str, Any]
+    business_confirmers: list[KbConfirmationRecord]
+    audit_receipt_id: str
+
+
+class KbFinalApprovalState(BaseModel):
+    """Step 6 High-Privilege Final Approval gate readiness and latest published status."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    unlocked: bool
+    approved: bool
+    approved_by: str | None = None
+    approved_at: str | None = None
+    approved_sha256: str | None = None
+    entry_id: str | None = None
+    silver_ready: bool = False
+    schema_locked: bool = False
+    business_confirmed: bool = False
+
+
+class KbFinalApproveResponse(BaseModel):
+    """Receipt from Step 6 atomic high-privilege final Knowledge Base merge."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entry: KnowledgeBaseEntryRecord
+    schema_draft: KbSchemaDraftRecord
+    audit_receipt: PolicyAuditReceipt
+    idempotent_replay: bool = False
+
+
+class KbPipelineResponse(BaseModel):
+    """Unified 6-Step Knowledge Base Construction Flowchart state payload."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    steps: list[KbPipelineStepRecord]
+    uploads: list[UploadedFileRecord]
+    connections: list[DbConnectionRecord]
+    schema_draft: KbSchemaDraftRecord
+    business_review: KbBusinessReviewState
+    final_approval: KbFinalApprovalState
+    kb_entries: list[KnowledgeBaseEntryRecord]
+
+
+# ---------------------------------------------------------------------------
 # Compatibility Models for `contextox.local_settings` (Keychain settings)
 # ---------------------------------------------------------------------------
 
@@ -743,10 +1121,16 @@ __all__ = [
     "CrossBuDeConflictReport",
     "CrossBuGrantRecord",
     "DataSourceRecord",
+    "DbAdapterKind",
+    "DbConnectionCreateRequest",
+    "DbConnectionListResponse",
+    "DbConnectionRecord",
+    "DbConnectionStatus",
     "DeMissionRecord",
     "DeMissionRunRequest",
     "DeepSeekKeyRequest",
     "DeepSeekSettings",
+    "DirtyCellHighlight",
     "DoctorCheckItem",
     "DoctorReport",
     "DoctorStatus",
@@ -758,6 +1142,24 @@ __all__ = [
     "EvidenceAnchorRef",
     "ExecutionMode",
     "HealthResponse",
+    "KbBusinessConfirmRequest",
+    "KbBusinessConfirmResponse",
+    "KbBusinessReviewState",
+    "KbConfirmDecision",
+    "KbConfirmationRecord",
+    "KbDraftStatus",
+    "KbFieldJsonType",
+    "KbFinalApprovalState",
+    "KbFinalApproveRequest",
+    "KbFinalApproveResponse",
+    "KbPipelineResponse",
+    "KbPipelineStepRecord",
+    "KbPushReviewRequest",
+    "KbSchemaDraftRecord",
+    "KbSchemaDraftUpdateRequest",
+    "KbSchemaField",
+    "KbStepStatus",
+    "KnowledgeBaseEntryRecord",
     "MCP_SCOPE_TO_BU",
     "MarketingBridgeSummary",
     "McpBuScope",
@@ -770,6 +1172,9 @@ __all__ = [
     "PhysicalAnomalyReport",
     "PolicyAuditReceipt",
     "PolicyDecision",
+    "PreviewColumnMeta",
+    "PreviewDeniedResponse",
+    "PreviewStage",
     "ProviderKind",
     "RedTeamProbeKind",
     "RedTeamProbeResponse",
@@ -783,6 +1188,11 @@ __all__ = [
     "SemanticContractVersion",
     "SourceAccessStatus",
     "SourceListResponse",
+    "SourcePreviewResponse",
+    "UploadFileJsonRequest",
+    "UploadFileKind",
+    "UploadFileKindInput",
+    "UploadedFileRecord",
     "Workspace",
     "WorkspaceCreateRequest",
     "WorkspaceError",

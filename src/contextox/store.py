@@ -11,9 +11,12 @@ Enforces:
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+import csv
+from datetime import date, datetime, timezone
+from decimal import Decimal
 import hashlib
 import hmac
+import io
 import json
 from pathlib import Path
 import re
@@ -22,8 +25,13 @@ import sqlite3
 import threading
 from typing import Any, Callable, Iterator
 from uuid import uuid4
+import xml.etree.ElementTree as ET
+import zipfile
+
+import duckdb
 
 from contextox.adapters.base import canonical_sha256, utc_now_rfc3339
+from contextox.adapters.duckdb_local import DEFAULT_PII_OR_SECRET_COLUMNS
 from contextox.cleansing import (
     CleansingPlanSpec,
     CompiledSilverResult,
@@ -43,17 +51,35 @@ from contextox.models import (
     CleansingPlanRecord,
     CrossBuGrantRecord,
     DataSourceRecord,
+    DbAdapterKind,
+    DbConnectionRecord,
+    DbConnectionStatus,
     DeMissionRecord,
+    DirtyCellHighlight,
     DualBuAdjudicationRecord,
     ExecutionMode,
+    KbBusinessConfirmResponse,
+    KbBusinessReviewState,
+    KbConfirmDecision,
+    KbConfirmationRecord,
+    KbFinalApprovalState,
+    KbFinalApproveResponse,
+    KbPipelineResponse,
+    KbPipelineStepRecord,
+    KbSchemaDraftRecord,
+    KbSchemaField,
+    KnowledgeBaseEntryRecord,
     MissionStatus,
     OperatingBuId,
     PolicyAuditReceipt,
     PolicyDecision,
+    PreviewColumnMeta,
     ProviderKind,
     RunEventEnvelope,
     SemanticContractVersion,
     SourceAccessStatus,
+    UploadFileKind,
+    UploadedFileRecord,
     Workspace,
 )
 
@@ -338,6 +364,136 @@ CREATE TABLE IF NOT EXISTS local_model_settings (
     default_execution_mode TEXT NOT NULL DEFAULT 'deterministic_local',
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS uploaded_files (
+    upload_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    bu_id TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    table_name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    relative_path TEXT NOT NULL,
+    access_tier TEXT NOT NULL DEFAULT 'SHARED_CONTRACT',
+    byte_size INTEGER NOT NULL,
+    row_count INTEGER NOT NULL DEFAULT 0,
+    column_count INTEGER NOT NULL DEFAULT 0,
+    columns_json TEXT NOT NULL DEFAULT '[]',
+    snippet TEXT NOT NULL DEFAULT '',
+    sha256 TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE (workspace_id, table_name),
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_uploaded_files_ws
+    ON uploaded_files (workspace_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS db_connections (
+    connection_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    bu_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    adapter_kind TEXT NOT NULL,
+    host TEXT NOT NULL,
+    port INTEGER,
+    database_name TEXT NOT NULL,
+    username TEXT NOT NULL,
+    readonly_mode INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL,
+    status_zh TEXT NOT NULL,
+    health_message_zh TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_db_connections_ws
+    ON db_connections (workspace_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS kb_schema_drafts (
+    draft_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL UNIQUE,
+    version INTEGER NOT NULL DEFAULT 1,
+    schema_sha256 TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draft',
+    entity_name_zh TEXT NOT NULL,
+    fields_json TEXT NOT NULL,
+    compiled_json_schema_json TEXT NOT NULL,
+    pushed_sha256 TEXT,
+    pushed_note TEXT NOT NULL DEFAULT '',
+    pushed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS kb_confirmations (
+    confirmation_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    draft_id TEXT NOT NULL,
+    actor_bu TEXT NOT NULL,
+    actor_mode TEXT NOT NULL DEFAULT 'local-simulated-bu-actor',
+    decision TEXT NOT NULL,
+    signed_version INTEGER NOT NULL,
+    signed_schema_sha256 TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    receipt_hmac_sha256 TEXT NOT NULL,
+    confirmed_at TEXT NOT NULL,
+    UNIQUE (workspace_id, draft_id, actor_bu, signed_version, signed_schema_sha256),
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
+    FOREIGN KEY (draft_id) REFERENCES kb_schema_drafts(draft_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_kb_confirmations_ws_draft
+    ON kb_confirmations (workspace_id, draft_id, confirmed_at DESC);
+
+CREATE TRIGGER IF NOT EXISTS trg_kb_confirmations_no_update
+BEFORE UPDATE ON kb_confirmations
+BEGIN
+    SELECT RAISE(ABORT, 'kb_confirmations are immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_kb_confirmations_no_delete
+BEFORE DELETE ON kb_confirmations
+BEGIN
+    SELECT RAISE(ABORT, 'kb_confirmations are immutable');
+END;
+
+CREATE TABLE IF NOT EXISTS knowledge_base_entries (
+    entry_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    draft_id TEXT NOT NULL,
+    version TEXT NOT NULL,
+    title_zh TEXT NOT NULL,
+    schema_version INTEGER NOT NULL,
+    schema_sha256 TEXT NOT NULL,
+    contract_sha256 TEXT,
+    compiled_json_schema_json TEXT NOT NULL,
+    fields_count INTEGER NOT NULL,
+    business_confirmers_json TEXT NOT NULL,
+    approved_by TEXT NOT NULL,
+    approver_role TEXT NOT NULL,
+    approval_note TEXT NOT NULL DEFAULT '',
+    audit_receipt_id TEXT NOT NULL,
+    merged_at TEXT NOT NULL,
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
+    FOREIGN KEY (draft_id) REFERENCES kb_schema_drafts(draft_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_kb_entries_ws_merged
+    ON knowledge_base_entries (workspace_id, merged_at DESC);
+
+CREATE TRIGGER IF NOT EXISTS trg_kb_entries_no_update
+BEFORE UPDATE ON knowledge_base_entries
+BEGIN
+    SELECT RAISE(ABORT, 'knowledge_base_entries are immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_kb_entries_no_delete
+BEFORE DELETE ON knowledge_base_entries
+BEGIN
+    SELECT RAISE(ABORT, 'knowledge_base_entries are immutable');
+END;
 """
 
 
@@ -368,6 +524,7 @@ class GovernanceStore:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         (self.data_dir / "datasets").mkdir(parents=True, exist_ok=True)
         (self.data_dir / "analytics").mkdir(parents=True, exist_ok=True)
+        (self.data_dir / "uploads").mkdir(parents=True, exist_ok=True)
         self.db_path = self.data_dir / "cantir_v2.db"
         self._lock = threading.RLock()
         self._receipt_hmac_key = receipt_hmac_key or secrets.token_bytes(32)
@@ -435,6 +592,15 @@ class GovernanceStore:
         target = (self.data_dir / "analytics" / f"{ws}.duckdb").resolve()
         if (self.data_dir / "analytics").resolve() != target.parent:
             raise StoreValidationError("path_traversal", "Analytics DB path escapes data_dir.")
+        return target
+
+    def workspace_uploads_dir(self, workspace_id: str) -> Path:
+        ws = _validate_id(workspace_id, "workspace_id")
+        root = (self.data_dir / "uploads").resolve()
+        target = (root / ws).resolve()
+        if root != target.parent:
+            raise StoreValidationError("path_traversal", "Workspace uploads path escapes data_dir.")
+        target.mkdir(parents=True, exist_ok=True)
         return target
 
     # -----------------------------------------------------------------------
@@ -644,7 +810,10 @@ class GovernanceStore:
                     ws_id,
                 ),
             )
-            con.execute("DELETE FROM source_tables WHERE workspace_id = ?", (ws_id,))
+            con.execute(
+                "DELETE FROM source_tables WHERE workspace_id = ? AND source_id NOT LIKE 'upl_%'",
+                (ws_id,),
+            )
             for tbl in manifest.tables:
                 src_id = f"src_{canonical_sha256({'ws': ws_id, 't': tbl.table_name})[:12]}"
                 con.execute(
@@ -724,12 +893,41 @@ class GovernanceStore:
                     """,
                     (ws_id, table_name),
                 ).fetchone()
-                if row is None:
+                if row is not None:
+                    item = dict(row)
+                    item["pii_columns"] = json.loads(item.pop("pii_columns_json", "[]"))
+                    item["silver_compiled"] = bool(item.get("silver_compiled", 0))
+                    return item
+
+                # Fallback: check workspace-scoped uploaded knowledge files so PolicyEngine
+                # resolves their access_tier & owner_bu authoritatively without bypassing PEP.
+                upl = con.execute(
+                    """
+                    SELECT * FROM uploaded_files
+                    WHERE workspace_id = ? AND (table_name = ? OR upload_id = ? OR filename = ?)
+                    LIMIT 1
+                    """,
+                    (ws_id, table_name, table_name, table_name),
+                ).fetchone()
+                if upl is None:
                     return None
-                item = dict(row)
-                item["pii_columns"] = json.loads(item.pop("pii_columns_json", "[]"))
-                item["silver_compiled"] = bool(item.get("silver_compiled", 0))
-                return item
+                return {
+                    "source_id": f"upl_{upl['upload_id']}",
+                    "workspace_id": upl["workspace_id"],
+                    "bu_id": upl["bu_id"] if upl["bu_id"] in ("fin_bu", "ecom_bu") else None,
+                    "table_name": upl["table_name"],
+                    "relative_path": upl["relative_path"],
+                    "format": upl["kind"],
+                    "access_tier": upl["access_tier"],
+                    "post_silver_tier": upl["access_tier"],
+                    "row_count": int(upl["row_count"]),
+                    "byte_size": int(upl["byte_size"]),
+                    "sha256": upl["sha256"],
+                    "pii_columns": [],
+                    "description": upl["description"],
+                    "silver_compiled": False,
+                    "is_upload": True,
+                }
             finally:
                 con.close()
 
@@ -1907,3 +2105,1939 @@ class GovernanceStore:
                 ]
             finally:
                 con.close()
+
+    # -----------------------------------------------------------------------
+    # 6-Step Knowledge Base Pipeline: Uploads, Connections, Previews & Merge
+    # -----------------------------------------------------------------------
+
+    def _compute_kb_confirm_hmac(
+        self,
+        *,
+        workspace_id: str,
+        draft_id: str,
+        actor_bu: OperatingBuId,
+        decision: KbConfirmDecision,
+        version: int,
+        schema_sha256: str,
+        confirmed_at: str,
+    ) -> str:
+        msg = (
+            f"kb_confirm|{workspace_id}|{draft_id}|{actor_bu}|{decision}|"
+            f"{version}|{schema_sha256}|{confirmed_at}"
+        ).encode("utf-8")
+        return hmac.new(self._receipt_hmac_key, msg, hashlib.sha256).hexdigest()
+
+    def _row_to_uploaded_file(self, row: sqlite3.Row) -> UploadedFileRecord:
+        return UploadedFileRecord(
+            upload_id=row["upload_id"],
+            workspace_id=row["workspace_id"],
+            bu_id=row["bu_id"],
+            filename=row["filename"],
+            table_name=row["table_name"],
+            kind=row["kind"],
+            relative_path=row["relative_path"],
+            access_tier=row["access_tier"],
+            byte_size=int(row["byte_size"]),
+            row_count=int(row["row_count"]),
+            column_count=int(row["column_count"]),
+            columns=json.loads(row["columns_json"]),
+            snippet=row["snippet"],
+            sha256=row["sha256"],
+            description=row["description"],
+            created_at=row["created_at"],
+        )
+
+    def save_uploaded_file(
+        self,
+        *,
+        workspace_id: str,
+        filename: str,
+        raw_bytes: bytes,
+        bu_id: BuId = "ecom_bu",
+        kind: str = "auto",
+        description: str = "",
+        access_tier: AccessTier = "SHARED_CONTRACT",
+    ) -> UploadedFileRecord:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_workspace(ws_id)
+
+        if not raw_bytes:
+            raise StoreValidationError("empty_upload", "上传文件内容不能为空。")
+        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+            raise StoreValidationError(
+                "upload_too_large",
+                f"上传文件超过 10 MiB 上限（当前 {len(raw_bytes):,} 字节）。",
+            )
+
+        safe_filename, resolved_kind, safe_stem = _sanitize_upload_filename(filename, kind)
+        effective_tier: AccessTier = (
+            "SHARED_CONTRACT" if bu_id == "federation_mediator" else access_tier
+        )
+        row_count, columns, snippet = _profile_uploaded_bytes(raw_bytes, resolved_kind)
+        file_sha = hashlib.sha256(raw_bytes).hexdigest()
+        upload_id = f"upl_{uuid4().hex[:12]}"
+        uploads_dir = self.workspace_uploads_dir(ws_id)
+        stored_name = f"{upload_id}_{safe_filename}"
+        dest_path = (uploads_dir / stored_name).resolve()
+        if uploads_dir.resolve() != dest_path.parent:
+            raise StoreValidationError(
+                "invalid_filename_path_traversal",
+                "检测到非法路径跳转，上传已拦截。",
+            )
+
+        dest_path.write_bytes(raw_bytes)
+        rel_path = f"uploads/{ws_id}/{stored_name}"
+        now = utc_now_rfc3339()
+
+        with self._tx(immediate=True) as con:
+            base_table_name = f"upload_{safe_stem}"
+            collision = con.execute(
+                """
+                SELECT 1 FROM uploaded_files WHERE workspace_id = ? AND table_name = ?
+                UNION ALL
+                SELECT 1 FROM source_tables WHERE workspace_id = ? AND table_name = ?
+                LIMIT 1
+                """,
+                (ws_id, base_table_name, ws_id, base_table_name),
+            ).fetchone()
+            table_name = (
+                f"{base_table_name}_{upload_id[-4:]}" if collision is not None else base_table_name
+            )
+
+            con.execute(
+                """
+                INSERT INTO uploaded_files
+                    (upload_id, workspace_id, bu_id, filename, table_name, kind, relative_path,
+                     access_tier, byte_size, row_count, column_count, columns_json, snippet,
+                     sha256, description, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    upload_id,
+                    ws_id,
+                    bu_id,
+                    safe_filename,
+                    table_name,
+                    resolved_kind,
+                    rel_path,
+                    effective_tier,
+                    len(raw_bytes),
+                    row_count,
+                    len(columns),
+                    json.dumps(columns, ensure_ascii=False),
+                    snippet,
+                    file_sha,
+                    description.strip() or f"用户上传的 {resolved_kind.upper()} 知识文件（{safe_filename}）",
+                    now,
+                ),
+            )
+            # Also register uploaded tabular CSVs owned by an operating BU in source_tables
+            # so `/sources` includes them seamlessly without altering DataSourceRecord schema.
+            if resolved_kind == "csv" and bu_id in ("fin_bu", "ecom_bu"):
+                con.execute(
+                    """
+                    INSERT INTO source_tables
+                        (source_id, workspace_id, bu_id, table_name, relative_path, format,
+                         access_tier, post_silver_tier, row_count, byte_size, sha256,
+                         pii_columns_json, description, registered_at)
+                    VALUES (?, ?, ?, ?, ?, 'csv', ?, ?, ?, ?, ?, '[]', ?, ?)
+                    """,
+                    (
+                        f"upl_{upload_id}",
+                        ws_id,
+                        bu_id,
+                        table_name,
+                        rel_path,
+                        effective_tier,
+                        effective_tier,
+                        row_count,
+                        len(raw_bytes),
+                        file_sha,
+                        description.strip() or f"上传 CSV 文件：{safe_filename}",
+                        now,
+                    ),
+                )
+
+            row = con.execute(
+                "SELECT * FROM uploaded_files WHERE workspace_id = ? AND upload_id = ?",
+                (ws_id, upload_id),
+            ).fetchone()
+            assert row is not None
+            return self._row_to_uploaded_file(row)
+
+    def list_uploaded_files(self, workspace_id: str) -> list[UploadedFileRecord]:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_workspace(ws_id)
+        with self._lock:
+            con = self._connect()
+            try:
+                rows = con.execute(
+                    """
+                    SELECT * FROM uploaded_files
+                    WHERE workspace_id = ?
+                    ORDER BY created_at DESC, upload_id DESC
+                    """,
+                    (ws_id,),
+                ).fetchall()
+                return [self._row_to_uploaded_file(r) for r in rows]
+            finally:
+                con.close()
+
+    def get_uploaded_file(self, workspace_id: str, identifier: str) -> UploadedFileRecord | None:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        with self._lock:
+            con = self._connect()
+            try:
+                row = con.execute(
+                    """
+                    SELECT * FROM uploaded_files
+                    WHERE workspace_id = ? AND (table_name = ? OR upload_id = ? OR filename = ?)
+                    LIMIT 1
+                    """,
+                    (ws_id, identifier, identifier, identifier),
+                ).fetchone()
+                return self._row_to_uploaded_file(row) if row is not None else None
+            finally:
+                con.close()
+
+    def _row_to_db_connection(self, row: sqlite3.Row) -> DbConnectionRecord:
+        return DbConnectionRecord(
+            connection_id=row["connection_id"],
+            workspace_id=row["workspace_id"],
+            bu_id=row["bu_id"],
+            name=row["name"],
+            adapter_kind=row["adapter_kind"],
+            host=row["host"],
+            port=int(row["port"]) if row["port"] is not None else None,
+            database=row["database_name"],
+            username=row["username"],
+            readonly_mode=bool(row["readonly_mode"]),
+            status=row["status"],
+            status_zh=row["status_zh"],
+            health_message_zh=row["health_message_zh"],
+            created_at=row["created_at"],
+        )
+
+    def create_db_connection(
+        self,
+        *,
+        workspace_id: str,
+        name: str,
+        adapter_kind: DbAdapterKind,
+        bu_id: BuId,
+        host: str,
+        port: int | None,
+        database: str,
+        username: str,
+        readonly_mode: bool,
+        status: DbConnectionStatus,
+        status_zh: str,
+        health_message_zh: str,
+    ) -> DbConnectionRecord:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_workspace(ws_id)
+        if not readonly_mode:
+            raise StoreValidationError(
+                "readonly_mode_required",
+                "仅允许以只读模式（readonly_mode=true）接入数据库，禁止写回源库。",
+            )
+        conn_id = f"conn_{uuid4().hex[:12]}"
+        now = utc_now_rfc3339()
+        with self._tx(immediate=True) as con:
+            con.execute(
+                """
+                INSERT INTO db_connections
+                    (connection_id, workspace_id, bu_id, name, adapter_kind, host, port,
+                     database_name, username, readonly_mode, status, status_zh,
+                     health_message_zh, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+                """,
+                (
+                    conn_id,
+                    ws_id,
+                    bu_id,
+                    name.strip(),
+                    adapter_kind,
+                    host.strip(),
+                    port,
+                    database.strip(),
+                    username.strip(),
+                    status,
+                    status_zh,
+                    health_message_zh,
+                    now,
+                ),
+            )
+            row = con.execute(
+                "SELECT * FROM db_connections WHERE workspace_id = ? AND connection_id = ?",
+                (ws_id, conn_id),
+            ).fetchone()
+            assert row is not None
+            return self._row_to_db_connection(row)
+
+    def list_db_connections(self, workspace_id: str) -> list[DbConnectionRecord]:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_workspace(ws_id)
+        with self._lock:
+            con = self._connect()
+            try:
+                rows = con.execute(
+                    """
+                    SELECT * FROM db_connections
+                    WHERE workspace_id = ?
+                    ORDER BY created_at DESC, connection_id DESC
+                    """,
+                    (ws_id,),
+                ).fetchall()
+                return [self._row_to_db_connection(r) for r in rows]
+            finally:
+                con.close()
+
+    def _row_to_kb_schema_draft(self, row: sqlite3.Row) -> KbSchemaDraftRecord:
+        fields = [KbSchemaField.model_validate(item) for item in json.loads(row["fields_json"])]
+        return KbSchemaDraftRecord(
+            draft_id=row["draft_id"],
+            workspace_id=row["workspace_id"],
+            version=int(row["version"]),
+            schema_sha256=row["schema_sha256"],
+            status=row["status"],
+            entity_name_zh=row["entity_name_zh"],
+            fields=fields,
+            compiled_json_schema=json.loads(row["compiled_json_schema_json"]),
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    def _row_to_kb_confirmation(self, row: sqlite3.Row) -> KbConfirmationRecord:
+        return KbConfirmationRecord(
+            confirmation_id=row["confirmation_id"],
+            workspace_id=row["workspace_id"],
+            draft_id=row["draft_id"],
+            actor_bu=row["actor_bu"],
+            actor_mode=row["actor_mode"],
+            decision=row["decision"],
+            signed_version=int(row["signed_version"]),
+            signed_schema_sha256=row["signed_schema_sha256"],
+            note=row["note"],
+            receipt_hmac_sha256=row["receipt_hmac_sha256"],
+            confirmed_at=row["confirmed_at"],
+        )
+
+    def _row_to_kb_entry(self, row: sqlite3.Row) -> KnowledgeBaseEntryRecord:
+        confirmers = [
+            KbConfirmationRecord.model_validate(item)
+            for item in json.loads(row["business_confirmers_json"])
+        ]
+        return KnowledgeBaseEntryRecord(
+            entry_id=row["entry_id"],
+            workspace_id=row["workspace_id"],
+            draft_id=row["draft_id"],
+            version=row["version"],
+            title_zh=row["title_zh"],
+            schema_version=int(row["schema_version"]),
+            schema_sha256=row["schema_sha256"],
+            contract_sha256=row["contract_sha256"],
+            merged_at=row["merged_at"],
+            approved_by=row["approved_by"],
+            approver_role=row["approver_role"],
+            approval_note=row["approval_note"],
+            fields_count=int(row["fields_count"]),
+            compiled_json_schema=json.loads(row["compiled_json_schema_json"]),
+            business_confirmers=confirmers,
+            audit_receipt_id=row["audit_receipt_id"],
+        )
+
+    def _ensure_draft_row_in_tx(self, con: sqlite3.Connection, ws_id: str) -> sqlite3.Row:
+        row = con.execute(
+            "SELECT * FROM kb_schema_drafts WHERE workspace_id = ?",
+            (ws_id,),
+        ).fetchone()
+        if row is not None:
+            return row
+        draft_id = f"kbs_{uuid4().hex[:12]}"
+        fields = _default_kb_schema_fields()
+        compiled, sha = _compile_kb_json_schema(ws_id, _DEFAULT_KB_ENTITY_NAME_ZH, fields)
+        now = utc_now_rfc3339()
+        con.execute(
+            """
+            INSERT INTO kb_schema_drafts
+                (draft_id, workspace_id, version, schema_sha256, status, entity_name_zh,
+                 fields_json, compiled_json_schema_json, pushed_sha256, pushed_note, pushed_at,
+                 created_at, updated_at)
+            VALUES (?, ?, 1, ?, 'draft', ?, ?, ?, NULL, '', NULL, ?, ?)
+            """,
+            (
+                draft_id,
+                ws_id,
+                sha,
+                _DEFAULT_KB_ENTITY_NAME_ZH,
+                json.dumps([f.model_dump() for f in fields], ensure_ascii=False),
+                json.dumps(compiled, ensure_ascii=False),
+                now,
+                now,
+            ),
+        )
+        created = con.execute(
+            "SELECT * FROM kb_schema_drafts WHERE workspace_id = ?",
+            (ws_id,),
+        ).fetchone()
+        assert created is not None
+        return created
+
+    def get_or_create_kb_schema_draft(self, workspace_id: str) -> KbSchemaDraftRecord:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_workspace(ws_id)
+        with self._tx(immediate=True) as con:
+            row = self._ensure_draft_row_in_tx(con, ws_id)
+            return self._row_to_kb_schema_draft(row)
+
+    def update_kb_schema_draft(
+        self,
+        *,
+        workspace_id: str,
+        entity_name_zh: str,
+        fields: list[KbSchemaField],
+    ) -> KbSchemaDraftRecord:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_workspace(ws_id)
+        seen_keys: set[str] = set()
+        for fld in fields:
+            if fld.key in seen_keys:
+                raise StoreValidationError(
+                    "duplicate_schema_field_key",
+                    f"JSON 字段键名重复：{fld.key!r}。",
+                )
+            seen_keys.add(fld.key)
+
+        compiled, new_sha = _compile_kb_json_schema(ws_id, entity_name_zh.strip(), fields)
+        now = utc_now_rfc3339()
+        with self._tx(immediate=True) as con:
+            cur = self._ensure_draft_row_in_tx(con, ws_id)
+            new_version = int(cur["version"]) + 1
+            con.execute(
+                """
+                UPDATE kb_schema_drafts
+                SET version = ?,
+                    schema_sha256 = ?,
+                    status = 'draft',
+                    entity_name_zh = ?,
+                    fields_json = ?,
+                    compiled_json_schema_json = ?,
+                    pushed_sha256 = NULL,
+                    pushed_note = '',
+                    pushed_at = NULL,
+                    updated_at = ?
+                WHERE workspace_id = ? AND draft_id = ?
+                """,
+                (
+                    new_version,
+                    new_sha,
+                    entity_name_zh.strip(),
+                    json.dumps([f.model_dump() for f in fields], ensure_ascii=False),
+                    json.dumps(compiled, ensure_ascii=False),
+                    now,
+                    ws_id,
+                    cur["draft_id"],
+                ),
+            )
+            updated = con.execute(
+                "SELECT * FROM kb_schema_drafts WHERE workspace_id = ? AND draft_id = ?",
+                (ws_id, cur["draft_id"]),
+            ).fetchone()
+            assert updated is not None
+            return self._row_to_kb_schema_draft(updated)
+
+    def push_kb_schema_for_review(
+        self,
+        *,
+        workspace_id: str,
+        schema_sha256: str,
+        note: str = "",
+    ) -> KbSchemaDraftRecord:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_workspace(ws_id)
+        now = utc_now_rfc3339()
+        with self._tx(immediate=True) as con:
+            cur = self._ensure_draft_row_in_tx(con, ws_id)
+            if cur["schema_sha256"] != schema_sha256:
+                raise StoreConflictError(
+                    "kb_schema_hash_mismatch",
+                    f"提交的 JSON 结构哈希与当前草案不一致（当前为 {cur['schema_sha256'][:12]}…），请刷新后重试。",
+                )
+            draft = self._row_to_kb_schema_draft(cur)
+            if not any(f.selected for f in draft.fields):
+                raise StoreValidationError(
+                    "kb_schema_no_selected_fields",
+                    "请至少勾选 1 个业务字段后再推送业务确认。",
+                )
+            if cur["status"] in ("business_confirmed", "merged") and cur["pushed_sha256"] == schema_sha256:
+                return draft
+            con.execute(
+                """
+                UPDATE kb_schema_drafts
+                SET status = 'in_review',
+                    pushed_sha256 = ?,
+                    pushed_note = ?,
+                    pushed_at = ?,
+                    updated_at = ?
+                WHERE workspace_id = ? AND draft_id = ?
+                """,
+                (schema_sha256, note.strip(), now, now, ws_id, cur["draft_id"]),
+            )
+            updated = con.execute(
+                "SELECT * FROM kb_schema_drafts WHERE workspace_id = ? AND draft_id = ?",
+                (ws_id, cur["draft_id"]),
+            ).fetchone()
+            assert updated is not None
+            return self._row_to_kb_schema_draft(updated)
+
+    def _build_business_review_state_in_tx(
+        self, con: sqlite3.Connection, ws_id: str, draft_row: sqlite3.Row
+    ) -> KbBusinessReviewState:
+        draft_id = draft_row["draft_id"]
+        cur_version = int(draft_row["version"])
+        cur_sha = draft_row["schema_sha256"]
+        rows = con.execute(
+            """
+            SELECT * FROM kb_confirmations
+            WHERE workspace_id = ? AND draft_id = ? AND signed_version = ? AND signed_schema_sha256 = ?
+            ORDER BY confirmed_at ASC
+            """,
+            (ws_id, draft_id, cur_version, cur_sha),
+        ).fetchall()
+        confirmations = [self._row_to_kb_confirmation(r) for r in rows]
+        approved_bus = {c.actor_bu for c in confirmations if c.decision == "approved"}
+        pushed = bool(
+            draft_row["pushed_sha256"] == cur_sha
+            and draft_row["status"] in ("in_review", "business_confirmed", "merged")
+        )
+        return KbBusinessReviewState(
+            pushed=pushed,
+            pushed_sha256=draft_row["pushed_sha256"] if pushed else None,
+            pushed_note=draft_row["pushed_note"] if pushed else "",
+            pushed_at=draft_row["pushed_at"] if pushed else None,
+            fin_confirmed=("fin_bu" in approved_bus and pushed),
+            ecom_confirmed=("ecom_bu" in approved_bus and pushed),
+            confirmations=confirmations,
+        )
+
+    def confirm_kb_schema_business(
+        self,
+        *,
+        workspace_id: str,
+        actor_bu: OperatingBuId,
+        decision: KbConfirmDecision,
+        version: int,
+        schema_sha256: str,
+        note: str = "",
+    ) -> KbBusinessConfirmResponse:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_workspace(ws_id)
+        now = utc_now_rfc3339()
+
+        with self._tx(immediate=True) as con:
+            cur = self._ensure_draft_row_in_tx(con, ws_id)
+            draft_id = cur["draft_id"]
+            cur_version = int(cur["version"])
+            cur_sha = cur["schema_sha256"]
+            cur_status = cur["status"]
+
+            if cur_status == "draft" or cur["pushed_sha256"] != cur_sha:
+                raise StoreConflictError(
+                    "kb_review_not_pushed",
+                    "请先在第 4 步点击「保存并推送给业务确认」，锁定 JSON 结构哈希后再进行部门签字。",
+                )
+            if version != cur_version:
+                raise StoreConflictError(
+                    "kb_schema_version_conflict",
+                    f"版本冲突：预期版本 v{cur_version}，收到 v{version}，请刷新后再确认。",
+                )
+            if schema_sha256 != cur_sha:
+                raise StoreConflictError(
+                    "kb_schema_hash_mismatch",
+                    f"JSON 结构哈希不匹配（当前锁定 {cur_sha[:12]}…），无法签字。",
+                )
+
+            existing = con.execute(
+                """
+                SELECT * FROM kb_confirmations
+                WHERE workspace_id = ? AND draft_id = ? AND actor_bu = ?
+                  AND signed_version = ? AND signed_schema_sha256 = ?
+                """,
+                (ws_id, draft_id, actor_bu, cur_version, cur_sha),
+            ).fetchone()
+            if existing is not None:
+                existing_rec = self._row_to_kb_confirmation(existing)
+                if existing_rec.decision == decision:
+                    draft_obj = self._row_to_kb_schema_draft(cur)
+                    review_state = self._build_business_review_state_in_tx(con, ws_id, cur)
+                    return KbBusinessConfirmResponse(
+                        confirmation=existing_rec,
+                        schema_draft=draft_obj,
+                        business_review=review_state,
+                        final_approval_unlocked=(draft_obj.status in ("business_confirmed", "merged")),
+                        idempotent_replay=True,
+                    )
+                raise StoreConflictError(
+                    "kb_confirmation_already_recorded",
+                    f"{actor_bu} 已对 v{cur_version} 记录了 {existing_rec.decision} 决定，不可覆盖。",
+                )
+
+            if cur_status == "merged":
+                raise StoreConflictError(
+                    "kb_already_merged",
+                    "当前版本已正式终审入库，如需变更请先在第 4 步编辑生成新版本。",
+                )
+
+            conf_id = f"kbc_{actor_bu}_{uuid4().hex[:10]}"
+            receipt_hmac = self._compute_kb_confirm_hmac(
+                workspace_id=ws_id,
+                draft_id=draft_id,
+                actor_bu=actor_bu,
+                decision=decision,
+                version=cur_version,
+                schema_sha256=cur_sha,
+                confirmed_at=now,
+            )
+            con.execute(
+                """
+                INSERT INTO kb_confirmations
+                    (confirmation_id, workspace_id, draft_id, actor_bu, actor_mode, decision,
+                     signed_version, signed_schema_sha256, note, receipt_hmac_sha256, confirmed_at)
+                VALUES (?, ?, ?, ?, 'local-simulated-bu-actor', ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    conf_id,
+                    ws_id,
+                    draft_id,
+                    actor_bu,
+                    decision,
+                    cur_version,
+                    cur_sha,
+                    note.strip(),
+                    receipt_hmac,
+                    now,
+                ),
+            )
+
+            if decision == "rejected":
+                con.execute(
+                    """
+                    UPDATE kb_schema_drafts
+                    SET status = 'draft', pushed_sha256 = NULL, pushed_note = '', pushed_at = NULL, updated_at = ?
+                    WHERE workspace_id = ? AND draft_id = ?
+                    """,
+                    (now, ws_id, draft_id),
+                )
+            else:
+                approved_rows = con.execute(
+                    """
+                    SELECT DISTINCT actor_bu FROM kb_confirmations
+                    WHERE workspace_id = ? AND draft_id = ?
+                      AND signed_version = ? AND signed_schema_sha256 = ?
+                      AND decision = 'approved'
+                    """,
+                    (ws_id, draft_id, cur_version, cur_sha),
+                ).fetchall()
+                approved_bus = {r["actor_bu"] for r in approved_rows}
+                if {"fin_bu", "ecom_bu"}.issubset(approved_bus):
+                    con.execute(
+                        """
+                        UPDATE kb_schema_drafts
+                        SET status = 'business_confirmed', updated_at = ?
+                        WHERE workspace_id = ? AND draft_id = ?
+                        """,
+                        (now, ws_id, draft_id),
+                    )
+
+            updated_row = con.execute(
+                "SELECT * FROM kb_schema_drafts WHERE workspace_id = ? AND draft_id = ?",
+                (ws_id, draft_id),
+            ).fetchone()
+            conf_row = con.execute(
+                "SELECT * FROM kb_confirmations WHERE workspace_id = ? AND confirmation_id = ?",
+                (ws_id, conf_id),
+            ).fetchone()
+            assert updated_row is not None and conf_row is not None
+            draft_obj = self._row_to_kb_schema_draft(updated_row)
+            review_state = self._build_business_review_state_in_tx(con, ws_id, updated_row)
+            return KbBusinessConfirmResponse(
+                confirmation=self._row_to_kb_confirmation(conf_row),
+                schema_draft=draft_obj,
+                business_review=review_state,
+                final_approval_unlocked=(draft_obj.status == "business_confirmed"),
+                idempotent_replay=False,
+            )
+
+    def final_approve_kb_merge(
+        self,
+        *,
+        workspace_id: str,
+        actor_role: str,
+        approver_name: str,
+        version: int,
+        schema_sha256: str,
+        note: str = "",
+    ) -> KbFinalApproveResponse:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_workspace(ws_id)
+        if actor_role != "kb_admin":
+            raise StoreValidationError(
+                "kb_admin_privilege_required",
+                "需要高权限知识库管理员角色 (kb_admin) 才能执行正式入库终审。",
+            )
+        now = utc_now_rfc3339()
+
+        with self._tx(immediate=True) as con:
+            cur = self._ensure_draft_row_in_tx(con, ws_id)
+            draft_id = cur["draft_id"]
+            cur_version = int(cur["version"])
+            cur_sha = cur["schema_sha256"]
+            cur_status = cur["status"]
+
+            # Idempotent replay if this exact (version, schema_sha256) was already merged
+            existing_entry = con.execute(
+                """
+                SELECT * FROM knowledge_base_entries
+                WHERE workspace_id = ? AND draft_id = ? AND schema_version = ? AND schema_sha256 = ?
+                ORDER BY merged_at DESC
+                LIMIT 1
+                """,
+                (ws_id, draft_id, version, schema_sha256),
+            ).fetchone()
+            if existing_entry is not None and cur_status == "merged":
+                entry_obj = self._row_to_kb_entry(existing_entry)
+                rcpt_row = con.execute(
+                    "SELECT * FROM policy_audit_receipts WHERE receipt_id = ?",
+                    (entry_obj.audit_receipt_id,),
+                ).fetchone()
+                assert rcpt_row is not None
+                audit_obj = PolicyAuditReceipt(
+                    receipt_id=rcpt_row["receipt_id"],
+                    workspace_id=rcpt_row["workspace_id"],
+                    bu_id=rcpt_row["bu_id"],
+                    actor_role=rcpt_row["actor_role"],
+                    tool_name=rcpt_row["tool_name"],
+                    target_resource=rcpt_row["target_resource"],
+                    requested_tier=rcpt_row["requested_tier"],
+                    decision=rcpt_row["decision"],
+                    reason_code=rcpt_row["reason_code"],
+                    detail=rcpt_row["detail"],
+                    dataset_sha256=rcpt_row["dataset_sha256"],
+                    created_at=rcpt_row["created_at"],
+                )
+                return KbFinalApproveResponse(
+                    entry=entry_obj,
+                    schema_draft=self._row_to_kb_schema_draft(cur),
+                    audit_receipt=audit_obj,
+                    idempotent_replay=True,
+                )
+
+            if version != cur_version:
+                raise StoreConflictError(
+                    "kb_schema_version_conflict",
+                    f"终审版本冲突：当前草案版本为 v{cur_version}，收到 v{version}。",
+                )
+            if schema_sha256 != cur_sha:
+                raise StoreConflictError(
+                    "kb_schema_hash_mismatch",
+                    f"终审结构哈希不匹配：当前锁定为 {cur_sha[:12]}…，拒绝入库。",
+                )
+            if cur_status != "business_confirmed":
+                raise StoreConflictError(
+                    "kb_business_confirmation_incomplete",
+                    "双部门业务确认尚未全部完成（必须同时获得财务部与电商部对当前哈希的确认），终审闸门已自动拦截。",
+                )
+
+            conf_rows = con.execute(
+                """
+                SELECT * FROM kb_confirmations
+                WHERE workspace_id = ? AND draft_id = ?
+                  AND signed_version = ? AND signed_schema_sha256 = ?
+                  AND decision = 'approved'
+                ORDER BY confirmed_at ASC
+                """,
+                (ws_id, draft_id, cur_version, cur_sha),
+            ).fetchall()
+            confirmers = [self._row_to_kb_confirmation(r) for r in conf_rows]
+            confirmed_bus = {c.actor_bu for c in confirmers}
+            if not {"fin_bu", "ecom_bu"}.issubset(confirmed_bus):
+                raise StoreConflictError(
+                    "kb_business_confirmation_incomplete",
+                    "缺少财务部或电商部对当前版本的有效确认回执，终审已拒绝。",
+                )
+
+            existing_cnt_row = con.execute(
+                "SELECT COUNT(*) AS cnt FROM knowledge_base_entries WHERE workspace_id = ?",
+                (ws_id,),
+            ).fetchone()
+            minor_idx = int(existing_cnt_row["cnt"]) if existing_cnt_row is not None else 0
+            semver = f"v1.{minor_idx}.0"
+            entry_id = f"kbe_{uuid4().hex[:12]}"
+
+            contract_rows = con.execute(
+                """
+                SELECT payload_sha256 FROM semantic_contracts
+                WHERE workspace_id = ?
+                ORDER BY published_at DESC, contract_id DESC
+                """,
+                (ws_id,),
+            ).fetchall()
+            contract_sha: str | None = None
+            if len(contract_rows) == 1:
+                contract_sha = str(contract_rows[0]["payload_sha256"])
+            elif len(contract_rows) > 1:
+                contract_sha = canonical_sha256([str(r["payload_sha256"]) for r in contract_rows])
+
+            draft_obj = self._row_to_kb_schema_draft(cur)
+            selected_count = sum(1 for f in draft_obj.fields if f.selected)
+            audit_receipt = PolicyAuditReceipt(
+                receipt_id=f"aud_{uuid4().hex[:14]}",
+                workspace_id=ws_id,
+                bu_id="federation_mediator",
+                actor_role="kb_admin",
+                tool_name="kb_final_approve",
+                target_resource=f"kb_entry:{entry_id}",
+                requested_tier="SHARED_CONTRACT",
+                decision="allow",
+                reason_code="kb_final_merge_approved",
+                detail=(
+                    f"高权限终审通过：{approver_name.strip()} 核验财务+电商双边确认后，"
+                    f"正式合入企业知识库 {semver}（schema_sha256={cur_sha[:12]}…，字段数={selected_count}）。"
+                ),
+                dataset_sha256=cur_sha,
+                created_at=now,
+            )
+            con.execute(
+                """
+                INSERT INTO policy_audit_receipts
+                    (receipt_id, workspace_id, bu_id, actor_role, tool_name, target_resource,
+                     requested_tier, decision, reason_code, detail, dataset_sha256, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    audit_receipt.receipt_id,
+                    audit_receipt.workspace_id,
+                    audit_receipt.bu_id,
+                    audit_receipt.actor_role,
+                    audit_receipt.tool_name,
+                    audit_receipt.target_resource,
+                    audit_receipt.requested_tier,
+                    audit_receipt.decision,
+                    audit_receipt.reason_code,
+                    audit_receipt.detail,
+                    audit_receipt.dataset_sha256,
+                    audit_receipt.created_at,
+                ),
+            )
+            con.execute(
+                """
+                INSERT INTO knowledge_base_entries
+                    (entry_id, workspace_id, draft_id, version, title_zh, schema_version,
+                     schema_sha256, contract_sha256, compiled_json_schema_json, fields_count,
+                     business_confirmers_json, approved_by, approver_role, approval_note,
+                     audit_receipt_id, merged_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'kb_admin', ?, ?, ?)
+                """,
+                (
+                    entry_id,
+                    ws_id,
+                    draft_id,
+                    semver,
+                    draft_obj.entity_name_zh,
+                    cur_version,
+                    cur_sha,
+                    contract_sha,
+                    cur["compiled_json_schema_json"],
+                    selected_count,
+                    json.dumps([c.model_dump() for c in confirmers], ensure_ascii=False),
+                    approver_name.strip(),
+                    note.strip(),
+                    audit_receipt.receipt_id,
+                    now,
+                ),
+            )
+            con.execute(
+                """
+                UPDATE kb_schema_drafts
+                SET status = 'merged', updated_at = ?
+                WHERE workspace_id = ? AND draft_id = ?
+                """,
+                (now, ws_id, draft_id),
+            )
+            entry_row = con.execute(
+                "SELECT * FROM knowledge_base_entries WHERE workspace_id = ? AND entry_id = ?",
+                (ws_id, entry_id),
+            ).fetchone()
+            updated_draft = con.execute(
+                "SELECT * FROM kb_schema_drafts WHERE workspace_id = ? AND draft_id = ?",
+                (ws_id, draft_id),
+            ).fetchone()
+            assert entry_row is not None and updated_draft is not None
+            return KbFinalApproveResponse(
+                entry=self._row_to_kb_entry(entry_row),
+                schema_draft=self._row_to_kb_schema_draft(updated_draft),
+                audit_receipt=audit_receipt,
+                idempotent_replay=False,
+            )
+
+    def list_kb_entries(self, workspace_id: str) -> list[KnowledgeBaseEntryRecord]:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_workspace(ws_id)
+        with self._lock:
+            con = self._connect()
+            try:
+                rows = con.execute(
+                    """
+                    SELECT * FROM knowledge_base_entries
+                    WHERE workspace_id = ?
+                    ORDER BY merged_at DESC, rowid DESC
+                    """,
+                    (ws_id,),
+                ).fetchall()
+                return [self._row_to_kb_entry(r) for r in rows]
+            finally:
+                con.close()
+
+    def get_kb_pipeline_state(self, workspace_id: str) -> KbPipelineResponse:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        ws = self.get_workspace(ws_id)
+        with self._tx(immediate=True) as con:
+            draft_row = self._ensure_draft_row_in_tx(con, ws_id)
+            draft = self._row_to_kb_schema_draft(draft_row)
+            review_state = self._build_business_review_state_in_tx(con, ws_id, draft_row)
+
+            upload_rows = con.execute(
+                "SELECT * FROM uploaded_files WHERE workspace_id = ? ORDER BY created_at DESC",
+                (ws_id,),
+            ).fetchall()
+            uploads = [self._row_to_uploaded_file(r) for r in upload_rows]
+
+            conn_rows = con.execute(
+                "SELECT * FROM db_connections WHERE workspace_id = ? ORDER BY created_at DESC",
+                (ws_id,),
+            ).fetchall()
+            connections = [self._row_to_db_connection(r) for r in conn_rows]
+
+            entry_rows = con.execute(
+                "SELECT * FROM knowledge_base_entries WHERE workspace_id = ? ORDER BY merged_at DESC, rowid DESC",
+                (ws_id,),
+            ).fetchall()
+            entries = [self._row_to_kb_entry(r) for r in entry_rows]
+
+            preview_cnt_row = con.execute(
+                """
+                SELECT COUNT(*) AS cnt FROM policy_audit_receipts
+                WHERE workspace_id = ? AND tool_name = 'kb_preview_source_sample'
+                """,
+                (ws_id,),
+            ).fetchone()
+            preview_done = bool(preview_cnt_row and int(preview_cnt_row["cnt"]) > 0)
+
+        bu_map = {b.bu_id: b for b in ws.business_units}
+        ecom_silver = bool(bu_map.get("ecom_bu") and bu_map["ecom_bu"].silver_compiled)
+        fin_silver = bool(bu_map.get("fin_bu") and bu_map["fin_bu"].silver_compiled)
+        silver_count = int(ecom_silver) + int(fin_silver)
+        silver_ready = ecom_silver and fin_silver
+
+        ingest_done = bool(ws.seeded or uploads or connections)
+        step2_done = bool(preview_done or silver_count > 0)
+        selected_fields = sum(1 for f in draft.fields if f.selected)
+        latest_entry = entries[0] if entries else None
+
+        step1_status = "done" if ingest_done else "active"
+        step2_status = "done" if step2_done else ("active" if ingest_done else "waiting")
+        step3_status = (
+            "done"
+            if silver_ready
+            else ("active" if ingest_done and (step2_done or silver_count > 0) else "waiting")
+        )
+        step4_status = (
+            "done"
+            if draft.status in ("in_review", "business_confirmed", "merged")
+            else ("active" if silver_ready or draft.version > 1 else "waiting")
+        )
+        if draft.status in ("business_confirmed", "merged"):
+            step5_status = "done"
+        elif draft.status == "in_review":
+            step5_status = "active"
+        else:
+            step5_status = "waiting"
+
+        if draft.status == "merged" and latest_entry is not None:
+            step6_status = "done"
+        elif draft.status == "business_confirmed":
+            step6_status = "active"
+        else:
+            step6_status = "locked"
+
+        if review_state.fin_confirmed and review_state.ecom_confirmed:
+            step5_summary = "财务部与电商部已完成双边统一口径签字（2/2）"
+        elif review_state.fin_confirmed:
+            step5_summary = "1/2 已确认 · 财务部已签，等待电商部业务确认"
+        elif review_state.ecom_confirmed:
+            step5_summary = "1/2 已确认 · 电商部已签，等待财务部口径确认"
+        elif review_state.pushed:
+            step5_summary = "已推送至同工作区确认单，等待财务部与电商部双边签字（0/2）"
+        else:
+            step5_summary = "待第 4 步锁定 JSON 字段结构后推送业务双边确认"
+
+        if latest_entry is not None and draft.status == "merged":
+            step6_summary = f"已正式入库 {latest_entry.version} · 终审人：{latest_entry.approved_by}"
+        elif draft.status == "business_confirmed":
+            step6_summary = "双边业务确认已达标，等待高权限管理员终审正式合入知识库"
+        else:
+            step6_summary = "需先完成双部门业务统一口径确认后解锁高权限终审闸门"
+
+        steps = [
+            KbPipelineStepRecord(
+                step_id="1_ingest",
+                index=1,
+                title_zh="接入与上传",
+                status=step1_status,  # type: ignore[arg-type]
+                summary_zh=(
+                    f"已接入 {ws.table_count} 张演示表（{ws.total_rows:,} 行）、"
+                    f"{len(uploads)} 份上传文件、{len(connections)} 个只读数据库"
+                ),
+            ),
+            KbPipelineStepRecord(
+                step_id="2_preview",
+                index=2,
+                title_zh="原库预览",
+                status=step2_status,  # type: ignore[arg-type]
+                summary_zh=(
+                    "已完成受权限网关保护的原库真实样本与脏数据排查"
+                    if step2_done
+                    else "支持切换部门视角预览前 10 行真实数据并高亮脏字段与 403 边界"
+                ),
+            ),
+            KbPipelineStepRecord(
+                step_id="3_cleanse",
+                index=3,
+                title_zh="清洗重处理",
+                status=step3_status,  # type: ignore[arg-type]
+                summary_zh=(
+                    "电商部与财务部只读清洗视图均已就绪（源库零写入）"
+                    if silver_ready
+                    else f"只读清洗进度：{silver_count}/2 个部门已编译标准视图"
+                ),
+            ),
+            KbPipelineStepRecord(
+                step_id="4_schema",
+                index=4,
+                title_zh="JSON设计",
+                status=step4_status,  # type: ignore[arg-type]
+                summary_zh=f"v{draft.version} · 已选 {selected_fields}/{len(draft.fields)} 个核心字段 · 指纹 {draft.schema_sha256[:10]}…",
+            ),
+            KbPipelineStepRecord(
+                step_id="5_business_confirm",
+                index=5,
+                title_zh="业务确认",
+                status=step5_status,  # type: ignore[arg-type]
+                summary_zh=step5_summary,
+            ),
+            KbPipelineStepRecord(
+                step_id="6_final_approve",
+                index=6,
+                title_zh="终审入库",
+                status=step6_status,  # type: ignore[arg-type]
+                summary_zh=step6_summary,
+            ),
+        ]
+
+        final_approval = KbFinalApprovalState(
+            unlocked=(draft.status == "business_confirmed"),
+            approved=(draft.status == "merged" and latest_entry is not None),
+            approved_by=latest_entry.approved_by if latest_entry is not None else None,
+            approved_at=latest_entry.merged_at if latest_entry is not None else None,
+            approved_sha256=latest_entry.schema_sha256 if latest_entry is not None else None,
+            entry_id=latest_entry.entry_id if latest_entry is not None else None,
+            silver_ready=silver_ready,
+            schema_locked=review_state.pushed,
+            business_confirmed=(draft.status in ("business_confirmed", "merged")),
+        )
+
+        return KbPipelineResponse(
+            workspace_id=ws_id,
+            steps=steps,
+            uploads=uploads,
+            connections=connections,
+            schema_draft=draft,
+            business_review=review_state,
+            final_approval=final_approval,
+            kb_entries=entries,
+        )
+
+    # -----------------------------------------------------------------------
+    # Read-Only Preview Fetchers (MUST ONLY BE CALLED AFTER PEP AUTHORIZATION)
+    # -----------------------------------------------------------------------
+
+    def read_uploaded_file_preview(
+        self,
+        workspace_id: str,
+        upload: UploadedFileRecord,
+        *,
+        limit: int = 10,
+    ) -> tuple[int, list[PreviewColumnMeta], list[dict[str, Any]], list[DirtyCellHighlight]]:
+        bounded = max(1, min(limit, 20))
+        file_path = (self.data_dir / upload.relative_path).resolve()
+        uploads_dir = self.workspace_uploads_dir(workspace_id).resolve()
+        if uploads_dir not in file_path.parents or not file_path.is_file():
+            raise StoreNotFoundError(
+                "uploaded_file_missing",
+                f"上传文件 {upload.filename!r} 在工作区目录中不存在。",
+            )
+        total_rows, cols, rows = _read_uploaded_preview_rows(file_path, upload.kind, bounded)
+        return total_rows, cols, rows, []
+
+    def read_raw_source_preview_rows(
+        self,
+        workspace_id: str,
+        table_name: str,
+        *,
+        limit: int = 10,
+    ) -> tuple[int, list[PreviewColumnMeta], list[dict[str, Any]], list[DirtyCellHighlight]]:
+        bounded = max(1, min(limit, 20))
+        ws = self.get_workspace(workspace_id)
+        if not ws.seeded or not ws.dataset_dir:
+            raise StoreConflictError(
+                "workspace_not_seeded",
+                "工作区尚未加载演示数据集，请先在第 1 步加载演示案例库。",
+            )
+        src = self.get_source_table(workspace_id, table_name)
+        if src is None or src.get("is_upload"):
+            raise StoreNotFoundError("source_not_found", f"未找到数据表 {table_name!r}。")
+
+        dataset_root = Path(ws.dataset_dir).resolve()
+        file_path = (dataset_root / str(src["relative_path"])).resolve()
+        if dataset_root not in file_path.parents or not file_path.is_file():
+            raise StoreNotFoundError("source_file_missing", f"数据表 {table_name!r} 物理文件缺失。")
+
+        escaped_path = str(file_path).replace("'", "''")
+        fmt = str(src["format"])
+        reader_expr = (
+            f"read_parquet('{escaped_path}')"
+            if fmt == "parquet"
+            else f"read_csv_auto('{escaped_path}', all_varchar=true)"
+        )
+
+        sensitive_cols = set(DEFAULT_PII_OR_SECRET_COLUMNS) | set(src.get("pii_columns", []))
+        con = duckdb.connect(":memory:")
+        try:
+            desc_rows = con.execute(f"DESCRIBE SELECT * FROM {reader_expr}").fetchall()
+            col_names = [str(r[0]) for r in desc_rows]
+            col_types = {str(r[0]): str(r[1]) for r in desc_rows}
+            total_row = con.execute(f"SELECT COUNT(*) FROM {reader_expr}").fetchone()
+            total_rows = int(total_row[0]) if total_row else int(src["row_count"])
+
+            # Representative real dirty-data sampling (strictly real rows from Zone 0 file)
+            if table_name == "ods_ch_order_events_raw":
+                sample_sql = f"""
+                    SELECT * FROM (
+                        (SELECT * FROM {reader_expr} WHERE raw_status = '1' AND EXTRACT(HOUR FROM event_ts_utc) >= 16 LIMIT 3)
+                        UNION ALL
+                        (SELECT * FROM {reader_expr} WHERE raw_status = 'QA_STRESS' LIMIT 2)
+                        UNION ALL
+                        (SELECT * FROM {reader_expr} WHERE raw_status = 'CANCEL_AFTER_SHIP' LIMIT 2)
+                        UNION ALL
+                        (SELECT * FROM {reader_expr} WHERE is_deleted = TRUE LIMIT 2)
+                        UNION ALL
+                        (SELECT * FROM {reader_expr} LIMIT {bounded})
+                    ) LIMIT {bounded}
+                """
+            elif table_name == "fin_accrued_mktg_ledger":
+                sample_sql = f"""
+                    SELECT * FROM (
+                        (SELECT * FROM {reader_expr} WHERE raw_amount_text LIKE '%¥%' OR raw_amount_text LIKE '%万%' LIMIT 5)
+                        UNION ALL
+                        (SELECT * FROM {reader_expr} WHERE entry_type IN ('ACCRUAL', 'REVERSAL') LIMIT 3)
+                        UNION ALL
+                        (SELECT * FROM {reader_expr} LIMIT {bounded})
+                    ) LIMIT {bounded}
+                """
+            elif table_name == "ods_erp_returns_clawbacks_raw":
+                sample_sql = f"""
+                    SELECT * FROM (
+                        (SELECT * FROM {reader_expr} WHERE webhook_retry_seq > 1 LIMIT 4)
+                        UNION ALL
+                        (SELECT * FROM {reader_expr} LIMIT {bounded})
+                    ) LIMIT {bounded}
+                """
+            elif table_name == "ods_ad_spend_daily_raw":
+                sample_sql = f"""
+                    SELECT * FROM (
+                        (SELECT * FROM {reader_expr} WHERE campaign_id LIKE '%ORPHAN%' LIMIT 4)
+                        UNION ALL
+                        (SELECT * FROM {reader_expr} LIMIT {bounded})
+                    ) LIMIT {bounded}
+                """
+            else:
+                sample_sql = f"SELECT * FROM {reader_expr} LIMIT {bounded}"
+
+            fetched = con.execute(sample_sql).fetchall()
+        finally:
+            con.close()
+
+        columns = [
+            PreviewColumnMeta(
+                name=cname,
+                dtype=col_types.get(cname, "VARCHAR"),
+                sensitive_stripped=(cname in sensitive_cols),
+            )
+            for cname in col_names
+        ]
+        rows: list[dict[str, Any]] = []
+        for tup in fetched:
+            row_dict: dict[str, Any] = {}
+            for cname, raw_val in zip(col_names, tup):
+                if cname in sensitive_cols:
+                    row_dict[cname] = _mask_sensitive_value(cname, raw_val)
+                else:
+                    row_dict[cname] = _json_safe_value(raw_val)
+            rows.append(row_dict)
+
+        highlights = _detect_dirty_highlights(table_name, rows, sensitive_cols)
+        return total_rows, columns, rows, highlights
+
+    def read_silver_view_preview_rows(
+        self,
+        workspace_id: str,
+        table_name: str,
+        actor_bu: BuId,
+        *,
+        limit: int = 10,
+    ) -> tuple[str, int, list[PreviewColumnMeta], list[dict[str, Any]]]:
+        bounded = max(1, min(limit, 20))
+        ws = self.get_workspace(workspace_id)
+        analytics_db = self.workspace_analytics_db(workspace_id)
+        if not analytics_db.is_file():
+            raise StoreConflictError(
+                "silver_views_not_compiled",
+                "清洗标准视图尚未编译，请先在第 3 步执行物理清洗并编译只读视图。",
+            )
+
+        # Resolve target Silver SQL query strictly via allowlist (zero arbitrary SQL!)
+        bu_map = {b.bu_id: b for b in ws.business_units}
+        ecom_ready = bool(bu_map.get("ecom_bu") and bu_map["ecom_bu"].silver_compiled)
+        fin_ready = bool(bu_map.get("fin_bu") and bu_map["fin_bu"].silver_compiled)
+
+        target_view: str
+        count_sql: str
+        select_sql: str
+        params: list[Any] = []
+
+        direct_views: dict[str, tuple[str, bool, str]] = {
+            "silver_ecom.entity": ("ecom_bu", False, "SELECT * FROM silver_ecom.entity"),
+            "silver_ecom.ledger_entry": ("ecom_bu", False, "SELECT * FROM silver_ecom.ledger_entry WHERE row_count >= 10"),
+            "silver_ecom.policy_rule": ("ecom_bu", False, "SELECT * FROM silver_ecom.policy_rule"),
+            "silver_ecom.evidence_anchor": ("ecom_bu", False, "SELECT * FROM silver_ecom.evidence_anchor WHERE row_count >= 10"),
+            "silver_ecom.quarantine_events": ("ecom_bu", True, "SELECT * FROM silver_ecom.quarantine_events"),
+            "silver_ecom.event_fact": ("ecom_bu", True, "SELECT * FROM silver_ecom.event_fact"),
+            "silver_fin.entity": ("fin_bu", False, "SELECT * FROM silver_fin.entity"),
+            "silver_fin.ledger_entry": ("fin_bu", False, "SELECT * FROM silver_fin.ledger_entry WHERE row_count >= 10"),
+            "silver_fin.policy_rule": ("fin_bu", False, "SELECT * FROM silver_fin.policy_rule"),
+            "silver_fin.evidence_anchor": ("fin_bu", False, "SELECT * FROM silver_fin.evidence_anchor WHERE row_count >= 10"),
+            "silver_fin.quarantine_events": ("fin_bu", True, "SELECT * FROM silver_fin.quarantine_events"),
+            "silver_fin.event_fact": ("fin_bu", True, "SELECT * FROM silver_fin.event_fact"),
+        }
+
+        if table_name in direct_views:
+            req_bu, owner_only, base_sql = direct_views[table_name]
+            if req_bu == "ecom_bu" and not ecom_ready:
+                raise StoreConflictError(
+                    "silver_views_not_compiled",
+                    "电商部清洗视图尚未编译，请先在第 3 步完成电商部只读清洗。",
+                )
+            if req_bu == "fin_bu" and not fin_ready:
+                raise StoreConflictError(
+                    "silver_views_not_compiled",
+                    "财务部清洗视图尚未编译，请先在第 3 步完成财务部只读清洗。",
+                )
+            if owner_only and actor_bu != req_bu:
+                # Cross-BU callers automatically receive k-anonymous ledger aggregates instead of event-level rows!
+                agg_view = "silver_ecom.ledger_entry" if req_bu == "ecom_bu" else "silver_fin.ledger_entry"
+                target_view = agg_view
+                base_sql = f"SELECT * FROM {agg_view} WHERE row_count >= 10 ORDER BY fiscal_month DESC, channel_id ASC"
+            else:
+                target_view = table_name
+            count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
+            select_sql = f"{base_sql} LIMIT {bounded}"
+        elif table_name == "ods_ch_order_events_raw":
+            if not ecom_ready:
+                raise StoreConflictError("silver_views_not_compiled", "电商部清洗视图尚未编译，请先在第 3 步执行物理清洗。")
+            if actor_bu == "ecom_bu":
+                target_view = "silver_ecom.event_fact"
+                base_sql = "SELECT * FROM silver_ecom.event_fact WHERE event_type = 'ORDER' ORDER BY fiscal_month DESC"
+            else:
+                target_view = "silver_ecom.ledger_entry"
+                base_sql = (
+                    "SELECT * FROM silver_ecom.ledger_entry "
+                    "WHERE source_table = 'ods_ch_order_events_raw' AND row_count >= 10 "
+                    "ORDER BY fiscal_month DESC, channel_id ASC"
+                )
+            count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
+            select_sql = f"{base_sql} LIMIT {bounded}"
+        elif table_name == "ods_erp_returns_clawbacks_raw":
+            if not ecom_ready:
+                raise StoreConflictError("silver_views_not_compiled", "电商部清洗视图尚未编译，请先在第 3 步执行物理清洗。")
+            if actor_bu == "ecom_bu":
+                target_view = "silver_ecom.event_fact"
+                base_sql = "SELECT * FROM silver_ecom.event_fact WHERE event_type = 'RETURN' ORDER BY fiscal_month DESC"
+            else:
+                target_view = "silver_ecom.ledger_entry"
+                base_sql = (
+                    "SELECT * FROM silver_ecom.ledger_entry "
+                    "WHERE source_table = 'ods_erp_returns_clawbacks_raw' AND row_count >= 10 "
+                    "ORDER BY fiscal_month DESC, channel_id ASC"
+                )
+            count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
+            select_sql = f"{base_sql} LIMIT {bounded}"
+        elif table_name == "ods_ad_spend_daily_raw":
+            if not ecom_ready:
+                raise StoreConflictError("silver_views_not_compiled", "电商部清洗视图尚未编译，请先在第 3 步执行物理清洗。")
+            if actor_bu == "ecom_bu":
+                target_view = "silver_ecom.event_fact"
+                base_sql = "SELECT * FROM silver_ecom.event_fact WHERE event_type = 'AD_SPEND' ORDER BY fiscal_month DESC"
+            else:
+                target_view = "silver_ecom.ledger_entry"
+                base_sql = (
+                    "SELECT * FROM silver_ecom.ledger_entry "
+                    "WHERE source_table = 'ods_ad_spend_daily_raw' AND row_count >= 10 "
+                    "ORDER BY fiscal_month DESC, channel_id ASC"
+                )
+            count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
+            select_sql = f"{base_sql} LIMIT {bounded}"
+        elif table_name == "ods_wms_logistics_cost_raw":
+            if not ecom_ready:
+                raise StoreConflictError("silver_views_not_compiled", "电商部清洗视图尚未编译，请先在第 3 步执行物理清洗。")
+            if actor_bu == "ecom_bu":
+                target_view = "silver_ecom.event_fact"
+                base_sql = "SELECT * FROM silver_ecom.event_fact WHERE event_type = 'WMS_LOGISTICS' ORDER BY fiscal_month DESC"
+            else:
+                target_view = "silver_ecom.event_fact[k_anon_logistics]"
+                base_sql = (
+                    "SELECT fiscal_month, channel_id, COUNT(*) AS row_count, "
+                    "ROUND(SUM(gross_amount_cny), 2) AS total_logistics_cny "
+                    "FROM silver_ecom.event_fact WHERE event_type = 'WMS_LOGISTICS' "
+                    "GROUP BY fiscal_month, channel_id HAVING COUNT(*) >= 10 "
+                    "ORDER BY fiscal_month DESC, channel_id ASC"
+                )
+            count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
+            select_sql = f"{base_sql} LIMIT {bounded}"
+        elif table_name == "dim_channel_campaign_map_dirty":
+            if not ecom_ready:
+                raise StoreConflictError("silver_views_not_compiled", "电商部清洗视图尚未编译，请先在第 3 步执行物理清洗。")
+            target_view = "silver_ecom.entity"
+            base_sql = "SELECT * FROM silver_ecom.entity"
+            count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
+            select_sql = f"{base_sql} LIMIT {bounded}"
+        elif table_name == "fin_accrued_mktg_ledger":
+            if not fin_ready:
+                raise StoreConflictError("silver_views_not_compiled", "财务部清洗视图尚未编译，请先在第 3 步执行物理清洗。")
+            if actor_bu == "fin_bu":
+                target_view = "silver_fin.event_fact"
+                base_sql = "SELECT * FROM silver_fin.event_fact WHERE event_type = 'MKTG_ACCRUAL' ORDER BY fiscal_month DESC"
+            else:
+                target_view = "silver_fin.ledger_entry"
+                base_sql = (
+                    "SELECT * FROM silver_fin.ledger_entry "
+                    "WHERE source_table = 'fin_accrued_mktg_ledger' AND row_count >= 10 "
+                    "ORDER BY fiscal_month DESC, channel_id ASC"
+                )
+            count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
+            select_sql = f"{base_sql} LIMIT {bounded}"
+        elif table_name == "fin_recognized_rev_gl":
+            if not fin_ready:
+                raise StoreConflictError("silver_views_not_compiled", "财务部清洗视图尚未编译，请先在第 3 步执行物理清洗。")
+            if actor_bu == "fin_bu":
+                target_view = "silver_fin.event_fact"
+                base_sql = "SELECT * FROM silver_fin.event_fact WHERE event_type = 'GL_RECOGNITION' ORDER BY fiscal_month DESC"
+            else:
+                target_view = "silver_fin.ledger_entry"
+                base_sql = (
+                    "SELECT * FROM silver_fin.ledger_entry "
+                    "WHERE source_table = 'fin_recognized_rev_gl' AND row_count >= 10 "
+                    "ORDER BY fiscal_month DESC, channel_id ASC"
+                )
+            count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
+            select_sql = f"{base_sql} LIMIT {bounded}"
+        else:
+            raise StoreNotFoundError(
+                "silver_view_not_found",
+                f"数据表 {table_name!r} 没有对应的只读清洗视图。",
+            )
+
+        con = duckdb.connect(str(analytics_db), read_only=True)
+        try:
+            total_row = con.execute(count_sql, params).fetchone()
+            total_rows = int(total_row[0]) if total_row else 0
+            desc_rows = con.execute(f"DESCRIBE {select_sql}", params).fetchall()
+            col_names = [str(r[0]) for r in desc_rows]
+            col_types = {str(r[0]): str(r[1]) for r in desc_rows}
+            fetched = con.execute(select_sql, params).fetchall()
+        finally:
+            con.close()
+
+        # Defense-in-depth: strictly filter out any PII/secret column if ever present
+        forbidden = set(DEFAULT_PII_OR_SECRET_COLUMNS)
+        safe_col_names = [c for c in col_names if c not in forbidden]
+        columns = [
+            PreviewColumnMeta(name=cname, dtype=col_types.get(cname, "VARCHAR"), sensitive_stripped=False)
+            for cname in safe_col_names
+        ]
+        rows: list[dict[str, Any]] = []
+        for tup in fetched:
+            full = dict(zip(col_names, tup))
+            rows.append({c: _json_safe_value(full[c]) for c in safe_col_names})
+
+        return target_view, total_rows, columns, rows
+
+
+# ---------------------------------------------------------------------------
+# Pure Deterministic Helpers for Uploads, Schema Compilation & Dirty Highlights
+# ---------------------------------------------------------------------------
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MiB
+_MAX_XLSX_UNCOMPRESSED_BYTES = 30 * 1024 * 1024
+_ALLOWED_UPLOAD_EXTENSIONS: dict[str, UploadFileKind] = {
+    ".csv": "csv",
+    ".json": "json",
+    ".md": "md",
+    ".txt": "txt",
+    ".xlsx": "xlsx",
+}
+_DEFAULT_KB_ENTITY_NAME_ZH = "青岚轻户外 · 跨部门经营与营销统一知识模型"
+
+
+def _default_kb_schema_fields() -> list[KbSchemaField]:
+    return [
+        KbSchemaField(
+            key="channel_id",
+            label_zh="渠道编码",
+            json_type="string",
+            source_mapping="silver_ecom.entity.channel_id",
+            formula_zh="统一映射 CH1 抖音直播 / CH2 小红书 / CH3 天猫 / CH4 私域小程序",
+            access_tier="SHARED_CONTRACT",
+            selected=True,
+            description_zh="跨部门唯一主渠道维度键，已去除首尾空格与大小写漂移。",
+        ),
+        KbSchemaField(
+            key="fiscal_month",
+            label_zh="财报归属月份",
+            json_type="string",
+            source_mapping="silver_ecom.event_fact.fiscal_month / silver_fin.ledger_entry.fiscal_month",
+            formula_zh="统一由 UTC 转换为北京时间 (Asia/Shanghai, UTC+8) 后按 YYYY-MM 归集",
+            access_tier="SHARED_CONTRACT",
+            selected=True,
+            description_zh="彻底消除月末晚间订单跨月飘移问题。",
+        ),
+        KbSchemaField(
+            key="ecom_gmv_wan",
+            label_zh="电商毛成交额 GMV (万元)",
+            json_type="number",
+            source_mapping="silver_ecom.ledger_entry[ECOM_GMV]",
+            formula_zh="按 order_id 最新版本去重并剔除压测脏单后的支付总额 (pay_amt_fen ÷ 100 ÷ 10,000)",
+            access_tier="BOUNDARY_AGGREGATE",
+            selected=True,
+            description_zh="电商前端披露口径，仅以 k>=10 聚合值跨部门可见。",
+        ),
+        KbSchemaField(
+            key="ecom_valid_sales_wan",
+            label_zh="电商有效成交额 (万元)",
+            json_type="number",
+            source_mapping="silver_ecom.ledger_entry[ECOM_VALID_SALES]",
+            formula_zh="GMV − 发货前 7 天取消与退款 (PRE_SHIP_7D)",
+            access_tier="BOUNDARY_AGGREGATE",
+            selected=True,
+            description_zh="三数桥中段：剔除发货前秒退后的有效发货成交额。",
+        ),
+        KbSchemaField(
+            key="total_returns_t21_wan",
+            label_zh="T+21 跨期退货冲减额 (万元)",
+            json_type="number",
+            source_mapping="silver_ecom.ledger_entry[RETURNS_T21]",
+            formula_zh="去重 Webhook 重试后，按原订单归属月回溯的 8–21 天退货冲减总额",
+            access_tier="BOUNDARY_AGGREGATE",
+            selected=True,
+            description_zh="解决电商签收月与退货月错配导致的高退货率盲区。",
+        ),
+        KbSchemaField(
+            key="fin_net_recognized_rev_wan",
+            label_zh="财务净确收收入 (万元)",
+            json_type="number",
+            source_mapping="silver_fin.ledger_entry[NET_RECOGNIZED_REV]",
+            formula_zh="有效成交 − 平台补贴冲减 − T+21 退货 − 月末在途递延（ASC 606 净额法）",
+            access_tier="BOUNDARY_AGGREGATE",
+            selected=True,
+            description_zh="财务总账权威确收口径，作为经营与 ROI 核算统一分子。",
+        ),
+        KbSchemaField(
+            key="ecom_direct_ad_spend_wan",
+            label_zh="电商直接广告投放 (万元)",
+            json_type="number",
+            source_mapping="silver_ecom.ledger_entry[DIRECT_AD_SPEND]",
+            formula_zh="广告平台日消耗（含孤儿投放计划归集，spend_fen ÷ 100 ÷ 10,000）",
+            access_tier="BOUNDARY_AGGREGATE",
+            selected=True,
+            description_zh="仅包含广告后台直投账单，不含达人坑位费与代理返点。",
+        ),
+        KbSchemaField(
+            key="fin_total_accrued_mktg_wan",
+            label_zh="财务全口径权责营销费 (万元)",
+            json_type="number",
+            source_mapping="silver_fin.ledger_entry[TOTAL_ACCRUED_MKTG]",
+            formula_zh="直接投放 + KOL 固定坑位费 + 达人佣金计提 + 代理返点冲回（权责发生制）",
+            access_tier="BOUNDARY_AGGREGATE",
+            selected=True,
+            description_zh="财务部权责发生制全量营销成本，消除渠道投放 ROI 虚高。",
+        ),
+        KbSchemaField(
+            key="cm2_margin_wan",
+            label_zh="渠道二级贡献毛利 CM2 (万元)",
+            json_type="number",
+            source_mapping="silver_cross_bu_bridge.cm2_wan",
+            formula_zh="财务净确收 − 商品成本 COGS − 仓储履约与逆向运费 − 财务全口径营销费",
+            access_tier="BOUNDARY_AGGREGATE",
+            selected=True,
+            description_zh="跨部门统一经营考核指标，真实反映各渠道赚钱能力。",
+        ),
+        KbSchemaField(
+            key="net_roi_ratio",
+            label_zh="财务净口径营销 ROI",
+            json_type="number",
+            source_mapping="silver_cross_bu_bridge.fin_net_roi",
+            formula_zh="财务净确收收入 ÷ 财务全口径权责营销费",
+            access_tier="SHARED_CONTRACT",
+            selected=True,
+            description_zh="跨部门共享预算分配口径，替代 GMV ÷ 直投消耗的虚高比值。",
+        ),
+    ]
+
+
+def _compile_kb_json_schema(
+    workspace_id: str,
+    entity_name_zh: str,
+    fields: list[KbSchemaField],
+) -> tuple[dict[str, Any], str]:
+    selected_fields = [f for f in fields if f.selected]
+    properties: dict[str, Any] = {}
+    required: list[str] = []
+    for f in selected_fields:
+        properties[f.key] = {
+            "type": f.json_type,
+            "title": f.label_zh,
+            "description": f.description_zh,
+            "x-source-mapping": f.source_mapping,
+            "x-formula-zh": f.formula_zh,
+            "x-access-tier": f.access_tier,
+        }
+        required.append(f.key)
+
+    compiled: dict[str, Any] = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": entity_name_zh,
+        "type": "object",
+        "additionalProperties": False,
+        "x-cantir-governance": {
+            "workspace_id": workspace_id,
+            "k_anonymity_min": 10,
+            "source_mutation": "forbidden_read_only",
+            "approval_policy": "dual_bu_business_confirm_plus_kb_admin_gate",
+        },
+        "required": required,
+        "properties": properties,
+    }
+    sha = canonical_sha256(
+        {
+            "entity_name_zh": entity_name_zh,
+            "fields": [f.model_dump() for f in fields],
+            "compiled_json_schema": compiled,
+        }
+    )
+    return compiled, sha
+
+
+def _sanitize_upload_filename(
+    raw_filename: str, requested_kind: str
+) -> tuple[str, UploadFileKind, str]:
+    cleaned = raw_filename.strip()
+    if (
+        not cleaned
+        or "/" in cleaned
+        or "\\" in cleaned
+        or ".." in cleaned
+        or "\x00" in cleaned
+        or ":" in cleaned
+        or cleaned.startswith(".")
+    ):
+        raise StoreValidationError(
+            "invalid_filename_path_traversal",
+            f"文件名 {raw_filename!r} 包含非法路径字符，已拒绝上传。",
+        )
+    ext = Path(cleaned).suffix.lower()
+    if ext not in _ALLOWED_UPLOAD_EXTENSIONS:
+        raise StoreValidationError(
+            "unsupported_upload_extension",
+            f"不支持的文件格式 {ext or '(无后缀)'}，仅支持 .csv / .json / .md / .txt / .xlsx。",
+        )
+    inferred_kind = _ALLOWED_UPLOAD_EXTENSIONS[ext]
+    if requested_kind not in ("auto", inferred_kind):
+        raise StoreValidationError(
+            "upload_kind_mismatch",
+            f"声明的文件类型 {requested_kind!r} 与文件后缀 {ext!r} 不一致。",
+        )
+    stem = Path(cleaned).stem
+    safe_stem = re.sub(r"[^a-zA-Z0-9_]+", "_", stem).strip("_").lower()[:48]
+    if not safe_stem:
+        safe_stem = f"doc_{hashlib.sha256(cleaned.encode('utf-8')).hexdigest()[:8]}"
+    safe_name = f"{safe_stem}{ext}"
+    return safe_name, inferred_kind, safe_stem
+
+
+def _xlsx_col_ref_to_index(cell_ref: str) -> int:
+    letters = "".join(ch for ch in cell_ref if ch.isalpha()).upper()
+    idx = 0
+    for ch in letters:
+        idx = idx * 26 + (ord(ch) - ord("A") + 1)
+    return max(0, idx - 1)
+
+
+def _parse_xlsx_rows(
+    raw_bytes: bytes, *, max_rows: int = 2000
+) -> tuple[list[str], list[dict[str, Any]], int]:
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(raw_bytes))
+    except zipfile.BadZipFile as exc:
+        raise StoreValidationError("invalid_xlsx_upload", "无法解析 .xlsx 文件（非有效压缩表结构）。") from exc
+
+    with zf:
+        total_uncompressed = sum(info.file_size for info in zf.infolist())
+        if total_uncompressed > _MAX_XLSX_UNCOMPRESSED_BYTES:
+            raise StoreValidationError("upload_too_large", "XLSX 解压后体积超出安全限制（30 MiB）。")
+
+        shared_strings: list[str] = []
+        if "xl/sharedStrings.xml" in zf.namelist():
+            root_ss = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            for si in root_ss.iter():
+                if si.tag.endswith("}si") or si.tag == "si":
+                    parts = [
+                        (t.text or "")
+                        for t in si.iter()
+                        if t.tag.endswith("}t") or t.tag == "t"
+                    ]
+                    shared_strings.append("".join(parts))
+
+        sheet_names = sorted(
+            n for n in zf.namelist() if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")
+        )
+        if not sheet_names:
+            raise StoreValidationError("invalid_xlsx_upload", "XLSX 文件中未找到有效工作表。")
+
+        sheet_root = ET.fromstring(zf.read(sheet_names[0]))
+        raw_grid: list[list[str]] = []
+        for row_el in sheet_root.iter():
+            if not (row_el.tag.endswith("}row") or row_el.tag == "row"):
+                continue
+            row_vals: list[str] = []
+            for cell in row_el:
+                if not (cell.tag.endswith("}c") or cell.tag == "c"):
+                    continue
+                ref = cell.attrib.get("r", "")
+                c_idx = _xlsx_col_ref_to_index(ref) if ref else len(row_vals)
+                while len(row_vals) <= c_idx:
+                    row_vals.append("")
+                c_type = cell.attrib.get("t", "")
+                val_text = ""
+                if c_type == "inlineStr":
+                    val_text = "".join(
+                        (t.text or "")
+                        for t in cell.iter()
+                        if t.tag.endswith("}t") or t.tag == "t"
+                    )
+                else:
+                    v_el = next(
+                        (child for child in cell if child.tag.endswith("}v") or child.tag == "v"),
+                        None,
+                    )
+                    if v_el is not None and v_el.text is not None:
+                        if c_type == "s" and v_el.text.isdigit():
+                            s_idx = int(v_el.text)
+                            val_text = shared_strings[s_idx] if s_idx < len(shared_strings) else ""
+                        else:
+                            val_text = v_el.text
+                row_vals[c_idx] = val_text
+            if any(v.strip() for v in row_vals):
+                raw_grid.append(row_vals)
+
+        if not raw_grid:
+            return [], [], 0
+
+        headers = [h.strip() or f"col_{i + 1}" for i, h in enumerate(raw_grid[0])]
+        data_rows = raw_grid[1:]
+        total_rows = len(data_rows)
+        dicts: list[dict[str, Any]] = []
+        for r in data_rows[:max_rows]:
+            padded = list(r) + [""] * max(0, len(headers) - len(r))
+            dicts.append({headers[i]: padded[i] for i in range(len(headers))})
+        return headers, dicts, total_rows
+
+
+def _profile_uploaded_bytes(raw_bytes: bytes, kind: UploadFileKind) -> tuple[int, list[str], str]:
+    if kind == "xlsx":
+        headers, rows, total_rows = _parse_xlsx_rows(raw_bytes, max_rows=5)
+        snippet = json.dumps(rows[:2], ensure_ascii=False)[:300]
+        return total_rows, headers, snippet
+
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw_bytes.decode("latin-1")
+
+    if kind == "csv":
+        reader = csv.DictReader(io.StringIO(text))
+        cols = [c.strip() for c in (reader.fieldnames or []) if c and c.strip()]
+        row_count = 0
+        sample_rows: list[dict[str, Any]] = []
+        for row in reader:
+            row_count += 1
+            if len(sample_rows) < 2:
+                sample_rows.append({k.strip(): v for k, v in row.items() if k})
+        snippet = json.dumps(sample_rows, ensure_ascii=False)[:300]
+        return row_count, cols, snippet
+
+    if kind == "json":
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise StoreValidationError("invalid_json_upload", f"JSON 文件解析失败：{exc.msg}") from exc
+        if isinstance(parsed, list):
+            row_count = len(parsed)
+            cols = (
+                list(parsed[0].keys())
+                if parsed and isinstance(parsed[0], dict)
+                else ["value"]
+            )
+        elif isinstance(parsed, dict):
+            row_count = 1
+            cols = list(parsed.keys())
+        else:
+            row_count = 1
+            cols = ["value"]
+        return row_count, [str(c) for c in cols[:50]], text.strip()[:300]
+
+    # md / txt
+    lines = [line for line in text.splitlines() if line.strip()]
+    return len(lines), ["line_no", "content"], text.strip()[:300]
+
+
+def _read_uploaded_preview_rows(
+    file_path: Path, kind: UploadFileKind, limit: int
+) -> tuple[int, list[PreviewColumnMeta], list[dict[str, Any]]]:
+    raw_bytes = file_path.read_bytes()
+    if kind == "xlsx":
+        headers, rows, total_rows = _parse_xlsx_rows(raw_bytes, max_rows=limit)
+        cols = [PreviewColumnMeta(name=h, dtype="VARCHAR", sensitive_stripped=False) for h in headers]
+        return total_rows, cols, rows[:limit]
+
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw_bytes.decode("latin-1")
+
+    if kind == "csv":
+        reader = csv.DictReader(io.StringIO(text))
+        col_names = [c.strip() for c in (reader.fieldnames or []) if c and c.strip()]
+        rows: list[dict[str, Any]] = []
+        total_rows = 0
+        for row in reader:
+            total_rows += 1
+            if len(rows) < limit:
+                rows.append({c: row.get(c, "") for c in col_names})
+        cols = [PreviewColumnMeta(name=c, dtype="VARCHAR", sensitive_stripped=False) for c in col_names]
+        return total_rows, cols, rows
+
+    if kind == "json":
+        parsed = json.loads(text)
+        if isinstance(parsed, list):
+            total_rows = len(parsed)
+            items = parsed[:limit]
+            if items and isinstance(items[0], dict):
+                col_names = list(dict.fromkeys(str(k) for it in items if isinstance(it, dict) for k in it.keys()))
+                rows = [{c: _json_safe_value(it.get(c)) if isinstance(it, dict) else None for c in col_names} for it in items]
+            else:
+                col_names = ["index", "value"]
+                rows = [{"index": idx + 1, "value": _json_safe_value(v)} for idx, v in enumerate(items)]
+        elif isinstance(parsed, dict):
+            total_rows = 1
+            col_names = [str(k) for k in parsed.keys()]
+            rows = [{c: _json_safe_value(parsed[c]) for c in col_names}]
+        else:
+            total_rows = 1
+            col_names = ["value"]
+            rows = [{"value": _json_safe_value(parsed)}]
+        cols = [PreviewColumnMeta(name=c, dtype="JSON", sensitive_stripped=False) for c in col_names]
+        return total_rows, cols, rows
+
+    # md / txt
+    lines = [(idx + 1, line) for idx, line in enumerate(text.splitlines()) if line.strip()]
+    total_rows = len(lines)
+    cols = [
+        PreviewColumnMeta(name="line_no", dtype="INTEGER", sensitive_stripped=False),
+        PreviewColumnMeta(name="content", dtype="TEXT", sensitive_stripped=False),
+    ]
+    rows = [{"line_no": ln, "content": content} for ln, content in lines[:limit]]
+    return total_rows, cols, rows
+
+
+def _json_safe_value(val: Any) -> Any:
+    if val is None or isinstance(val, (str, int, float, bool)):
+        return val
+    if isinstance(val, Decimal):
+        return float(val)
+    if isinstance(val, (datetime, date)):
+        return val.isoformat(sep=" ") if isinstance(val, datetime) else val.isoformat()
+    if isinstance(val, bytes):
+        return f"<{len(val)} bytes>"
+    return str(val)
+
+
+def _mask_sensitive_value(col_name: str, val: Any) -> str:
+    text = str(val or "")
+    if "phone" in col_name and len(text) >= 7:
+        return f"{text[:3]}****{text[-4:]}"
+    return "[绝密列 · 本部门脱敏展示]"
+
+
+def _detect_dirty_highlights(
+    table_name: str,
+    rows: list[dict[str, Any]],
+    sensitive_cols: set[str],
+) -> list[DirtyCellHighlight]:
+    highlights: list[DirtyCellHighlight] = []
+    for row_idx, row in enumerate(rows):
+        for col, val in row.items():
+            if col in sensitive_cols:
+                highlights.append(
+                    DirtyCellHighlight(
+                        row_index=row_idx,
+                        column=col,
+                        badge_zh="绝密脱敏",
+                        detail_zh=f"字段 {col} 含敏感隐私或商业机密，物理清洗进入跨部门视图时将被彻底剥离。",
+                    )
+                )
+                continue
+
+            text_val = str(val) if val is not None else ""
+            if col in ("pay_amt_fen", "coupon_amt_fen", "spend_fen"):
+                highlights.append(
+                    DirtyCellHighlight(
+                        row_index=row_idx,
+                        column=col,
+                        badge_zh="分单位",
+                        detail_zh=f"原始金额 {val} 以「分」为单位存储，清洗时需统一换算为元（÷100）。",
+                    )
+                )
+            elif col in ("event_ts_utc", "refund_ts_utc"):
+                is_boundary = any(f" {h:02d}:" in text_val for h in range(16, 24))
+                highlights.append(
+                    DirtyCellHighlight(
+                        row_index=row_idx,
+                        column=col,
+                        badge_zh="UTC跨月" if is_boundary else "UTC时区",
+                        detail_zh="原始时间戳为 UTC 零时区，月末晚间订单将跨月错归，清洗时统一转北京时间 (UTC+8)。",
+                    )
+                )
+            elif col == "raw_status":
+                if text_val == "QA_STRESS":
+                    highlights.append(
+                        DirtyCellHighlight(
+                            row_index=row_idx,
+                            column=col,
+                            badge_zh="压测脏单",
+                            detail_zh="内部压测脏数据，清洗时将隔离至 quarantine_events，避免虚增 GMV。",
+                        )
+                    )
+                elif text_val == "CANCEL_AFTER_SHIP":
+                    highlights.append(
+                        DirtyCellHighlight(
+                            row_index=row_idx,
+                            column=col,
+                            badge_zh="发货后取消",
+                            detail_zh="发货后取消订单需与财务部 T+21 退货冲减口径对齐。",
+                        )
+                    )
+                elif text_val in ("1", "2", "0", "PAID"):
+                    highlights.append(
+                        DirtyCellHighlight(
+                            row_index=row_idx,
+                            column=col,
+                            badge_zh="状态混杂",
+                            detail_zh=f"状态码 {text_val!r} 含数字与英文混写，清洗时映射为标准业务状态枚举。",
+                        )
+                    )
+            elif col == "is_deleted" and val is True:
+                highlights.append(
+                    DirtyCellHighlight(
+                        row_index=row_idx,
+                        column=col,
+                        badge_zh="软删除残留",
+                        detail_zh="上游软删除记录仍滞留在原表中，清洗时自动过滤避免重复统计。",
+                    )
+                )
+            elif col == "raw_amount_text" and (
+                "¥" in text_val or "," in text_val or "万" in text_val or "$" in text_val
+            ):
+                highlights.append(
+                    DirtyCellHighlight(
+                        row_index=row_idx,
+                        column=col,
+                        badge_zh="格式混杂",
+                        detail_zh=f"金额文本 {text_val!r} 混含货币符号/千分位或「万」单位，清洗时正则解析为标准数值。",
+                    )
+                )
+            elif col == "raw_campaign_id" and (text_val != text_val.strip() or text_val != text_val.upper()):
+                highlights.append(
+                    DirtyCellHighlight(
+                        row_index=row_idx,
+                        column=col,
+                        badge_zh="主键脏空格",
+                        detail_zh="活动编码含多余空格及大小写不统一，直接 Join 将导致渠道归因丢失。",
+                    )
+                )
+            elif col == "erp_order_ref" and text_val.startswith("ORD-"):
+                highlights.append(
+                    DirtyCellHighlight(
+                        row_index=row_idx,
+                        column=col,
+                        badge_zh="主键前缀漂移",
+                        detail_zh="含 ORD- 前缀，与订单库纯数字主键不一致，清洗时统一剥离前缀。",
+                    )
+                )
+            elif col == "webhook_retry_seq" and isinstance(val, int) and val > 1:
+                highlights.append(
+                    DirtyCellHighlight(
+                        row_index=row_idx,
+                        column=col,
+                        badge_zh="Webhook重试",
+                        detail_zh=f"第 {val} 次回调重复推送记录，清洗时按最新序列号去重。",
+                    )
+                )
+            elif col == "campaign_id" and "ORPHAN" in text_val.upper():
+                highlights.append(
+                    DirtyCellHighlight(
+                        row_index=row_idx,
+                        column=col,
+                        badge_zh="孤儿投放计划",
+                        detail_zh="未在维度表登记的历史投放计划，清洗时需归集渠道防止广告费漏计。",
+                    )
+                )
+            elif col == "raw_sku_num":
+                highlights.append(
+                    DirtyCellHighlight(
+                        row_index=row_idx,
+                        column=col,
+                        badge_zh="SKU编码漂移",
+                        detail_zh="以纯数字存储 SKU，清洗时统一补零规范为 SKU-XXXXX 以便关联。",
+                    )
+                )
+    return highlights

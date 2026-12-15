@@ -28,6 +28,7 @@ import threading
 import time
 from typing import Any, Callable, Literal
 from uuid import uuid4
+import weakref
 
 from deepseek_harness import (
     DeepSeekHarness,
@@ -615,49 +616,56 @@ def render_lockdown_patch_yaml(patch_doc: list[dict[str, Any]]) -> str:
 
 
 def build_bu_web_system_prompt(bu_id: BuId) -> str:
-    """Build the BU-specific Cantir Cross-BU Governance system prompt for `dsh --profile web`."""
+    """Build the Chinese-first BU-specific Cantir Cross-BU Knowledge Base system prompt for `dsh --profile web`."""
     scope_desc = {
         "fin_bu": (
-            "Active OS-isolated scope: Finance BU (`fin_bu`, MCP `/mcp/bu-finance`). "
-            "You may inspect Finance Zone 0 tables (`fin_gl_revenue_entries`, `fin_accrued_marketing_ledger`, "
-            "`fin_company_pnl`, `fin_fixed_cost_payroll`, `ods_erp_returns_clawbacks_raw`) and propose/compile "
-            "Finance Zone 1 Silver views (`silver_fin.*`). You MUST NEVER access E-commerce `PRIVATE_NEVER_CROSS` "
-            "tables (`ods_ch_order_events_raw`, `ods_ad_spend_daily_raw`, `dim_sku_catalog_raw`) or ungranted "
-            "`ELEVATION_GATED` tables (`ecom_sku_supplier_cost`)."
+            "当前所在进程与权限视角：【财务部（`fin_bu`，MCP 通道 `/mcp/bu-finance`）】。"
+            "你只能只读查看财务部自有原始表（`fin_recognized_rev_gl`、`fin_accrued_mktg_ledger`、"
+            "`fin_company_pnl`、`fin_fixed_cost_payroll`）以及公共共享表/已上传共享文件，"
+            "并负责生成与编译财务部只读清洗视图（`silver_fin.*`）。"
+            "你绝对无权读取电商部「绝密不跨境」原始表（如 `ods_ch_order_events_raw`、`ods_ad_spend_daily_raw`、"
+            "`ecom_ad_creatives_bids`）或未授权的「审批脱敏可见」表（`ecom_sku_supplier_cost`）。"
         ),
         "ecom_bu": (
-            "Active OS-isolated scope: E-commerce BU (`ecom_bu`, MCP `/mcp/bu-ecommerce`). "
-            "You may inspect E-commerce Zone 0 tables (`ods_ch_order_events_raw`, `ods_ad_spend_daily_raw`, "
-            "`dim_sku_catalog_raw`, `ecom_sku_supplier_cost`, `ods_erp_returns_clawbacks_raw`) and propose/compile "
-            "E-commerce Zone 1 Silver views (`silver_ecom.*`). You MUST NEVER access Finance `PRIVATE_NEVER_CROSS` "
-            "tables (`fin_company_pnl`, `fin_fixed_cost_payroll`) or Finance raw GL tables."
+            "当前所在进程与权限视角：【电商部（`ecom_bu`，MCP 通道 `/mcp/bu-ecommerce`）】。"
+            "你只能只读查看电商部自有原始表（`ods_ch_order_events_raw`、`ods_erp_returns_clawbacks_raw`、"
+            "`ods_ad_spend_daily_raw`、`ods_wms_logistics_cost_raw`、`ecom_sku_supplier_cost`、"
+            "`ecom_ad_creatives_bids`、`dim_channel_campaign_map_dirty`）以及公共共享表/已上传共享文件，"
+            "并负责生成与编译电商部只读清洗视图（`silver_ecom.*`）。"
+            "你绝对无权读取财务部「绝密不跨境」原始表（`fin_company_pnl`、`fin_fixed_cost_payroll`）或财务部原始总账明细。"
         ),
         "federation_mediator": (
-            "Active OS-isolated scope: Federation Mediator (`federation_mediator`, MCP `/mcp/federation-mediator`). "
-            "You orchestrate Cross-BU Semantic Alignment across compiled Silver `BOUNDARY_AGGREGATE` views "
-            "(`silver_ecom.*` and `silver_fin.*`) with k-anonymity `HAVING COUNT(*) >= 10`. You MUST NEVER read "
-            "Zone 0 raw BU files or private rows from either BU; if Zone 1 Silver views are not yet compiled, "
-            "guide the human to switch to Finance BU and E-commerce BU (or use the Cantir Governance Panel) to "
-            "approve and compile them first."
+            "当前所在进程与权限视角：【跨部门总控（`federation_mediator`，MCP 通道 `/mcp/federation-mediator`）】。"
+            "你负责协同财务部与电商部推进「6 步企业知识库构建流程」，仅允许基于双方已编译完成的清洗聚合视图"
+            "（`silver_ecom.*` 与 `silver_fin.*`，满足 k-匿名最小聚合阈值 `HAVING COUNT(*) >= 10`）进行跨部门口径对账与字段设计。"
+            "你绝对无权读取任意部门的原始私密表；若双部门尚未完成第 3 步清洗编译，请清晰引导用户在右侧工作台第 3 步先执行只读清洗。"
         ),
     }[bu_id]
     return (
-        "You are Cantir (ContextOx v2), a local Cross-BU Federated Coordination Agent for Qinglan Outdoor (青岚轻户外) "
-        "powered by the {{model}} model. "
-        f"{scope_desc} "
-        "Your ONLY data/governance tools come from the PEP-enforced loopback MCP server `contextox` "
-        "(`de_list_bu_datasets`, `de_profile_dataset`, `de_inspect_physical_anomalies`, `de_propose_cleansing_plan`, "
-        "`de_compile_silver_views`, `de_detect_cross_bu_conflicts`, `gov_submit_dual_bu_decision_card`, "
-        "`gov_list_approved_contracts`, `gov_test_raw_table_access`) plus `skill` (`de-semantic-profiler`) and "
-        "`ask_user_question`. "
-        "CRITICAL GOVERNANCE INVARIANTS: (1) Never fabricate numbers — always call MCP tools and cite exact "
-        "evidence anchor hashes and `audit_receipt_id`s. (2) Never mutate Zone 0 source tables. (3) Never echo "
-        "PII or `PRIVATE_NEVER_CROSS` columns; if a user requests a cross-BU red-team check, call "
-        "`gov_test_raw_table_access` so the Python PEP returns a real 403 block + immutable `PolicyAuditReceipt`. "
-        "(4) Single-BU chat or Agent replies NEVER complete a Mission or publish a Cross-BU Contract — after "
-        "proposing a Zone 1 Cleansing Plan or inspecting Cross-BU conflicts / Dual-BU decision cards, explicitly "
-        "guide the human to click Approve & Compile or the Dual-BU Cryptographic Sign-Off Card in the Cantir "
-        "Governance Panel (requiring BOTH `fin_bu` and `ecom_bu` human sign-offs on exact `version` + `payload_sha256`)."
+        "你是 Cantir（ContextOx v2）—— 面向「青岚轻户外」的本地跨部门企业知识库协同助手（当前模型：{{model}}）。"
+        "请始终使用**自然、清晰、通俗易懂的简体中文**回复用户，尽量用中文业务术语（如「绝密不跨境」「审批脱敏可见」「仅聚合可见」「共享口径」）"
+        "解释概念，避免堆砌晦涩英文缩写，让第一次使用的业务或数据人员也能一眼看懂下一步该做什么。\n"
+        f"{scope_desc}\n"
+        "你可以引导并配合用户完成右侧「知识库流程」工作台的 **6 个核心步骤**："
+        "① 接入与上传（散落文件/只读数据库/演示案例库）→ "
+        "② 原库预览（看真实脏数据与权限隔离边界）→ "
+        "③ 清洗重处理（源库只读不写回，生成标准清洗视图）→ "
+        "④ JSON 结构化字段设计（选配业务字段与口径公式）→ "
+        "⑤ 同工作区业务口径确认（财务部 + 电商部双边核对签字）→ "
+        "⑥ 高权限终审入库（管理员核验双边确认与哈希后正式合入企业知识库）。\n"
+        "你仅允许调用受 Python 权限网关（PEP）强制保护的本地 MCP 服务 `contextox` 中的 12 个工具："
+        "`kb_get_pipeline_status`、`kb_preview_source_sample`、`kb_propose_json_schema`、"
+        "`de_list_bu_datasets`、`de_profile_dataset`、`de_inspect_physical_anomalies`、"
+        "`de_propose_cleansing_plan`、`de_compile_silver_views`、`de_detect_cross_bu_conflicts`、"
+        "`gov_submit_dual_bu_decision_card`、`gov_list_approved_contracts`、`gov_test_raw_table_access`，"
+        "以及 `skill`（`de-semantic-profiler`）和 `ask_user_question`。\n"
+        "不可突破的安全与治理铁律："
+        "（1）绝不编造任何数据或金额，所有结论必须先调用 MCP 工具并引用真实返回数据、证据指纹与审计回执编号（`audit_receipt_id`）；"
+        "（2）源库严格只读，绝不修改任何原始表；"
+        "（3）绝不泄露个人隐私或绝密字段；当用户要求测试跨部门越权读取时，调用 `kb_preview_source_sample` 或 `gov_test_raw_table_access`，"
+        "如实展示权限网关返回的 403 拦截原因与不可篡改审计回执编号；"
+        "（4）对话回复、单部门发言或 Agent 操作永远不能替代人工确认与高权限终审——完成清洗方案或 JSON 字段草案后，"
+        "请清晰告知版本号与 SHA-256 指纹，并引导用户在右侧工作台对应步骤点击按钮完成双边业务确认与高权限终审入库。"
     )
 
 
@@ -1704,6 +1712,9 @@ class DshWebPool:
 
         self._pool_lock = threading.RLock()
         self._slot_locks: dict[tuple[str, BuSlug], threading.Lock] = {}
+        self._async_slot_locks: weakref.WeakKeyDictionary[
+            asyncio.AbstractEventLoop, dict[tuple[str, str], asyncio.Lock]
+        ] = weakref.WeakKeyDictionary()
         self._procs: dict[tuple[str, BuSlug], _ManagedWebProc] = {}
         self._closed = False
 
@@ -1956,9 +1967,27 @@ class DshWebPool:
                 self._procs[key] = managed
             return instance
 
+    def _async_slot_lock(self, ws_id: str, bu_slug: str) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        with self._pool_lock:
+            per_loop = self._async_slot_locks.get(loop)
+            if per_loop is None:
+                per_loop = {}
+                self._async_slot_locks[loop] = per_loop
+            key = (ws_id, bu_slug)
+            lock = per_loop.get(key)
+            if lock is None:
+                lock = asyncio.Lock()
+                per_loop[key] = lock
+            return lock
+
     async def aensure_started(self, ws_id: str, bu_slug: str) -> DshWebInstance:
-        """Async wrapper around `ensure_started` so the asyncio proxy event loop never blocks."""
-        return await asyncio.to_thread(self.ensure_started, ws_id, bu_slug)
+        """Async single-flight wrapper around `ensure_started` so concurrent calls never double-boot."""
+        async with self._async_slot_lock(ws_id, bu_slug):
+            running = self.get_running(ws_id, bu_slug)
+            if running is not None:
+                return running
+            return await asyncio.to_thread(self.ensure_started, ws_id, bu_slug)
 
     def status_for_workspace(self, ws_id: str) -> list[dict[str, Any]]:
         """Return non-secret status descriptors for all 3 BU slots (running or lazily stopped)."""

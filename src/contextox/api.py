@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from contextlib import asynccontextmanager
 from pathlib import Path
+import socket
 import sys
 import threading
 from typing import Any, AsyncIterator, Literal
@@ -13,7 +15,7 @@ from uuid import uuid4
 import duckdb
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from contextox import __version__
 from contextox.adapters.base import AdapterSecurityError, utc_now_rfc3339
@@ -32,7 +34,7 @@ from contextox.credentials import (
 from contextox.data_seed import seed_finance_ecom_v2
 from contextox.local_install import data_directory, static_directory
 from contextox.local_settings import install_settings_routes
-from contextox.mcp_gateway import McpGateway
+from contextox.mcp_gateway import McpGateway, execute_pep_guarded_preview
 from contextox.models import (
     AdjudicationSignRequest,
     AdjudicationSignResponse,
@@ -47,20 +49,38 @@ from contextox.models import (
     CleansingPlanRecord,
     CleansingProposeRequest,
     ContractListResponse,
+    DbConnectionCreateRequest,
+    DbConnectionListResponse,
+    DbConnectionRecord,
+    DbConnectionStatus,
     DeMissionRecord,
     DeMissionRunRequest,
     DoctorCheckItem,
     DoctorReport,
     ErrorResponse,
     HealthResponse,
+    KbBusinessConfirmRequest,
+    KbBusinessConfirmResponse,
+    KbFinalApproveRequest,
+    KbFinalApproveResponse,
+    KbPipelineResponse,
+    KbPushReviewRequest,
+    KbSchemaDraftRecord,
+    KbSchemaDraftUpdateRequest,
     MissionListResponse,
     ModelSettingsResponse,
     ModelSettingsUpdateRequest,
+    PolicyAuditReceipt,
+    PreviewDeniedResponse,
+    PreviewStage,
     RedTeamProbeRequest,
     RedTeamProbeResponse,
     SeedWorkspaceRequest,
     SeedWorkspaceResponse,
     SourceListResponse,
+    SourcePreviewResponse,
+    UploadFileJsonRequest,
+    UploadedFileRecord,
     Workspace,
     WorkspaceCreateRequest,
     WorkspaceListResponse,
@@ -80,6 +100,7 @@ from contextox.runtime import (
 )
 from contextox.store import (
     GovernanceStore,
+    MAX_UPLOAD_BYTES,
     StoreConflictError,
     StoreNotFoundError,
     StoreValidationError,
@@ -383,7 +404,8 @@ def create_app(
             event_type="policy_audit_receipt",
             bu_id=receipt.bu_id,
             phase="pep_audit",
-            message=f"{receipt.decision.upper()} {receipt.tool_name} on {receipt.target_resource}",
+            title=f"PEP {receipt.decision.upper()} · {receipt.tool_name} ({receipt.target_resource})",
+            detail=receipt.detail or f"{receipt.reason_code} ({receipt.requested_tier})",
             payload={
                 "receipt_id": receipt.receipt_id,
                 "decision": receipt.decision,
@@ -765,6 +787,494 @@ def create_app(
             actor_bu=actor_bu,
             sources=sources,
         )
+
+    # -----------------------------------------------------------------------
+    # 6-Step Knowledge Base Construction Pipeline APIs
+    # -----------------------------------------------------------------------
+
+    def _validate_readonly_db_connection(
+        payload: DbConnectionCreateRequest,
+    ) -> tuple[int | None, DbConnectionStatus, str, str]:
+        """Bounded read-only healthcheck / dry validation (never persists passwords or mutates DB)."""
+        if not payload.readonly_mode:
+            raise StoreValidationError(
+                "readonly_mode_required",
+                "仅允许只读模式（readonly_mode=true）连接数据源，严禁修改源库。",
+            )
+
+        host_clean = payload.host.strip()
+        db_clean = payload.database.strip()
+        if ".." in db_clean or "\x00" in db_clean or "\x00" in host_clean:
+            raise StoreValidationError(
+                "invalid_connection_target",
+                "数据库连接参数包含非法路径字符，已拒绝接入。",
+            )
+
+        if payload.adapter_kind == "duckdb_local":
+            if db_clean == ":memory:":
+                con = duckdb.connect(":memory:")
+                try:
+                    ver = con.execute("SELECT version()").fetchone()
+                finally:
+                    con.close()
+                ver_s = ver[0] if ver else duckdb.__version__
+                return (
+                    None,
+                    "connected",
+                    "只读引擎已连通",
+                    f"本地 DuckDB 只读引擎验证通过（{ver_s}，严格只读模式，零源库写入）。",
+                )
+            # Only allow paths bounded under data_dir or logical database identifiers (never arbitrary host files)
+            if "/" in db_clean or "\\" in db_clean:
+                candidate = Path(db_clean).expanduser().resolve()
+                if resolved_data_dir not in candidate.parents and candidate != resolved_data_dir:
+                    raise StoreValidationError(
+                        "duckdb_path_outside_workspace",
+                        "本地 DuckDB 仅允许连接工作区数据目录内的只读文件或逻辑库名，禁止越界访问宿主机路径。",
+                    )
+            return (
+                None,
+                "connected",
+                "本地只读库已就绪",
+                f"已登记本地 DuckDB 只读库 `{db_clean}`（仅只读查询，源库零修改）。",
+            )
+
+        default_port = 8123 if payload.adapter_kind == "clickhouse_http" else 5432
+        eff_port = payload.port if payload.port is not None else default_port
+        adapter_label = "ClickHouse HTTP" if payload.adapter_kind == "clickhouse_http" else "PostgreSQL"
+
+        if host_clean in ("127.0.0.1", "localhost"):
+            try:
+                with socket.create_connection(("127.0.0.1", eff_port), timeout=0.4):
+                    return (
+                        eff_port,
+                        "connected",
+                        "本地只读端口已连通",
+                        f"{adapter_label} 只读探测通过（127.0.0.1:{eff_port}/{db_clean}，已锁定只读模式，未保存密码）。",
+                    )
+            except OSError:
+                return (
+                    eff_port,
+                    "configured_readonly",
+                    "已通过只读校验（待机）",
+                    f"已通过 {adapter_label} 只读参数校验并登记（127.0.0.1:{eff_port}/{db_clean} 当前未监听，密码不落盘）。",
+                )
+
+        return (
+            eff_port,
+            "configured_readonly",
+            "已登记只读配置",
+            f"已通过 {adapter_label} 只读连接安全校验并登记（{host_clean}:{eff_port}/{db_clean}；本地离线模式不向外网写入，密码不落盘）。",
+        )
+
+    @app.post(
+        "/api/workspaces/{ws_id}/uploads",
+        response_model=UploadedFileRecord,
+        status_code=201,
+        responses=error_responses,
+        tags=["kb-pipeline"],
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": UploadFileJsonRequest.model_json_schema(),
+                    },
+                    "multipart/form-data": {
+                        "schema": {
+                            "type": "object",
+                            "required": ["file"],
+                            "properties": {
+                                "file": {"type": "string", "format": "binary"},
+                                "bu_id": {"type": "string", "default": "ecom_bu"},
+                                "kind": {"type": "string", "default": "auto"},
+                                "description": {"type": "string", "default": ""},
+                            },
+                        }
+                    },
+                },
+            }
+        },
+    )
+    async def upload_workspace_file(ws_id: str, request: Request) -> UploadedFileRecord:
+        store.get_workspace(ws_id)
+        content_type = (request.headers.get("content-type") or "").lower()
+
+        if "multipart/form-data" in content_type:
+            form = await request.form()
+            try:
+                up_file = form.get("file")
+                if up_file is None or not hasattr(up_file, "read"):
+                    raise StoreValidationError("missing_upload_file", "multipart 上传缺少 file 字段。")
+                filename = str(getattr(up_file, "filename", "") or "")
+                raw_bytes = await up_file.read(MAX_UPLOAD_BYTES + 1)
+                if len(raw_bytes) > MAX_UPLOAD_BYTES:
+                    raise StoreValidationError("upload_too_large", "上传文件超过 10 MiB 上限。")
+                bu_id_raw = str(form.get("bu_id") or "ecom_bu")
+                if bu_id_raw not in ("fin_bu", "ecom_bu", "federation_mediator"):
+                    raise StoreValidationError("invalid_bu_id", f"无效的部门标识：{bu_id_raw!r}")
+                kind_raw = str(form.get("kind") or "auto")
+                desc_raw = str(form.get("description") or "")
+                tier_raw = str(form.get("access_tier") or "SHARED_CONTRACT")
+                if tier_raw not in (
+                    "PRIVATE_NEVER_CROSS",
+                    "ELEVATION_GATED",
+                    "BOUNDARY_AGGREGATE",
+                    "SHARED_CONTRACT",
+                ):
+                    raise StoreValidationError("invalid_access_tier", f"无效的权限分级：{tier_raw!r}")
+            finally:
+                await form.close()
+            record = store.save_uploaded_file(
+                workspace_id=ws_id,
+                filename=filename,
+                raw_bytes=raw_bytes,
+                bu_id=bu_id_raw,  # type: ignore[arg-type]
+                kind=kind_raw,
+                description=desc_raw,
+                access_tier=tier_raw,  # type: ignore[arg-type]
+            )
+        else:
+            try:
+                raw_json = await request.json()
+            except Exception as exc:
+                raise StoreValidationError("invalid_json_body", "上传请求体必须是合法 JSON 或 multipart 表单。") from exc
+            try:
+                req = UploadFileJsonRequest.model_validate(raw_json)
+            except ValidationError as exc:
+                raise StoreValidationError("invalid_upload_payload", f"上传参数校验失败：{exc.errors()[0].get('msg', 'invalid')}") from exc
+
+            if req.content_base64 is not None:
+                b64_text = req.content_base64.strip()
+                if "," in b64_text and b64_text.lower().startswith("data:"):
+                    b64_text = b64_text.split(",", 1)[1]
+                try:
+                    raw_bytes = base64.b64decode(b64_text, validate=True)
+                except Exception as exc:
+                    raise StoreValidationError("invalid_base64_upload", "Base64 文件内容解码失败。") from exc
+            elif req.content_text is not None:
+                raw_bytes = req.content_text.encode("utf-8")
+            else:
+                raise StoreValidationError(
+                    "missing_upload_content",
+                    "请提供 content_text 或 content_base64 文件内容。",
+                )
+
+            record = store.save_uploaded_file(
+                workspace_id=ws_id,
+                filename=req.filename,
+                raw_bytes=raw_bytes,
+                bu_id=req.bu_id,
+                kind=req.kind,
+                description=req.description,
+                access_tier=req.access_tier,
+            )
+
+        events.publish(
+            workspace_id=ws_id,
+            bu_id=record.bu_id,
+            event_type="kb_source_uploaded",
+            phase="kb_ingest",
+            title=f"已上传知识文件：{record.filename}",
+            detail=f"格式 {record.kind.upper()} · {record.row_count:,} 行 / {record.column_count} 列 · 映射表名 {record.table_name}",
+            payload={
+                "upload_id": record.upload_id,
+                "filename": record.filename,
+                "table_name": record.table_name,
+                "kind": record.kind,
+                "row_count": record.row_count,
+                "sha256": record.sha256,
+            },
+        )
+        return record
+
+    @app.get(
+        "/api/workspaces/{ws_id}/connections",
+        response_model=DbConnectionListResponse,
+        responses=error_responses,
+        tags=["kb-pipeline"],
+    )
+    def list_db_connections(ws_id: str) -> DbConnectionListResponse:
+        return DbConnectionListResponse(
+            workspace_id=ws_id,
+            connections=store.list_db_connections(ws_id),
+        )
+
+    @app.post(
+        "/api/workspaces/{ws_id}/connections",
+        response_model=DbConnectionRecord,
+        status_code=201,
+        responses=error_responses,
+        tags=["kb-pipeline"],
+    )
+    def create_db_connection(
+        ws_id: str,
+        payload: DbConnectionCreateRequest,
+    ) -> DbConnectionRecord:
+        store.get_workspace(ws_id)
+        eff_port, status, status_zh, health_msg_zh = _validate_readonly_db_connection(payload)
+        record = store.create_db_connection(
+            workspace_id=ws_id,
+            name=payload.name,
+            adapter_kind=payload.adapter_kind,
+            bu_id=payload.bu_id,
+            host=payload.host,
+            port=eff_port,
+            database=payload.database,
+            username=payload.username,
+            readonly_mode=payload.readonly_mode,
+            status=status,
+            status_zh=status_zh,
+            health_message_zh=health_msg_zh,
+        )
+        events.publish(
+            workspace_id=ws_id,
+            bu_id=record.bu_id,
+            event_type="kb_connection_added",
+            phase="kb_ingest",
+            title=f"已登记只读数据库：{record.name}（{record.adapter_kind}）",
+            detail=record.health_message_zh,
+            payload={
+                "connection_id": record.connection_id,
+                "adapter_kind": record.adapter_kind,
+                "database": record.database,
+                "status": record.status,
+            },
+        )
+        return record
+
+    @app.get(
+        "/api/workspaces/{ws_id}/sources/{table_name}/preview",
+        response_model=SourcePreviewResponse,
+        responses={
+            400: {"model": ErrorResponse},
+            403: {"model": PreviewDeniedResponse},
+            404: {"model": ErrorResponse},
+            409: {"model": ErrorResponse},
+        },
+        tags=["kb-pipeline"],
+    )
+    def preview_source_sample(
+        ws_id: str,
+        table_name: str,
+        actor_bu: BuId = Query(default="ecom_bu"),
+        stage: PreviewStage = Query(default="raw"),
+        limit: int = Query(default=10, ge=1, le=20),
+    ) -> Any:
+        preview, denied = execute_pep_guarded_preview(
+            store,
+            policy,
+            workspace_id=ws_id,
+            actor_bu=actor_bu,
+            table_name=table_name,
+            stage=stage,
+            limit=limit,
+        )
+        if denied is not None:
+            return JSONResponse(status_code=403, content=denied.model_dump())
+        assert preview is not None
+        return preview
+
+    @app.get(
+        "/api/workspaces/{ws_id}/kb/pipeline",
+        response_model=KbPipelineResponse,
+        responses=error_responses,
+        tags=["kb-pipeline"],
+    )
+    def get_kb_pipeline(ws_id: str) -> KbPipelineResponse:
+        return store.get_kb_pipeline_state(ws_id)
+
+    @app.put(
+        "/api/workspaces/{ws_id}/kb/schema-draft",
+        response_model=KbSchemaDraftRecord,
+        responses=error_responses,
+        tags=["kb-pipeline"],
+    )
+    def update_kb_schema_draft(
+        ws_id: str,
+        payload: KbSchemaDraftUpdateRequest,
+    ) -> KbSchemaDraftRecord:
+        draft = store.update_kb_schema_draft(
+            workspace_id=ws_id,
+            entity_name_zh=payload.entity_name_zh,
+            fields=payload.fields,
+        )
+        selected_cnt = sum(1 for f in draft.fields if f.selected)
+        events.publish(
+            workspace_id=ws_id,
+            bu_id="federation_mediator",
+            event_type="kb_schema_updated",
+            phase="kb_schema",
+            title=f"知识库 JSON 字段草案已保存（v{draft.version}）",
+            detail=f"模型「{draft.entity_name_zh}」· 已选 {selected_cnt}/{len(draft.fields)} 字段 · 哈希 {draft.schema_sha256[:12]}…",
+            payload={
+                "draft_id": draft.draft_id,
+                "version": draft.version,
+                "schema_sha256": draft.schema_sha256,
+                "status": draft.status,
+            },
+        )
+        return draft
+
+    @app.post(
+        "/api/workspaces/{ws_id}/kb/push-review",
+        response_model=KbSchemaDraftRecord,
+        responses=error_responses,
+        tags=["kb-pipeline"],
+    )
+    def push_kb_schema_review(
+        ws_id: str,
+        payload: KbPushReviewRequest,
+    ) -> KbSchemaDraftRecord:
+        draft = store.push_kb_schema_for_review(
+            workspace_id=ws_id,
+            schema_sha256=payload.schema_sha256,
+            note=payload.note,
+        )
+        events.publish(
+            workspace_id=ws_id,
+            bu_id="federation_mediator",
+            event_type="kb_review_pushed",
+            phase="kb_business_confirm",
+            title=f"已推送 JSON 结构 v{draft.version} 至双部门业务确认",
+            detail=f"锁定结构哈希 {draft.schema_sha256[:12]}…，等待财务部与电商部在同一工作区内完成口径签字。",
+            payload={
+                "draft_id": draft.draft_id,
+                "version": draft.version,
+                "schema_sha256": draft.schema_sha256,
+            },
+        )
+        return draft
+
+    @app.post(
+        "/api/workspaces/{ws_id}/kb/business-confirm",
+        response_model=KbBusinessConfirmResponse,
+        responses=error_responses,
+        tags=["kb-pipeline"],
+    )
+    def confirm_kb_business(
+        ws_id: str,
+        payload: KbBusinessConfirmRequest,
+    ) -> KbBusinessConfirmResponse:
+        resp = store.confirm_kb_schema_business(
+            workspace_id=ws_id,
+            actor_bu=payload.actor_bu,
+            decision=payload.decision,
+            version=payload.version,
+            schema_sha256=payload.schema_sha256,
+            note=payload.note,
+        )
+        if not resp.idempotent_replay:
+            receipt = store.append_policy_audit_receipt(
+                workspace_id=ws_id,
+                bu_id=payload.actor_bu,
+                actor_role=f"{payload.actor_bu}_owner",
+                tool_name="kb_business_confirm",
+                target_resource=f"kb_draft:{resp.schema_draft.draft_id}",
+                requested_tier="SHARED_CONTRACT",
+                decision="allow",
+                reason_code=(
+                    "kb_business_confirmed"
+                    if payload.decision == "approved"
+                    else "kb_business_rejected"
+                ),
+                detail=(
+                    f"{'财务部' if payload.actor_bu == 'fin_bu' else '电商部'}对知识库草案 v{payload.version} "
+                    f"（{payload.schema_sha256[:12]}…）记录了「{'同意' if payload.decision == 'approved' else '退回修订'}」签字。"
+                ),
+                dataset_sha256=payload.schema_sha256,
+            )
+            policy._emit_receipt(receipt)
+            events.publish(
+                workspace_id=ws_id,
+                bu_id=payload.actor_bu,
+                event_type="kb_business_confirmed",
+                phase="kb_business_confirm",
+                title=(
+                    f"{'财务部' if payload.actor_bu == 'fin_bu' else '电商部'}已完成口径确认"
+                    if payload.decision == "approved"
+                    else f"{'财务部' if payload.actor_bu == 'fin_bu' else '电商部'}已退回 JSON 草案修订"
+                ),
+                detail=(
+                    "财务部与电商部双方均已确认，第 6 步高权限终审入库已解锁！"
+                    if resp.final_approval_unlocked
+                    else f"当前草案状态：{resp.schema_draft.status}（需双方共同确认方可解锁终审）。"
+                ),
+                payload={
+                    "confirmation_id": resp.confirmation.confirmation_id,
+                    "actor_bu": payload.actor_bu,
+                    "decision": payload.decision,
+                    "version": payload.version,
+                    "schema_sha256": payload.schema_sha256,
+                    "final_approval_unlocked": resp.final_approval_unlocked,
+                },
+            )
+        return resp
+
+    @app.post(
+        "/api/workspaces/{ws_id}/kb/final-approve",
+        response_model=KbFinalApproveResponse,
+        responses=error_responses,
+        tags=["kb-pipeline"],
+    )
+    def final_approve_kb(
+        ws_id: str,
+        payload: KbFinalApproveRequest,
+    ) -> Any:
+        store.get_workspace(ws_id)
+        if payload.actor_role != "kb_admin":
+            deny_receipt = store.append_policy_audit_receipt(
+                workspace_id=ws_id,
+                bu_id="federation_mediator",
+                actor_role=payload.actor_role,
+                tool_name="kb_final_approve",
+                target_resource=f"kb_draft:{ws_id}",
+                requested_tier="SHARED_CONTRACT",
+                decision="deny",
+                reason_code="kb_admin_privilege_required",
+                detail=(
+                    f"权限不足：角色 {payload.actor_role!r} 无权执行第 6 步高权限终审入库，"
+                    "仅允许高权限知识库管理员 (kb_admin) 执行。"
+                ),
+                dataset_sha256=payload.schema_sha256,
+            )
+            policy._emit_receipt(deny_receipt)
+            return _error_json(
+                403,
+                "kb_admin_privilege_required",
+                "需要高权限知识库管理员 (kb_admin) 角色才能执行第 6 步正式入库终审。",
+                detail={"audit_receipt_id": deny_receipt.receipt_id},
+            )
+
+        resp = store.final_approve_kb_merge(
+            workspace_id=ws_id,
+            actor_role=payload.actor_role,
+            approver_name=payload.approver_name,
+            version=payload.version,
+            schema_sha256=payload.schema_sha256,
+            note=payload.note,
+        )
+        if not resp.idempotent_replay:
+            policy._emit_receipt(resp.audit_receipt)
+            events.publish(
+                workspace_id=ws_id,
+                bu_id="federation_mediator",
+                event_type="kb_entry_published",
+                phase="kb_merged",
+                title=f"企业知识库 {resp.entry.version} 已高权限终审正式生效",
+                detail=(
+                    f"终审人：{resp.entry.approved_by} · 合并字段 {resp.entry.fields_count} 项 · "
+                    f"哈希 {resp.entry.schema_sha256[:12]}…"
+                ),
+                payload={
+                    "entry_id": resp.entry.entry_id,
+                    "version": resp.entry.version,
+                    "schema_sha256": resp.entry.schema_sha256,
+                    "approved_by": resp.entry.approved_by,
+                    "audit_receipt_id": resp.audit_receipt.receipt_id,
+                },
+            )
+        return resp
 
     # -----------------------------------------------------------------------
     # Zone 1 Physical Cleansing & Knowledge-Structure Alignment

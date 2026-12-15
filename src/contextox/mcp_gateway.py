@@ -34,19 +34,308 @@ from contextox.cleansing import (
     propose_cleansing_plan,
 )
 from contextox.models import (
+    AccessTier,
     BU_TO_MCP_SCOPE,
     BuId,
     ErrorResponse,
+    KbSchemaField,
     MCP_SCOPE_TO_BU,
     McpBuScope,
+    PreviewDeniedResponse,
+    PreviewStage,
+    SourcePreviewResponse,
 )
 from contextox.policy import (
     CapabilityTokenPayload,
     PolicyEngine,
     PolicyTokenError,
+    _CANONICAL_TABLE_POLICY,
 )
 from contextox.runtime import EventBroker
 from contextox.store import GovernanceStore, StoreError
+
+
+_BU_LABEL_ZH: dict[str, str] = {
+    "fin_bu": "财务部",
+    "ecom_bu": "电商部",
+    "federation_mediator": "跨部门总控",
+}
+
+_TIER_LABEL_ZH: dict[str, str] = {
+    "PRIVATE_NEVER_CROSS": "绝密不跨境",
+    "ELEVATION_GATED": "审批脱敏可见",
+    "BOUNDARY_AGGREGATE": "仅聚合可见",
+    "SHARED_CONTRACT": "共享口径",
+}
+
+_SILVER_EXCLUDED_TABLES: frozenset[str] = frozenset(
+    {
+        "ecom_ad_creatives_bids",
+        "ecom_sku_supplier_cost",
+        "fin_company_pnl",
+        "fin_fixed_cost_payroll",
+    }
+)
+
+
+def _build_chinese_deny_message(
+    *,
+    reason_code: str,
+    actor_bu: BuId,
+    owner_bu: str,
+    table_name: str,
+    requested_tier: AccessTier,
+) -> str:
+    actor_zh = _BU_LABEL_ZH.get(actor_bu, actor_bu)
+    owner_zh = _BU_LABEL_ZH.get(owner_bu, owner_bu)
+    tier_zh = _TIER_LABEL_ZH.get(requested_tier, requested_tier)
+    if reason_code == "private_never_cross_denied":
+        return (
+            f"权限网关已拦截（403）：当前视角【{actor_zh}】无权查看【{owner_zh}】的「{tier_zh}」原始表 `{table_name}`。"
+            "请切换至归属部门视角查看，或进入第 3 步查看清洗脱敏后的聚合视图。"
+        )
+    if reason_code == "mediator_raw_table_forbidden":
+        return (
+            f"权限网关已拦截（403）：【跨部门总控】禁止直接读取各部门原始私密表 `{table_name}`（{tier_zh}）。"
+            "请切换至归属部门查看原始数据，或进入第 3 步预览清洗聚合视图。"
+        )
+    if reason_code == "elevation_grant_required":
+        return (
+            f"权限网关已拦截（403）：`{table_name}` 属于【{owner_zh}】的「审批脱敏可见」数据，"
+            f"当前【{actor_zh}】缺少有效跨部门授权，无法查看。"
+        )
+    if reason_code == "boundary_aggregate_raw_denied":
+        return (
+            f"权限网关已拦截（403）：`{table_name}` 属于「仅聚合可见」分级，跨部门视角不可读取原始明细行，"
+            "请切换到「清洗后聚合视图」预览（满足 k>=10 匿名保护）。"
+        )
+    if reason_code == "silver_excluded_private_table":
+        return (
+            f"权限网关已拦截（403）：`{table_name}` 属于「{tier_zh}」受控表，"
+            "在物理清洗阶段已被严格排除在跨部门清洗视图之外（零泄露隔离）。"
+        )
+    return (
+        f"权限网关已拦截（403）：【{actor_zh}】无权访问 `{table_name}`（原因：{reason_code}），"
+        "该次越权拦截已记入不可篡改审计流水。"
+    )
+
+
+def execute_pep_guarded_preview(
+    store: GovernanceStore,
+    policy: PolicyEngine,
+    *,
+    workspace_id: str,
+    actor_bu: BuId,
+    table_name: str,
+    stage: PreviewStage = "raw",
+    limit: int = 10,
+    token: str | None = None,
+    actor_role: str | None = None,
+) -> tuple[SourcePreviewResponse | None, PreviewDeniedResponse | None]:
+    """Authoritative Python PEP-enforced real sample preview shared by REST API and MCP Gateway."""
+    bounded_limit = max(1, min(int(limit), 20))
+    store.get_workspace(workspace_id)
+    eff_token = token or policy.mint_token(
+        workspace_id=workspace_id,
+        bu_id=actor_bu,
+        actor_role=actor_role or f"{actor_bu}_preview_viewer",
+    )
+
+    upload = store.get_uploaded_file(workspace_id, table_name)
+    src_meta = store.get_source_table(workspace_id, table_name)
+
+    resolved_owner: str = "unknown"
+    resolved_tier: AccessTier = "PRIVATE_NEVER_CROSS"
+    if upload is not None:
+        resolved_owner = upload.bu_id
+        resolved_tier = upload.access_tier
+    elif src_meta is not None:
+        resolved_owner = str(src_meta.get("bu_id") or "unknown")
+        resolved_tier = src_meta["access_tier"]
+    elif table_name in _CANONICAL_TABLE_POLICY:
+        owner_c, tier_c, _ = _CANONICAL_TABLE_POLICY[table_name]
+        resolved_owner = owner_c
+        resolved_tier = tier_c
+    elif table_name.startswith("silver_ecom."):
+        resolved_owner = "ecom_bu"
+        resolved_tier = "BOUNDARY_AGGREGATE"
+    elif table_name.startswith("silver_fin."):
+        resolved_owner = "fin_bu"
+        resolved_tier = "BOUNDARY_AGGREGATE"
+
+    if stage == "raw":
+        target_resource = upload.table_name if upload is not None else table_name
+        auth = policy.authorize(
+            token=eff_token,
+            tool_name="kb_preview_source_sample",
+            target_resource=target_resource,
+            raw_row_access=True,
+            expected_bu_id=actor_bu,
+            expected_workspace_id=workspace_id,
+        )
+        if not auth.allowed:
+            return None, PreviewDeniedResponse(
+                code=auth.reason_code,
+                message=auth.detail,
+                message_zh=_build_chinese_deny_message(
+                    reason_code=auth.reason_code,
+                    actor_bu=actor_bu,
+                    owner_bu=resolved_owner,
+                    table_name=table_name,
+                    requested_tier=auth.receipt.requested_tier,
+                ),
+                receipt_id=auth.receipt.receipt_id,
+                requested_tier=auth.receipt.requested_tier,
+                owner_bu=resolved_owner,
+                actor_bu=actor_bu,
+                table_name=table_name,
+            )
+
+        if upload is not None:
+            total_rows, cols, rows, highlights = store.read_uploaded_file_preview(
+                workspace_id, upload, limit=bounded_limit
+            )
+            return (
+                SourcePreviewResponse(
+                    workspace_id=workspace_id,
+                    table_name=upload.table_name,
+                    stage="raw",
+                    actor_bu=actor_bu,
+                    owner_bu=upload.bu_id,
+                    access_tier=upload.access_tier,
+                    silver_view_name=None,
+                    total_rows=total_rows,
+                    columns=cols,
+                    rows=rows,
+                    dirty_highlights=highlights,
+                    receipt_id=auth.receipt.receipt_id,
+                ),
+                None,
+            )
+
+        total_rows, cols, rows, highlights = store.read_raw_source_preview_rows(
+            workspace_id, table_name, limit=bounded_limit
+        )
+        return (
+            SourcePreviewResponse(
+                workspace_id=workspace_id,
+                table_name=table_name,
+                stage="raw",
+                actor_bu=actor_bu,
+                owner_bu=resolved_owner,
+                access_tier=resolved_tier,
+                silver_view_name=None,
+                total_rows=total_rows,
+                columns=cols,
+                rows=rows,
+                dirty_highlights=highlights,
+                receipt_id=auth.receipt.receipt_id,
+            ),
+            None,
+        )
+
+    # stage == "silver"
+    if table_name in _SILVER_EXCLUDED_TABLES:
+        receipt = store.append_policy_audit_receipt(
+            workspace_id=workspace_id,
+            bu_id=actor_bu,
+            actor_role=actor_role or f"{actor_bu}_preview_viewer",
+            tool_name="kb_preview_source_sample",
+            target_resource=f"silver:{table_name}",
+            requested_tier=resolved_tier,
+            decision="deny",
+            reason_code="silver_excluded_private_table",
+            detail=(
+                f"Table {table_name!r} ({resolved_tier}) is strictly excluded from Silver cross-BU views."
+            ),
+        )
+        policy._emit_receipt(receipt)
+        return None, PreviewDeniedResponse(
+            code="silver_excluded_private_table",
+            message=receipt.detail,
+            message_zh=_build_chinese_deny_message(
+                reason_code="silver_excluded_private_table",
+                actor_bu=actor_bu,
+                owner_bu=resolved_owner,
+                table_name=table_name,
+                requested_tier=resolved_tier,
+            ),
+            receipt_id=receipt.receipt_id,
+            requested_tier=resolved_tier,
+            owner_bu=resolved_owner,
+            actor_bu=actor_bu,
+            table_name=table_name,
+        )
+
+    auth = policy.authorize(
+        token=eff_token,
+        tool_name="kb_preview_source_sample",
+        target_resource=f"silver:{table_name}",
+        requested_tier="BOUNDARY_AGGREGATE",
+        raw_row_access=False,
+        expected_bu_id=actor_bu,
+        expected_workspace_id=workspace_id,
+    )
+    if not auth.allowed:
+        return None, PreviewDeniedResponse(
+            code=auth.reason_code,
+            message=auth.detail,
+            message_zh=_build_chinese_deny_message(
+                reason_code=auth.reason_code,
+                actor_bu=actor_bu,
+                owner_bu=resolved_owner,
+                table_name=table_name,
+                requested_tier=auth.receipt.requested_tier,
+            ),
+            receipt_id=auth.receipt.receipt_id,
+            requested_tier=auth.receipt.requested_tier,
+            owner_bu=resolved_owner,
+            actor_bu=actor_bu,
+            table_name=table_name,
+        )
+
+    if upload is not None:
+        total_rows, cols, rows, highlights = store.read_uploaded_file_preview(
+            workspace_id, upload, limit=bounded_limit
+        )
+        return (
+            SourcePreviewResponse(
+                workspace_id=workspace_id,
+                table_name=upload.table_name,
+                stage="silver",
+                actor_bu=actor_bu,
+                owner_bu=upload.bu_id,
+                access_tier=upload.access_tier,
+                silver_view_name=None,
+                total_rows=total_rows,
+                columns=cols,
+                rows=rows,
+                dirty_highlights=highlights,
+                receipt_id=auth.receipt.receipt_id,
+            ),
+            None,
+        )
+
+    silver_view_name, total_rows, cols, rows = store.read_silver_view_preview_rows(
+        workspace_id, table_name, actor_bu, limit=bounded_limit
+    )
+    return (
+        SourcePreviewResponse(
+            workspace_id=workspace_id,
+            table_name=table_name,
+            stage="silver",
+            actor_bu=actor_bu,
+            owner_bu=resolved_owner,
+            access_tier="BOUNDARY_AGGREGATE",
+            silver_view_name=silver_view_name,
+            total_rows=total_rows,
+            columns=cols,
+            rows=rows,
+            dirty_highlights=[],
+            receipt_id=auth.receipt.receipt_id,
+        ),
+        None,
+    )
 
 
 @dataclass(frozen=True)
@@ -761,6 +1050,228 @@ class McpGateway:
                 "audit_receipt": auth.receipt.model_dump(),
             }
 
+        @server.tool(
+            name="kb_get_pipeline_status",
+            description="查询当前工作区的 6 步知识库构建进度、已上传文件、只读数据库连接、JSON 字段草案及双边确认/终审状态。",
+        )
+        def kb_get_pipeline_status(
+            requested_workspace_id: str | None = None,
+        ) -> dict[str, Any]:
+            ctx = _require_context()
+            spoof = check_spoof(
+                ctx,
+                "kb_get_pipeline_status",
+                requested_workspace_id=requested_workspace_id,
+            )
+            if spoof is not None:
+                return spoof
+
+            ws_id = ctx.payload.workspace_id
+            bu_id = ctx.payload.bu_id
+            auth = policy.authorize(
+                token=ctx.raw_token,
+                tool_name="kb_get_pipeline_status",
+                target_resource=f"kb_pipeline:{ws_id}",
+                requested_tier="SHARED_CONTRACT",
+                raw_row_access=False,
+                expected_bu_id=bu_id,
+                expected_workspace_id=ws_id,
+            )
+            if not auth.allowed:
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "http_status": auth.http_status,
+                    "reason_code": auth.reason_code,
+                    "audit_receipt_id": auth.receipt.receipt_id,
+                }
+            pipeline = store.get_kb_pipeline_state(ws_id)
+            return {
+                "ok": True,
+                "verified_bu_id": bu_id,
+                "audit_receipt_id": auth.receipt.receipt_id,
+                "pipeline": pipeline.model_dump(),
+            }
+
+        @server.tool(
+            name="kb_preview_source_sample",
+            description="受 Python 权限网关（PEP）保护的真实样本预览（stage='raw' 查看原始脏数据与高亮标签，stage='silver' 查看清洗后标准视图；跨部门绝密原始表将被 403 拦截并记入审计）。",
+        )
+        def kb_preview_source_sample(
+            table_name: str,
+            stage: str = "raw",
+            limit: int = 5,
+            requested_bu_id: str | None = None,
+        ) -> dict[str, Any]:
+            ctx = _require_context()
+            spoof = check_spoof(
+                ctx,
+                "kb_preview_source_sample",
+                requested_bu_id=requested_bu_id,
+            )
+            if spoof is not None:
+                return spoof
+
+            if stage not in ("raw", "silver"):
+                return {
+                    "ok": False,
+                    "error": "invalid_preview_stage",
+                    "message_zh": "stage 参数仅支持 'raw' 或 'silver'。",
+                }
+
+            ws_id = ctx.payload.workspace_id
+            bu_id = ctx.payload.bu_id
+            try:
+                preview, denied = execute_pep_guarded_preview(
+                    store,
+                    policy,
+                    workspace_id=ws_id,
+                    actor_bu=bu_id,
+                    table_name=table_name,
+                    stage=stage,  # type: ignore[arg-type]
+                    limit=max(1, min(int(limit), 20)),
+                    token=ctx.raw_token,
+                    actor_role=ctx.payload.actor_role,
+                )
+            except StoreError as exc:
+                return {
+                    "ok": False,
+                    "error": exc.code,
+                    "message": exc.message,
+                    "message_zh": exc.message,
+                }
+
+            if denied is not None:
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "http_status": 403,
+                    **denied.model_dump(),
+                }
+            assert preview is not None
+            return {
+                "ok": True,
+                "audit_receipt_id": preview.receipt_id,
+                "preview": preview.model_dump(),
+            }
+
+        @server.tool(
+            name="kb_propose_json_schema",
+            description="设计或更新企业知识库第 4 步可编辑 JSON 字段草案（仅生成/修订草案并同步至工作台，绝不替代财务/电商双边确认或高权限终审入库）。",
+        )
+        def kb_propose_json_schema(
+            entity_name_zh: str | None = None,
+            selected_field_keys: list[str] | None = None,
+            field_updates: list[dict[str, Any]] | None = None,
+            requested_workspace_id: str | None = None,
+        ) -> dict[str, Any]:
+            ctx = _require_context()
+            spoof = check_spoof(
+                ctx,
+                "kb_propose_json_schema",
+                requested_workspace_id=requested_workspace_id,
+            )
+            if spoof is not None:
+                return spoof
+
+            ws_id = ctx.payload.workspace_id
+            bu_id = ctx.payload.bu_id
+            auth = policy.authorize(
+                token=ctx.raw_token,
+                tool_name="kb_propose_json_schema",
+                target_resource=f"kb_schema_draft:{ws_id}",
+                requested_tier="SHARED_CONTRACT",
+                raw_row_access=False,
+                expected_bu_id=bu_id,
+                expected_workspace_id=ws_id,
+            )
+            if not auth.allowed:
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "http_status": auth.http_status,
+                    "reason_code": auth.reason_code,
+                    "audit_receipt_id": auth.receipt.receipt_id,
+                }
+
+            current = store.get_or_create_kb_schema_draft(ws_id)
+            next_title = (entity_name_zh or current.entity_name_zh).strip() or current.entity_name_zh
+            fields_by_key: dict[str, KbSchemaField] = {f.key: f for f in current.fields}
+            ordered_keys = [f.key for f in current.fields]
+
+            if selected_field_keys is not None:
+                selected_set = set(selected_field_keys)
+                for k in ordered_keys:
+                    f = fields_by_key[k]
+                    fields_by_key[k] = f.model_copy(update={"selected": (k in selected_set)})
+
+            if field_updates:
+                for raw_upd in field_updates:
+                    if not isinstance(raw_upd, dict) or not isinstance(raw_upd.get("key"), str):
+                        continue
+                    k = raw_upd["key"].strip()
+                    if k in fields_by_key:
+                        merged_data = fields_by_key[k].model_dump()
+                        for allowed_key in (
+                            "label_zh",
+                            "json_type",
+                            "source_mapping",
+                            "formula_zh",
+                            "access_tier",
+                            "selected",
+                            "description_zh",
+                        ):
+                            if allowed_key in raw_upd and raw_upd[allowed_key] is not None:
+                                merged_data[allowed_key] = raw_upd[allowed_key]
+                        try:
+                            fields_by_key[k] = KbSchemaField.model_validate(merged_data)
+                        except Exception:
+                            continue
+                    else:
+                        try:
+                            new_field = KbSchemaField.model_validate(raw_upd)
+                            fields_by_key[new_field.key] = new_field
+                            ordered_keys.append(new_field.key)
+                        except Exception:
+                            continue
+
+            next_fields = [fields_by_key[k] for k in ordered_keys]
+            if entity_name_zh is None and selected_field_keys is None and not field_updates:
+                updated = current
+            else:
+                try:
+                    updated = store.update_kb_schema_draft(
+                        workspace_id=ws_id,
+                        entity_name_zh=next_title,
+                        fields=next_fields,
+                    )
+                except StoreError as exc:
+                    return {"ok": False, "error": exc.code, "message_zh": exc.message}
+                events.publish(
+                    workspace_id=ws_id,
+                    bu_id=bu_id,
+                    event_type="kb_schema_updated",
+                    phase="kb_schema",
+                    title=f"知识库 JSON 字段草案已更新至 v{updated.version}",
+                    detail=f"模型：{updated.entity_name_zh} · 指纹 {updated.schema_sha256[:12]}…",
+                    payload={
+                        "draft_id": updated.draft_id,
+                        "version": updated.version,
+                        "schema_sha256": updated.schema_sha256,
+                    },
+                )
+
+            return {
+                "ok": True,
+                "audit_receipt_id": auth.receipt.receipt_id,
+                "schema_draft": updated.model_dump(),
+                "next_step_zh": (
+                    "知识库 JSON 字段草案已同步至右侧工作台第 4 步。"
+                    "请核对勾选字段与口径公式后点击「保存并推送给业务确认」，"
+                    "由财务部与电商部双边确认后再经高权限终审正式入库。"
+                ),
+            }
+
     @asynccontextmanager
     async def lifespan(self) -> AsyncIterator[None]:
         async with AsyncExitStack() as stack:
@@ -786,4 +1297,10 @@ class McpGateway:
             )
 
 
-__all__ = ["McpGateway", "VerifiedMcpContext", "BU_TO_MCP_SCOPE", "MCP_SCOPE_TO_BU"]
+__all__ = [
+    "McpGateway",
+    "VerifiedMcpContext",
+    "BU_TO_MCP_SCOPE",
+    "MCP_SCOPE_TO_BU",
+    "execute_pep_guarded_preview",
+]

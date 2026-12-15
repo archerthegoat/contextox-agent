@@ -363,7 +363,7 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                     self.assertEqual(status, 401)
                     self.assertEqual(json.loads(mcp_unauth.decode("utf-8"))["code"], "missing_bearer_token")
 
-                    # 12. POST /mcp/bu-finance WITH valid Finance HMAC Bearer token -> HTTP 200 (9 tools)
+                    # 12. POST /mcp/bu-finance WITH valid Finance HMAC Bearer token -> HTTP 200 (12 tools)
                     fin_token = stack.app.state.policy.mint_token(workspace_id=ws_id, bu_id="fin_bu")
                     status, _, _, mcp_ok = await asyncio.to_thread(
                         _http_call,
@@ -378,8 +378,11 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                     )
                     self.assertEqual(status, 200)
                     tools = {t["name"] for t in json.loads(mcp_ok.decode("utf-8"))["result"]["tools"]}
-                    self.assertEqual(len(tools), 9)
+                    self.assertEqual(len(tools), 12)
                     self.assertIn("de_detect_cross_bu_conflicts", tools)
+                    self.assertIn("kb_get_pipeline_status", tools)
+                    self.assertIn("kb_preview_source_sample", tools)
+                    self.assertIn("kb_propose_json_schema", tools)
 
                     # 13. SSE stream through front-door proxy (`?once=true`) returns 200 text/event-stream
                     status, hdrs, _, sse_raw = await asyncio.to_thread(

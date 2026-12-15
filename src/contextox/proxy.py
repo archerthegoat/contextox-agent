@@ -215,6 +215,38 @@ class LoopbackReverseProxy:
         self._server: asyncio.AbstractServer | None = None
         self._actual_port: int = self.port
         self._active_tasks: set[asyncio.Task[None]] = set()
+        self._boot_locks: dict[tuple[str, str], asyncio.Lock] = {}
+
+    def _boot_lock(self, ws_id: str, bu_slug: str) -> asyncio.Lock:
+        key = (ws_id, bu_slug)
+        lock = self._boot_locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._boot_locks[key] = lock
+        return lock
+
+    def _resolve_referer_bu_slug(self, headers: list[tuple[str, str]]) -> str | None:
+        """Extract a validated loopback BU slug from `Referer: http://127.0.0.1:<port>/bu/{slug}/...`."""
+        referer = _header_value(headers, "referer")
+        if not referer:
+            return None
+        try:
+            ref = urlsplit(referer)
+        except Exception:
+            return None
+        if ref.scheme != "http":
+            return None
+        if ref.hostname not in (LOOPBACK_HOST, "localhost"):
+            return None
+        if self._actual_port > 0 and ref.port != self._actual_port:
+            return None
+        ref_match = _BU_PATH_RE.match(ref.path or "")
+        if not ref_match:
+            return None
+        ref_slug = ref_match.group(1)
+        if ref_slug not in SLUG_TO_BU_ID:
+            return None
+        return ref_slug
 
     @property
     def actual_port(self) -> int:
@@ -349,7 +381,8 @@ class LoopbackReverseProxy:
 
                 ws_id = await self._workspace_id_resolver()
                 try:
-                    inst = await self.dsh_web_pool.aensure_started(ws_id, bu_slug)
+                    async with self._boot_lock(ws_id, bu_slug):
+                        inst = await self.dsh_web_pool.aensure_started(ws_id, bu_slug)
                 except DshWebBootError as exc:
                     body = f'{{"code":"dsh_web_boot_failed","message":"{str(exc)}"}}'.encode("utf-8")
                     await _send_simple_response(
@@ -393,7 +426,27 @@ class LoopbackReverseProxy:
                 )
                 return
 
-            # 4. Fail closed on unrecognized paths
+            # 4. Recover non-prefixed browser GET/HEAD navigations (e.g. `/settings`, `/sessions/...`)
+            # when carrying a validated loopback `Referer: http://127.0.0.1:<port>/bu/{slug}/...`.
+            if (
+                method in ("GET", "HEAD")
+                and path.startswith("/")
+                and not path.startswith("//")
+                and not path.startswith("/bu/")
+                and ".." not in path.split("/")
+            ):
+                ref_slug = self._resolve_referer_bu_slug(headers)
+                if ref_slug is not None:
+                    loc = f"/bu/{ref_slug}{path}" + (f"?{query}" if query else "")
+                    await _send_simple_response(
+                        client_writer,
+                        302,
+                        "Found",
+                        extra_headers=[("Location", loc)],
+                    )
+                    return
+
+            # 5. Fail closed on unrecognized paths
             await _send_simple_response(
                 client_writer,
                 404,
@@ -492,6 +545,7 @@ class LoopbackReverseProxy:
                 )
                 return
 
+            is_redirect = resp_status in (301, 302, 303, 307, 308)
             rewritten_headers: list[tuple[str, str]] = []
             for name, value in resp_headers:
                 low = name.lower()
@@ -499,12 +553,16 @@ class LoopbackReverseProxy:
                     continue
                 if low == "connection" and not (is_websocket and resp_status == 101):
                     continue
+                if is_redirect and low == "cache-control":
+                    continue
                 if bu_slug is not None and low == "set-cookie":
                     value = _rewrite_set_cookie_path(value, bu_slug)
                 elif bu_slug is not None and low == "location":
                     value = _rewrite_location_header(value, bu_slug)
                 rewritten_headers.append((name, value))
 
+            if is_redirect:
+                rewritten_headers.append(("Cache-Control", "no-store"))
             if not (is_websocket and resp_status == 101):
                 rewritten_headers.append(("Connection", "close"))
 
