@@ -6,12 +6,14 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 import sys
-from typing import Any, AsyncIterator
+import threading
+from typing import Any, AsyncIterator, Literal
 from uuid import uuid4
 
 import duckdb
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict
 
 from contextox import __version__
 from contextox.adapters.base import AdapterSecurityError, utc_now_rfc3339
@@ -25,7 +27,7 @@ from contextox.credentials import (
     CredentialUnavailableError,
     MacKeychain,
     external_key_source,
-    provider_key,
+    provider_key_safe,
 )
 from contextox.data_seed import seed_finance_ecom_v2
 from contextox.local_install import data_directory, static_directory
@@ -35,6 +37,7 @@ from contextox.models import (
     AdjudicationSignRequest,
     AdjudicationSignResponse,
     AuditReceiptListResponse,
+    BU_TO_MCP_SCOPE,
     BuId,
     CleansingCompileRequest,
     CleansingCompileResponse,
@@ -64,10 +67,16 @@ from contextox.models import (
 )
 from contextox.policy import PolicyDeniedError, PolicyEngine, PolicyTokenError
 from contextox.runtime import (
+    DEFAULT_WEB_MODEL,
+    DEFAULT_WEB_REASONING_EFFORT,
     DshHarnessPool,
+    DshWebPool,
     EventBroker,
+    SLUG_TO_BU_ID,
+    WEB_LOCKDOWN_DISABLED_PLUGINS,
     default_skill_directory,
     verify_dsh_lockdown_with_binary,
+    verify_dsh_web_lockdown_with_binary,
 )
 from contextox.store import (
     GovernanceStore,
@@ -77,6 +86,60 @@ from contextox.store import (
 )
 
 LOOPBACK_HOST = "127.0.0.1"
+DEFAULT_BOOTSTRAP_WORKSPACE_NAME = "Qinglan Oct-2026 Governance"
+
+
+class DshWebInstanceStatus(BaseModel):
+    """Non-secret runtime status of one OS-isolated `dsh --profile web` BU process."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    bu_id: BuId
+    bu_slug: Literal["finance", "ecommerce", "federation"]
+    mcp_scope: str
+    status: Literal["running", "stopped", "error"]
+    pid: int | None = None
+    port: int | None = None
+    rss_mb: float | None = None
+    public_url: str
+    path_prefix: str
+
+
+class LockdownSummary(BaseModel):
+    """Declarative `dsh --profile web` Lockdown posture summary for the Cantir UI."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    profile: str = "web"
+    telemetry_disabled: bool = True
+    session_log_deepseek_disabled: bool = True
+    otel_disabled: bool = True
+    coding_tools_disabled: bool = True
+    disabled_plugin_count: int
+    skill_isolation_enforced: bool = True
+    mcp_env_bound: bool = True
+
+
+class CantirBootstrapResponse(BaseModel):
+    """Single-call hydration payload for `plugins/cantir-ui` inside `dsh --profile web`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    workspace_name: str
+    enterprise_name: str
+    actor_mode: Literal["local-simulated-bu-actor"] = "local-simulated-bu-actor"
+    seeded: bool
+    total_rows: int
+    table_count: int
+    bu_instances: list[DshWebInstanceStatus]
+    doctor_ok: bool
+    lockdown_summary: LockdownSummary
+    default_model: str
+    reasoning_effort: str
+    api_key_configured: bool
+    api_key_source: str
 
 
 def _detect_api_key_source() -> tuple[bool, str]:
@@ -93,10 +156,7 @@ def _detect_api_key_source() -> tuple[bool, str]:
 
 
 def _safe_provider_key() -> str | None:
-    try:
-        return provider_key()
-    except CredentialUnavailableError:
-        return None
+    return provider_key_safe()
 
 
 def build_doctor_report(
@@ -204,7 +264,7 @@ def build_doctor_report(
             )
         )
 
-    # DeepSeek Harness bundled dsh binary + declarative Lockdown Patch check
+    # DeepSeek Harness bundled dsh binary + declarative Lockdown Patch check (sdk + web profiles)
     resolved_skills = skill_dir or default_skill_directory()
     dsh_ok, dsh_detail = verify_dsh_lockdown_with_binary(resolved_skills)
     checks.append(
@@ -213,6 +273,16 @@ def build_doctor_report(
             label="DeepSeek Harness (dsh) & Lockdown Patch",
             status="PASS" if dsh_ok else "FAIL",
             detail=dsh_detail,
+            blocking=True,
+        )
+    )
+    web_ok, web_detail = verify_dsh_web_lockdown_with_binary(resolved_skills)
+    checks.append(
+        DoctorCheckItem(
+            check_id="dsh_web_lockdown",
+            label="DeepSeek Harness Web Profile Lockdown",
+            status="PASS" if web_ok else "FAIL",
+            detail=web_detail,
             blocking=True,
         )
     )
@@ -295,6 +365,9 @@ def create_app(
     port: int = 8765,
     static_dir: Path | str | None = None,
     skill_dir: Path | str | None = None,
+    dsh_web_pool: DshWebPool | None = None,
+    default_model: str = DEFAULT_WEB_MODEL,
+    reasoning_effort: str = DEFAULT_WEB_REASONING_EFFORT,
 ) -> FastAPI:
     """Create the Cantir v2 FastAPI application with mounted loopback MCP Gateway."""
     resolved_data_dir = Path(data_dir).expanduser().resolve() if data_dir else data_directory().resolve()
@@ -313,6 +386,8 @@ def create_app(
         api_key_provider=_safe_provider_key,
     )
     mcp_gateway = McpGateway(store=store, policy=policy, events=events)
+    bootstrap_lock = threading.Lock()
+    doctor_cache: dict[str, bool | None] = {"ok": None}
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -320,6 +395,8 @@ def create_app(
             try:
                 yield
             finally:
+                if app.state.dsh_web_pool is not None:
+                    app.state.dsh_web_pool.shutdown_all()
                 harness_pool.close()
                 store.close()
 
@@ -337,12 +414,59 @@ def create_app(
     app.state.policy = policy
     app.state.events = events
     app.state.harness_pool = harness_pool
+    app.state.dsh_web_pool = dsh_web_pool
     app.state.mcp_gateway = mcp_gateway
     app.state.data_dir = resolved_data_dir
     app.state.static_dir = resolved_static_dir
     app.state.skill_dir = resolved_skill_dir
+    app.state.default_model = default_model
+    app.state.reasoning_effort = reasoning_effort
+    app.state.front_port = port
     # Compatibility binding for `local_settings.py`
     app.state.path2_runtime = harness_pool
+
+    def ensure_default_workspace(*, auto_seed: bool = True) -> Workspace:
+        """Idempotently ensure a default workspace exists (and optionally seeds the 505,600-row dataset)."""
+        with bootstrap_lock:
+            existing = store.list_workspaces()
+            if existing:
+                ws = existing[0]
+            else:
+                ws = store.create_workspace(
+                    name=DEFAULT_BOOTSTRAP_WORKSPACE_NAME,
+                    description=(
+                        "Cross-BU Federated DE Alignment & Governance workspace for "
+                        "Qinglan Outdoor (2026-10 Revenue Bridge & Marketing ROI)."
+                    ),
+                    enterprise_name="Qinglan Outdoor (青岚轻户外)",
+                )
+                events.publish(
+                    workspace_id=ws.workspace_id,
+                    event_type="workspace_created",
+                    phase="setup",
+                    title=f"Workspace {ws.name} initialized",
+                    detail="Created isolated fin_bu, ecom_bu, and federation_mediator scopes.",
+                    payload={"workspace_id": ws.workspace_id},
+                )
+            if auto_seed and not ws.seeded:
+                dataset_dir = store.workspace_dataset_dir(ws.workspace_id)
+                manifest = seed_finance_ecom_v2(dataset_dir, seed=42)
+                ws = store.register_seed_manifest(ws.workspace_id, dataset_dir, manifest)
+                events.publish(
+                    workspace_id=ws.workspace_id,
+                    event_type="dataset_seeded",
+                    phase="zone0_seed",
+                    title=f"Seeded {manifest.total_rows:,} dirty rows across {manifest.table_count} tables",
+                    detail=f"Deterministic Zone 0 Parquet/CSV manifest sha256={manifest.manifest_sha256[:12]}…",
+                    payload={
+                        "total_rows": manifest.total_rows,
+                        "table_count": manifest.table_count,
+                        "manifest_sha256": manifest.manifest_sha256,
+                    },
+                )
+            return ws
+
+    app.state.ensure_default_workspace = ensure_default_workspace
 
     # Mount local macOS Keychain settings boundary cleanly
     install_settings_routes(app, agent_profile="v2-federated")
@@ -415,10 +539,77 @@ def create_app(
 
     @app.get("/api/doctor", response_model=DoctorReport, tags=["system"])
     def get_doctor() -> DoctorReport:
-        return build_doctor_report(
+        report = build_doctor_report(
             data_dir=resolved_data_dir,
             static_dir=resolved_static_dir,
             skill_dir=resolved_skill_dir,
+        )
+        doctor_cache["ok"] = report.ok
+        return report
+
+    @app.get(
+        "/api/cantir/bootstrap",
+        response_model=CantirBootstrapResponse,
+        tags=["system"],
+    )
+    def get_cantir_bootstrap(
+        auto_seed: bool = Query(default=True),
+    ) -> CantirBootstrapResponse:
+        ws = ensure_default_workspace(auto_seed=auto_seed)
+        if doctor_cache["ok"] is None:
+            doctor_cache["ok"] = build_doctor_report(
+                data_dir=resolved_data_dir,
+                static_dir=resolved_static_dir,
+                skill_dir=resolved_skill_dir,
+            ).ok
+        pool: DshWebPool | None = app.state.dsh_web_pool
+        if pool is not None:
+            raw_instances = pool.status_for_workspace(ws.workspace_id)
+            eff_model = pool.default_model
+            eff_effort = pool.reasoning_effort
+        else:
+            raw_instances = [
+                {
+                    "workspace_id": ws.workspace_id,
+                    "bu_id": bu_id,
+                    "bu_slug": slug,
+                    "mcp_scope": BU_TO_MCP_SCOPE[bu_id],
+                    "status": "stopped",
+                    "pid": None,
+                    "port": None,
+                    "rss_mb": None,
+                    "public_url": f"http://{LOOPBACK_HOST}:{app.state.front_port}/bu/{slug}/",
+                    "path_prefix": f"/bu/{slug}/",
+                }
+                for slug, bu_id in SLUG_TO_BU_ID.items()
+            ]
+            eff_model = app.state.default_model
+            eff_effort = app.state.reasoning_effort
+
+        key_ok, key_source = _detect_api_key_source()
+        return CantirBootstrapResponse(
+            workspace_id=ws.workspace_id,
+            workspace_name=ws.name,
+            enterprise_name=ws.enterprise_name,
+            seeded=ws.seeded,
+            total_rows=ws.total_rows,
+            table_count=ws.table_count,
+            bu_instances=[DshWebInstanceStatus(**item) for item in raw_instances],
+            doctor_ok=bool(doctor_cache["ok"]),
+            lockdown_summary=LockdownSummary(
+                profile="web",
+                telemetry_disabled=True,
+                session_log_deepseek_disabled=True,
+                otel_disabled=True,
+                coding_tools_disabled=True,
+                disabled_plugin_count=len(WEB_LOCKDOWN_DISABLED_PLUGINS),
+                skill_isolation_enforced=True,
+                mcp_env_bound=True,
+            ),
+            default_model=eff_model,
+            reasoning_effort=eff_effort,
+            api_key_configured=key_ok,
+            api_key_source=key_source,
         )
 
     @app.get("/api/settings", response_model=ModelSettingsResponse, tags=["settings"])

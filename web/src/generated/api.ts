@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/cantir/bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Cantir Bootstrap */
+        get: operations["get_cantir_bootstrap_api_cantir_bootstrap_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/doctor": {
         parameters: {
             query?: never;
@@ -489,6 +506,43 @@ export interface components {
             silver_plan_id?: string | null;
             /** Silver Plan Sha256 */
             silver_plan_sha256?: string | null;
+        };
+        /**
+         * CantirBootstrapResponse
+         * @description Single-call hydration payload for `plugins/cantir-ui` inside `dsh --profile web`.
+         */
+        CantirBootstrapResponse: {
+            /**
+             * Actor Mode
+             * @default local-simulated-bu-actor
+             * @constant
+             */
+            actor_mode: "local-simulated-bu-actor";
+            /** Api Key Configured */
+            api_key_configured: boolean;
+            /** Api Key Source */
+            api_key_source: string;
+            /** Bu Instances */
+            bu_instances: components["schemas"]["DshWebInstanceStatus"][];
+            /** Default Model */
+            default_model: string;
+            /** Doctor Ok */
+            doctor_ok: boolean;
+            /** Enterprise Name */
+            enterprise_name: string;
+            lockdown_summary: components["schemas"]["LockdownSummary"];
+            /** Reasoning Effort */
+            reasoning_effort: string;
+            /** Seeded */
+            seeded: boolean;
+            /** Table Count */
+            table_count: number;
+            /** Total Rows */
+            total_rows: number;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Workspace Name */
+            workspace_name: string;
         };
         /**
          * ChannelReconciliationRow
@@ -1067,6 +1121,41 @@ export interface components {
             unit: string;
         };
         /**
+         * DshWebInstanceStatus
+         * @description Non-secret runtime status of one OS-isolated `dsh --profile web` BU process.
+         */
+        DshWebInstanceStatus: {
+            /**
+             * Bu Id
+             * @enum {string}
+             */
+            bu_id: "fin_bu" | "ecom_bu" | "federation_mediator";
+            /**
+             * Bu Slug
+             * @enum {string}
+             */
+            bu_slug: "finance" | "ecommerce" | "federation";
+            /** Mcp Scope */
+            mcp_scope: string;
+            /** Path Prefix */
+            path_prefix: string;
+            /** Pid */
+            pid?: number | null;
+            /** Port */
+            port?: number | null;
+            /** Public Url */
+            public_url: string;
+            /** Rss Mb */
+            rss_mb?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "stopped" | "error";
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
          * DualBuAdjudicationProposal
          * @description Structured Dual-BU Adjudication Card proposal ready for cryptographic sign-off.
          */
@@ -1249,6 +1338,49 @@ export interface components {
             timestamp: string;
             /** Version */
             version: string;
+        };
+        /**
+         * LockdownSummary
+         * @description Declarative `dsh --profile web` Lockdown posture summary for the Cantir UI.
+         */
+        LockdownSummary: {
+            /**
+             * Coding Tools Disabled
+             * @default true
+             */
+            coding_tools_disabled: boolean;
+            /** Disabled Plugin Count */
+            disabled_plugin_count: number;
+            /**
+             * Mcp Env Bound
+             * @default true
+             */
+            mcp_env_bound: boolean;
+            /**
+             * Otel Disabled
+             * @default true
+             */
+            otel_disabled: boolean;
+            /**
+             * Profile
+             * @default web
+             */
+            profile: string;
+            /**
+             * Session Log Deepseek Disabled
+             * @default true
+             */
+            session_log_deepseek_disabled: boolean;
+            /**
+             * Skill Isolation Enforced
+             * @default true
+             */
+            skill_isolation_enforced: boolean;
+            /**
+             * Telemetry Disabled
+             * @default true
+             */
+            telemetry_disabled: boolean;
         };
         /**
          * MarketingBridgeSummary
@@ -1862,6 +1994,37 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_cantir_bootstrap_api_cantir_bootstrap_get: {
+        parameters: {
+            query?: {
+                auto_seed?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CantirBootstrapResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_doctor_api_doctor_get: {
         parameters: {
             query?: never;

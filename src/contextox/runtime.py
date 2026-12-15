@@ -17,13 +17,16 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
-from typing import Any, Callable
+import time
+from typing import Any, Callable, Literal
 from uuid import uuid4
 
 from deepseek_harness import (
@@ -167,6 +170,7 @@ MANDATORY_DISABLED_SECURITY_PLUGINS: frozenset[str] = frozenset(
 )
 
 _TOKEN_LITERAL_RE = re.compile(r"Bearer\s+[A-Za-z0-9_-]{12,}\.[0-9a-fA-F]{32,}")
+_API_KEY_LITERAL_RE = re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{16,}")
 
 
 class LockdownAuditError(Exception):
@@ -195,6 +199,229 @@ def default_skill_directory() -> Path:
     return Path(__file__).resolve().parents[2] / "skills"
 
 
+def default_cantir_plugin_entry_path() -> Path:
+    """Resolve the repository-local Cantir Cordis UI plugin entrypoint (`plugins/cantir-ui/index.js`)."""
+    return Path(__file__).resolve().parents[2] / "plugins" / "cantir-ui" / "index.js"
+
+
+BuSlug = Literal["finance", "ecommerce", "federation"]
+
+BU_ID_TO_SLUG: dict[BuId, BuSlug] = {
+    "fin_bu": "finance",
+    "ecom_bu": "ecommerce",
+    "federation_mediator": "federation",
+}
+
+SLUG_TO_BU_ID: dict[BuSlug, BuId] = {
+    "finance": "fin_bu",
+    "ecommerce": "ecom_bu",
+    "federation": "federation_mediator",
+}
+
+DEFAULT_WEB_MODEL = "deepseek-flash"
+DEFAULT_WEB_REASONING_EFFORT = "high"
+
+# Empirically verified 0-warning top-level plugin disable list for `dsh --profile web`.
+# NOTE: `tool-document`, `tool-schedule`, `tool-cordis`, and `present` live inside presets in
+# `profile="web"` (not top-level); they are eliminated by disabling `preset-ptc`/`preset-minimal`/
+# `preset-cordis` and replacing `preset-standard` with our locked Cantir preset.
+WEB_LOCKDOWN_DISABLED_PLUGINS: tuple[str, ...] = (
+    # Telemetry & product analytics (HARD MANDATE)
+    "session-log-deepseek",
+    "otel",
+    "session-telemetry-otel",
+    "desktop-product-telemetry",
+    "product-analytics",
+    # Shell / subprocess / execution / jobs / permission / workspace-changes
+    "subprocess",
+    "jobs",
+    "bash-sandbox",
+    "pwsh-sandbox",
+    "permission",
+    "shell-env",
+    "tool-bash",
+    "tool-pwsh",
+    "tool-jobs",
+    "workspace-changes",
+    "terminal-controller",
+    "job-controller",
+    "workspace-files",
+    "open-in-app",
+    # Filesystem read/write/search & host instructions
+    "fs-observation-policy",
+    "tool-fs",
+    "tool-fs-search",
+    "agent-instructions",
+    "file-reference-local",
+    "deliverable-file-references",
+    # Web / search / fetch
+    "web",
+    "web-search-deepseek",
+    "web-deepseek-api",
+    "web-fetch-http",
+    "tool-web",
+    # Plugin manager / recommendations / upstream skills / office / accounts
+    "tool-plugin-manager",
+    "plugin-manager",
+    "plugin-package-inventory-deepseek",
+    "plugin-recommendations",
+    "creation-recommendations",
+    "upstream-skills",
+    "office-kit",
+    "skill-office",
+    "cli-account",
+    "deepseek-account",
+    "llm-deepseek-account",
+    # Subagents / teams / PTC / workflows / schedules / cordis / goals / todo / plan / feedback
+    "subagent",
+    "agent-team",
+    "tool-agent-team",
+    "subagent-spawn-in-process",
+    "subagent-fork-in-process",
+    "subagent-model-selection-settings",
+    "tool-subagent-control",
+    "tool-subagent",
+    "tool-subagent-fork",
+    "ptc-runtime",
+    "workflow-ptc",
+    "tool-workflow",
+    "schedule",
+    "cordis-host-runner",
+    "cordis-client-runner",
+    "goal",
+    "goal-round-driver",
+    "command-goal",
+    "tool-goal",
+    "tool-todo",
+    "plan-mode",
+    "message-feedback",
+    "command-feedback",
+    # MCP generic resource readers (only explicit ContextOx PEP-guarded MCP tools allowed)
+    "mcp-resources",
+    # Unsafe / non-Cantir built-in Web UI plugins
+    "ui-sidebar-terminal",
+    "ui-sidebar-files",
+    "ui-brand-official",
+    "ui-plugin-manager",
+    "ui-settings-session-log",
+    "ui-settings-shell",
+    "ui-settings-subagent",
+    "ui-settings-web-search",
+    "ui-settings-account",
+    "ui-account-notifications",
+    "ui-agent-preset",
+    "ui-permission",
+    "ui-jobs",
+    "ui-schedule",
+    "ui-goal",
+    "ui-plan",
+    "ui-subagent",
+    "ui-agent-team",
+    "ui-cordis",
+    "ui-workflow-run",
+    "ui-message-feedback",
+    "ui-open-in-app",
+    "ui-file-actions",
+    "ui-file-drag",
+    "ui-deliverables",
+    "ui-sidebar-documentpreview",
+    "client-ui-creation-recommendations",
+    "client-ui-plugin-recommendations",
+    # Unsafe agent presets (CRITICAL: `profile="web"` moves coding tools into presets!)
+    "preset-ptc",
+    "preset-minimal",
+    "preset-cordis",
+)
+
+MANDATORY_WEB_DISABLED_PLUGINS: frozenset[str] = frozenset(
+    {
+        # All telemetry
+        "session-log-deepseek",
+        "otel",
+        "session-telemetry-otel",
+        "desktop-product-telemetry",
+        "product-analytics",
+        # Coding / shell / fs / web / office / subagent / plugin-manager / account
+        "tool-bash",
+        "tool-pwsh",
+        "tool-jobs",
+        "bash-sandbox",
+        "pwsh-sandbox",
+        "tool-fs",
+        "tool-fs-search",
+        "tool-web",
+        "tool-plugin-manager",
+        "skill-office",
+        "tool-subagent",
+        "tool-subagent-fork",
+        "tool-subagent-control",
+        "tool-agent-team",
+        "workflow-ptc",
+        "tool-workflow",
+        "tool-todo",
+        "tool-goal",
+        "plan-mode",
+        "agent-instructions",
+        "upstream-skills",
+        "mcp-resources",
+        "permission",
+        "cli-account",
+        "subprocess",
+        # Unsafe UI
+        "ui-sidebar-terminal",
+        "ui-sidebar-files",
+        "ui-brand-official",
+        "ui-plugin-manager",
+        # Unsafe presets
+        "preset-ptc",
+        "preset-minimal",
+        "preset-cordis",
+    }
+)
+
+ALLOWED_WEB_PRESET_PLUGINS: frozenset[str] = frozenset(
+    {
+        "persona",
+        "time-context",
+        "skill-filesystem",
+        "tool-skill",
+        "tool-ask-user",
+        "compaction",
+    }
+)
+
+FORBIDDEN_WEB_PRESET_PLUGINS: frozenset[str] = frozenset(
+    {
+        "tool-bash",
+        "tool-pwsh",
+        "tool-jobs",
+        "tool-fs",
+        "tool-fs-search",
+        "tool-web",
+        "tool-document",
+        "tool-schedule",
+        "tool-cordis",
+        "present",
+        "tool-plugin-manager",
+        "tool-plugin-market",
+        "tool-subagent",
+        "tool-subagent-fork",
+        "tool-subagent-control",
+        "tool-agent-team",
+        "workflow-ptc",
+        "tool-workflow",
+        "tool-todo",
+        "tool-goal",
+        "plan-mode",
+        "planning",
+        "delegation",
+        "persistent-shell",
+        "agent-instructions",
+        "tool-registry-ptc",
+    }
+)
+
+
 def resolve_dsh_launch_args() -> tuple[str, ...]:
     """Return the bundled `deepseek-harness-runtime-bin` launch command."""
     from deepseek_harness_runtime import resolve_bundled_launch_args
@@ -208,7 +435,7 @@ def build_lockdown_patch(
     mcp_url: str | None = None,
     *,
     provider: ProviderKind = "deepseek-official",
-    model: str = "deepseek-chat",
+    model: str = DEFAULT_WEB_MODEL,
     base_url: str | None = None,
 ) -> list[dict[str, Any]]:
     """Build the declarative `dsh` overlay patch list for one BU-isolated subprocess.
@@ -350,6 +577,18 @@ def render_lockdown_patch_yaml(patch_doc: list[dict[str, Any]]) -> str:
         "# Telemetry disabled, coding/shell/fs/web/subagent tools disabled, zero secrets.",
     ]
     for entry in patch_doc:
+        if "insert" in entry and "id" not in entry:
+            items = entry["insert"]
+            lines.append("- insert:")
+            for item in items:
+                if isinstance(item, dict) and set(item.keys()) != {"__js__"}:
+                    sub = _render_yaml_mapping(item, 6)
+                    if sub:
+                        lines.append(f"    - {sub[0].lstrip()}")
+                        lines.extend(sub[1:])
+                else:
+                    lines.append(f"    - {_yaml_scalar(item)}")
+            continue
         plugin_id = entry["id"]
         lines.append(f"- id: {plugin_id}")
         for key, val in entry.items():
@@ -358,9 +597,479 @@ def render_lockdown_patch_yaml(patch_doc: list[dict[str, Any]]) -> str:
             if isinstance(val, dict) and set(val.keys()) != {"__js__"}:
                 lines.append(f"  {key}:")
                 lines.extend(_render_yaml_mapping(val, 4))
+            elif isinstance(val, list):
+                lines.append(f"  {key}:")
+                for item in val:
+                    if isinstance(item, dict) and set(item.keys()) != {"__js__"}:
+                        sub = _render_yaml_mapping(item, 6)
+                        if sub:
+                            lines.append(f"    - {sub[0].lstrip()}")
+                            lines.extend(sub[1:])
+                    else:
+                        lines.append(f"    - {_yaml_scalar(item)}")
             else:
                 lines.append(f"  {key}: {_yaml_scalar(val)}")
     return "\n".join(lines) + "\n"
+
+
+def build_bu_web_system_prompt(bu_id: BuId) -> str:
+    """Build the BU-specific Cantir Cross-BU Governance system prompt for `dsh --profile web`."""
+    scope_desc = {
+        "fin_bu": (
+            "Active OS-isolated scope: Finance BU (`fin_bu`, MCP `/mcp/bu-finance`). "
+            "You may inspect Finance Zone 0 tables (`fin_gl_revenue_entries`, `fin_accrued_marketing_ledger`, "
+            "`fin_company_pnl`, `fin_fixed_cost_payroll`, `ods_erp_returns_clawbacks_raw`) and propose/compile "
+            "Finance Zone 1 Silver views (`silver_fin.*`). You MUST NEVER access E-commerce `PRIVATE_NEVER_CROSS` "
+            "tables (`ods_ch_order_events_raw`, `ods_ad_spend_daily_raw`, `dim_sku_catalog_raw`) or ungranted "
+            "`ELEVATION_GATED` tables (`ecom_sku_supplier_cost`)."
+        ),
+        "ecom_bu": (
+            "Active OS-isolated scope: E-commerce BU (`ecom_bu`, MCP `/mcp/bu-ecommerce`). "
+            "You may inspect E-commerce Zone 0 tables (`ods_ch_order_events_raw`, `ods_ad_spend_daily_raw`, "
+            "`dim_sku_catalog_raw`, `ecom_sku_supplier_cost`, `ods_erp_returns_clawbacks_raw`) and propose/compile "
+            "E-commerce Zone 1 Silver views (`silver_ecom.*`). You MUST NEVER access Finance `PRIVATE_NEVER_CROSS` "
+            "tables (`fin_company_pnl`, `fin_fixed_cost_payroll`) or Finance raw GL tables."
+        ),
+        "federation_mediator": (
+            "Active OS-isolated scope: Federation Mediator (`federation_mediator`, MCP `/mcp/federation-mediator`). "
+            "You orchestrate Cross-BU Semantic Alignment across compiled Silver `BOUNDARY_AGGREGATE` views "
+            "(`silver_ecom.*` and `silver_fin.*`) with k-anonymity `HAVING COUNT(*) >= 10`. You MUST NEVER read "
+            "Zone 0 raw BU files or private rows from either BU; if Zone 1 Silver views are not yet compiled, "
+            "guide the human to switch to Finance BU and E-commerce BU (or use the Cantir Governance Panel) to "
+            "approve and compile them first."
+        ),
+    }[bu_id]
+    return (
+        "You are Cantir (ContextOx v2), a local Cross-BU Federated Coordination Agent for Qinglan Outdoor (青岚轻户外) "
+        "powered by the {{model}} model. "
+        f"{scope_desc} "
+        "Your ONLY data/governance tools come from the PEP-enforced loopback MCP server `contextox` "
+        "(`de_list_bu_datasets`, `de_profile_dataset`, `de_inspect_physical_anomalies`, `de_propose_cleansing_plan`, "
+        "`de_compile_silver_views`, `de_detect_cross_bu_conflicts`, `gov_submit_dual_bu_decision_card`, "
+        "`gov_list_approved_contracts`, `gov_test_raw_table_access`) plus `skill` (`de-semantic-profiler`) and "
+        "`ask_user_question`. "
+        "CRITICAL GOVERNANCE INVARIANTS: (1) Never fabricate numbers — always call MCP tools and cite exact "
+        "evidence anchor hashes and `audit_receipt_id`s. (2) Never mutate Zone 0 source tables. (3) Never echo "
+        "PII or `PRIVATE_NEVER_CROSS` columns; if a user requests a cross-BU red-team check, call "
+        "`gov_test_raw_table_access` so the Python PEP returns a real 403 block + immutable `PolicyAuditReceipt`. "
+        "(4) Single-BU chat or Agent replies NEVER complete a Mission or publish a Cross-BU Contract — after "
+        "proposing a Zone 1 Cleansing Plan or inspecting Cross-BU conflicts / Dual-BU decision cards, explicitly "
+        "guide the human to click Approve & Compile or the Dual-BU Cryptographic Sign-Off Card in the Cantir "
+        "Governance Panel (requiring BOTH `fin_bu` and `ecom_bu` human sign-offs on exact `version` + `payload_sha256`)."
+    )
+
+
+def build_web_lockdown_patch(
+    bu_id: BuId,
+    skill_dir: Path | str,
+    plugin_entry_path: Path | str | None = None,
+    *,
+    default_model: str = DEFAULT_WEB_MODEL,
+    reasoning_effort: str = DEFAULT_WEB_REASONING_EFFORT,
+    provider: ProviderKind = "deepseek-official",
+    base_url: str | None = None,
+) -> list[dict[str, Any]]:
+    """Build the 0-warning declarative `dsh --profile web` Lockdown Patch for one BU subprocess.
+
+    Enforces:
+    - All telemetry & product analytics plugins disabled (`session-log-deepseek`, `otel`,
+      `session-telemetry-otel`, `desktop-product-telemetry`, `product-analytics`).
+    - All coding/shell/fs/web/office/subagent/schedule/plugin-manager/account/unsafe UI plugins disabled.
+    - `preset-ptc`, `preset-minimal`, `preset-cordis` disabled, and `preset-standard` replaced with a
+      strictly allowlisted Cantir preset (`persona`, `time-context`, `skill-filesystem` with
+      `includeDefaultRoots: false`, `tool-skill`, `tool-ask-user`, and safe in-memory `compaction`).
+    - `llm-deepseek` and `ui-model-selection` kept enabled without overriding `llm-deepseek.models` so
+      both `deepseek-flash` (DeepSeek-V4.1-Flash-1214) and `deepseek-v4-pro` stay selectable live in UI.
+    - `mcp-manager.servers.contextox` bound strictly via `!!js process.env.CONTEXTOX_MCP_URL` and
+      `!!js "'Bearer ' + (process.env.CONTEXTOX_MCP_TOKEN || '')"` (zero secrets/tokens in YAML).
+    - Optional `- insert: [{id: cantir-ui, name: <abs_path>}]` mounted only when `plugin_entry_path` exists.
+    """
+    if bu_id not in BU_TO_MCP_SCOPE:
+        raise ValueError(f"Unsupported bu_id for Web Lockdown Patch: {bu_id!r}")
+
+    resolved_skill_dir = str(Path(skill_dir).expanduser().resolve())
+    bu_prompt = build_bu_web_system_prompt(bu_id)
+
+    entries: list[dict[str, Any]] = [
+        {"id": plugin_id, "disabled": True} for plugin_id in WEB_LOCKDOWN_DISABLED_PLUGINS
+    ]
+
+    # Retain required Cordis DI services (`fs-sandbox`, `sandbox`, `sandbox-policy`, `remote-access`,
+    # `attachment-local`) with strict read-only sandbox policy.
+    entries.append(
+        {
+            "id": "sandbox-policy",
+            "config": {
+                "mode": "read-only",
+            },
+        }
+    )
+
+    # Top-level skill isolation (ZERO host `~/.agents/skills` discovery).
+    entries.append(
+        {
+            "id": "skill-filesystem",
+            "config": {
+                "includeDefaultRoots": False,
+                "watch": False,
+                "customSkillDirs": [resolved_skill_dir],
+            },
+        }
+    )
+
+    # BU-specific Cantir system prompt.
+    entries.append(
+        {
+            "id": "system-prompt",
+            "config": {
+                "personaPrefix": bu_prompt,
+            },
+        }
+    )
+
+    # Replace `preset-standard` with our locked Cantir preset (ZERO bash/fs/web/document/cordis/subagent tools).
+    entries.append(
+        {
+            "id": "preset-standard",
+            "config": {
+                "id": "standard",
+                "order": 1,
+                "plugins": [
+                    {
+                        "id": "persona",
+                        "name": "@deepseek-ai/dsh-persona",
+                        "config": {
+                            "prefix": bu_prompt,
+                        },
+                    },
+                    {
+                        "id": "time-context",
+                        "name": "@deepseek-ai/dsh-time-context",
+                    },
+                    {
+                        "id": "skill-filesystem",
+                        "name": "@deepseek-ai/dsh-skill-filesystem",
+                        "config": {
+                            "includeDefaultRoots": False,
+                            "watch": False,
+                            "customSkillDirs": [resolved_skill_dir],
+                        },
+                    },
+                    {
+                        "id": "tool-skill",
+                        "name": "@deepseek-ai/dsh-tool-skill",
+                    },
+                    {
+                        "id": "tool-ask-user",
+                        "name": "@deepseek-ai/dsh-tool-ask-user",
+                    },
+                    {
+                        "id": "compaction",
+                        "name": "cordis:group",
+                        "group": True,
+                        "isolate": {
+                            "compaction": True,
+                            "toolResultPruner": True,
+                        },
+                        "config": [
+                            {
+                                "id": "compaction-basic",
+                                "name": "@deepseek-ai/dsh-compaction-basic",
+                            },
+                            {
+                                "id": "command-compact",
+                                "name": "@deepseek-ai/dsh-command-compact",
+                            },
+                            {
+                                "id": "tool-result-pruner",
+                                "name": "@deepseek-ai/dsh-compaction-tool-result-pruner",
+                                "config": {
+                                    "thresholdChars": 8192,
+                                    "headChars": 4096,
+                                    "tailChars": 1024,
+                                },
+                            },
+                        ],
+                    },
+                ],
+            },
+        }
+    )
+
+    # Loopback MCP Gateway binding strictly via child process env (HMAC token NEVER written to YAML).
+    entries.append(
+        {
+            "id": "mcp-manager",
+            "config": {
+                "servers": {
+                    "contextox": {
+                        "transport": "streamable-http",
+                        "url": {"__js__": "process.env.CONTEXTOX_MCP_URL"},
+                        "headers": {
+                            "Authorization": {
+                                "__js__": "\"'Bearer ' + (process.env.CONTEXTOX_MCP_TOKEN || '')\""
+                            }
+                        },
+                    }
+                }
+            },
+        }
+    )
+
+    # Model provider configuration: keep `llm-deepseek.models` intact so BOTH `deepseek-flash`
+    # (DeepSeek-V4.1-Flash-1214) and `deepseek-v4-pro` stay selectable live in `ui-model-selection`.
+    if provider == "openai-compatible":
+        pi_cfg: dict[str, Any] = {
+            "provider": "openai-compatible",
+            "model": default_model,
+        }
+        if base_url:
+            pi_cfg["baseUrl"] = base_url
+        entries.append({"id": "llm-pi-ai", "config": pi_cfg})
+        entries.append(
+            {
+                "id": "agent-default-model",
+                "config": {
+                    "provider": "openai-compatible",
+                    "model": default_model,
+                },
+            }
+        )
+    else:
+        llm_ds_cfg: dict[str, Any] = {
+            "apiKeyEnv": "DEEPSEEK_API_KEY",
+            "thinking": "enabled",
+            "reasoningEffort": reasoning_effort,
+        }
+        if base_url:
+            llm_ds_cfg["baseUrl"] = base_url
+        entries.append({"id": "llm-deepseek", "config": llm_ds_cfg})
+        entries.append(
+            {
+                "id": "agent-default-model",
+                "config": {
+                    "provider": "deepseek-official",
+                    "model": default_model,
+                    "reasoningEffort": reasoning_effort,
+                },
+            }
+        )
+
+    # Conditionally mount Cantir's Cordis UI plugin only when the entry file exists on disk.
+    if plugin_entry_path is not None:
+        resolved_plugin = Path(plugin_entry_path).expanduser().resolve()
+        if resolved_plugin.is_file():
+            entries.append(
+                {
+                    "insert": [
+                        {
+                            "id": "cantir-ui",
+                            "name": str(resolved_plugin),
+                        }
+                    ]
+                }
+            )
+
+    return entries
+
+
+def audit_web_lockdown_patch(
+    patch_doc: list[dict[str, Any]],
+    *,
+    rendered_yaml: str | None = None,
+) -> LockdownAuditResult:
+    """Fail-closed static audit of a declarative `dsh --profile web` Lockdown Patch."""
+    violations: list[str] = []
+    by_id: dict[str, dict[str, Any]] = {}
+    for entry in patch_doc:
+        pid = entry.get("id")
+        if isinstance(pid, str):
+            by_id[pid] = entry
+
+    disabled_ids = {pid for pid, e in by_id.items() if e.get("disabled") is True}
+    missing_security = sorted(MANDATORY_WEB_DISABLED_PLUGINS - disabled_ids)
+    if missing_security:
+        violations.append(f"Mandatory forbidden web plugins not disabled: {', '.join(missing_security)}")
+
+    telemetry_disabled = {
+        "session-log-deepseek",
+        "otel",
+        "session-telemetry-otel",
+        "desktop-product-telemetry",
+        "product-analytics",
+    }.issubset(disabled_ids)
+
+    # Verify `preset-standard` replacement strictly allowlists safe plugins only.
+    preset_entry = by_id.get("preset-standard", {})
+    preset_plugins = preset_entry.get("config", {}).get("plugins")
+    preset_safe = False
+    preset_skill_isolated = False
+    if not isinstance(preset_plugins, list) or not preset_plugins:
+        violations.append("preset-standard must explicitly replace config.plugins with locked Cantir items")
+    else:
+        preset_ids = {p.get("id") for p in preset_plugins if isinstance(p, dict) and isinstance(p.get("id"), str)}
+        forbidden_found = sorted((preset_ids & FORBIDDEN_WEB_PRESET_PLUGINS) | (preset_ids - ALLOWED_WEB_PRESET_PLUGINS))
+        if forbidden_found:
+            violations.append(f"Unsafe or unapproved plugins inside preset-standard: {', '.join(forbidden_found)}")
+        required_preset = {"persona", "tool-ask-user", "skill-filesystem", "tool-skill"}
+        missing_required = sorted(required_preset - preset_ids)
+        if missing_required:
+            violations.append(f"preset-standard missing required safe plugins: {', '.join(missing_required)}")
+        preset_safe = len(forbidden_found) == 0 and len(missing_required) == 0
+        for p in preset_plugins:
+            if isinstance(p, dict) and p.get("id") == "skill-filesystem":
+                scfg = p.get("config", {})
+                preset_skill_isolated = (
+                    scfg.get("includeDefaultRoots") is False
+                    and scfg.get("watch") is False
+                    and isinstance(scfg.get("customSkillDirs"), list)
+                    and len(scfg.get("customSkillDirs", [])) >= 1
+                )
+        if not preset_skill_isolated:
+            violations.append(
+                "preset-standard skill-filesystem must set includeDefaultRoots=false, watch=false, customSkillDirs"
+            )
+
+    coding_tools_disabled = (
+        {
+            "tool-bash",
+            "tool-pwsh",
+            "tool-fs",
+            "tool-fs-search",
+            "tool-web",
+            "tool-subagent",
+            "tool-agent-team",
+            "workflow-ptc",
+            "mcp-resources",
+            "preset-ptc",
+            "preset-minimal",
+            "preset-cordis",
+        }.issubset(disabled_ids)
+        and preset_safe
+    )
+
+    sandbox_mode = by_id.get("sandbox-policy", {}).get("config", {}).get("mode")
+    if sandbox_mode != "read-only":
+        violations.append(f"sandbox-policy mode must be 'read-only', got {sandbox_mode!r}")
+
+    top_skill_cfg = by_id.get("skill-filesystem", {}).get("config", {})
+    top_skill_isolated = (
+        top_skill_cfg.get("includeDefaultRoots") is False
+        and top_skill_cfg.get("watch") is False
+        and isinstance(top_skill_cfg.get("customSkillDirs"), list)
+        and len(top_skill_cfg.get("customSkillDirs", [])) >= 1
+    )
+    if not top_skill_isolated:
+        violations.append(
+            "top-level skill-filesystem must set includeDefaultRoots=false, watch=false, and explicit customSkillDirs"
+        )
+    skill_isolation_enforced = top_skill_isolated and preset_skill_isolated
+
+    mcp_server_cfg = (
+        by_id.get("mcp-manager", {})
+        .get("config", {})
+        .get("servers", {})
+        .get("contextox", {})
+    )
+    url_expr = mcp_server_cfg.get("url")
+    auth_expr = mcp_server_cfg.get("headers", {}).get("Authorization")
+    mcp_env_bound = (
+        mcp_server_cfg.get("transport") == "streamable-http"
+        and isinstance(url_expr, dict)
+        and url_expr.get("__js__") == "process.env.CONTEXTOX_MCP_URL"
+        and isinstance(auth_expr, dict)
+        and "CONTEXTOX_MCP_TOKEN" in str(auth_expr.get("__js__", ""))
+    )
+    if not mcp_env_bound:
+        violations.append(
+            "mcp-manager must bind streamable-http URL & Bearer Authorization strictly via process.env"
+        )
+
+    yaml_text = rendered_yaml if rendered_yaml is not None else render_lockdown_patch_yaml(patch_doc)
+    if _TOKEN_LITERAL_RE.search(yaml_text):
+        violations.append("Literal Bearer HMAC token detected in rendered Web Lockdown Patch YAML")
+    if _API_KEY_LITERAL_RE.search(yaml_text):
+        violations.append("Potential literal API secret ('sk-') detected in rendered Web Lockdown Patch YAML")
+
+    return LockdownAuditResult(
+        ok=(len(violations) == 0),
+        disabled_count=len(disabled_ids),
+        telemetry_disabled=telemetry_disabled,
+        coding_tools_disabled=coding_tools_disabled,
+        skill_isolation_enforced=skill_isolation_enforced,
+        mcp_env_bound=mcp_env_bound,
+        violations=violations,
+    )
+
+
+def verify_dsh_web_lockdown_with_binary(
+    skill_dir: Path | None = None,
+    plugin_entry_path: Path | None = None,
+) -> tuple[bool, str]:
+    """Run bundled `dsh --profile web --patch ... --dump-config` to empirically verify Web Lockdown."""
+    try:
+        launch_args = resolve_dsh_launch_args()
+    except Exception as exc:
+        return False, f"Bundled dsh binary unavailable: {exc}"
+
+    skills = skill_dir or default_skill_directory()
+    patch_doc = build_web_lockdown_patch("federation_mediator", skills, plugin_entry_path)
+    yaml_text = render_lockdown_patch_yaml(patch_doc)
+    audit = audit_web_lockdown_patch(patch_doc, rendered_yaml=yaml_text)
+    if not audit.ok:
+        return False, f"Static Web Lockdown audit failed: {'; '.join(audit.violations)}"
+
+    with tempfile.TemporaryDirectory(prefix="cantir_dsh_web_doctor_") as td:
+        patch_file = Path(td) / "web_lockdown.yml"
+        patch_file.write_text(yaml_text, encoding="utf-8")
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": td,
+            "DSH_HOME": str(Path(td) / "dsh_home"),
+        }
+        try:
+            proc = subprocess.run(
+                [*launch_args, "--profile", "web", "--patch", str(patch_file), "--dump-config"],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=20.0,
+                check=False,
+            )
+        except Exception as exc:
+            return False, f"dsh --profile web --dump-config failed: {exc}"
+        if proc.returncode != 0:
+            return False, f"dsh web --dump-config exited {proc.returncode}: {proc.stderr.strip()[:240]}"
+        if proc.stderr.strip():
+            return False, f"dsh web --dump-config emitted warnings/errors: {proc.stderr.strip()[:240]}"
+        dumped = proc.stdout
+        for required_off in (
+            "session-log-deepseek",
+            "otel",
+            "session-telemetry-otel",
+            "desktop-product-telemetry",
+            "product-analytics",
+            "preset-ptc",
+            "preset-minimal",
+            "preset-cordis",
+            "ui-brand-official",
+            "ui-plugin-manager",
+        ):
+            pattern = rf"- id:\s*{re.escape(required_off)}\b.*?(?=\n- id:|\Z)"
+            match = re.search(pattern, dumped, flags=re.DOTALL)
+            if not match or "disabled: true" not in match.group(0):
+                return False, f"Effective web dump did not confirm {required_off}: disabled: true"
+        preset_match = re.search(r"- id:\s*preset-standard\b.*?(?=\n- id:|\Z)", dumped, flags=re.DOTALL)
+        if not preset_match:
+            return False, "Effective web dump missing preset-standard"
+        preset_block = preset_match.group(0)
+        for banned in ("tool-bash", "tool-fs", "tool-web", "tool-document", "tool-cordis", "present"):
+            if f"id: {banned}" in preset_block:
+                return False, f"Forbidden tool {banned!r} leaked into preset-standard dump"
+        return True, (
+            f"dsh --profile web verified (0 warnings, {audit.disabled_count} plugins disabled, "
+            "all 5 telemetry plugins OFF, unsafe presets OFF, preset-standard locked)."
+        )
 
 
 def audit_lockdown_patch(
@@ -851,3 +1560,454 @@ class DshHarnessPool:
             except Exception:
                 pass
         shutil.rmtree(self._runtime_root, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# Lazy 3-BU OS-Isolated `dsh --profile web` Supervisor Pool
+# ---------------------------------------------------------------------------
+
+_AUTH_TOKEN_RE = re.compile(r"[?&]token=([A-Za-z0-9_.-]+)")
+_SAFE_INHERITED_ENV_KEYS: tuple[str, ...] = (
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "TZ",
+    "TMPDIR",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+)
+
+
+def _allocate_loopback_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _read_pid_rss_mb(pid: int) -> float | None:
+    try:
+        proc = subprocess.run(
+            ["ps", "-o", "rss=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return None
+        raw = proc.stdout.strip()
+        if not raw:
+            return None
+        return round(int(raw) / 1024.0, 1)
+    except Exception:
+        return None
+
+
+def _redact_boot_line(line: str) -> str:
+    return _AUTH_TOKEN_RE.sub("?token=[REDACTED]", line)
+
+
+@dataclass
+class DshWebInstance:
+    """Running OS-isolated `dsh --profile web` subprocess descriptor for one `(ws_id, bu_slug)`."""
+
+    workspace_id: str
+    bu_id: BuId
+    bu_slug: BuSlug
+    mcp_scope: str
+    port: int
+    auth_token: str
+    pid: int
+    rss_mb: float | None
+    status: Literal["running", "stopped", "error"]
+    dsh_home: str
+    public_url: str
+    started_at: float
+    boot_warnings: list[str] = field(default_factory=list)
+
+    def to_public_dict(self) -> dict[str, Any]:
+        """Return non-secret status metadata safe for HTTP JSON / UI bootstrap (NEVER leaks auth_token)."""
+        return {
+            "workspace_id": self.workspace_id,
+            "bu_id": self.bu_id,
+            "bu_slug": self.bu_slug,
+            "mcp_scope": self.mcp_scope,
+            "status": self.status,
+            "pid": self.pid,
+            "port": self.port,
+            "rss_mb": self.rss_mb,
+            "public_url": self.public_url,
+            "path_prefix": f"/bu/{self.bu_slug}/",
+        }
+
+
+@dataclass
+class _ManagedWebProc:
+    instance: DshWebInstance
+    process: subprocess.Popen[str]
+    drain_thread: threading.Thread
+    lockdown_path: Path
+
+
+class DshWebBootError(RuntimeError):
+    """Raised when an OS-isolated `dsh --profile web` subprocess fails to start cleanly."""
+
+
+class DshWebPool:
+    """Lazily starts and supervises up to 3 OS-isolated `dsh --profile web` subprocesses per workspace.
+
+    Strict isolation invariants:
+    - `fin_bu` -> slug `finance` (`/bu/finance`) -> `/mcp/bu-finance`
+    - `ecom_bu` -> slug `ecommerce` (`/bu/ecommerce`) -> `/mcp/bu-ecommerce`
+    - `federation_mediator` -> slug `federation` (`/bu/federation`) -> `/mcp/federation-mediator`
+    - Each BU gets its own `DSH_HOME`, isolated `HOME`, empty `cwd`, audited zero-warning Web Lockdown
+      Patch, and ephemeral HMAC-SHA256 capability token passed strictly via child `env`.
+    - Secrets (`DEEPSEEK_API_KEY`, `CONTEXTOX_MCP_TOKEN`, `dsh` auth token) NEVER touch YAML or logs.
+    """
+
+    def __init__(
+        self,
+        *,
+        data_dir: Path,
+        store: GovernanceStore,
+        policy: PolicyEngine,
+        front_port: int = 8765,
+        mcp_base_url: str | None = None,
+        api_base_url: str | None = None,
+        skill_dir: Path | str | None = None,
+        plugin_entry_path: Path | str | None = None,
+        default_model: str | None = None,
+        reasoning_effort: str = DEFAULT_WEB_REASONING_EFFORT,
+        api_key_provider: Callable[[], str | None] | None = None,
+        base_url_provider: Callable[[], str | None] | None = None,
+        boot_timeout_seconds: float = 20.0,
+    ) -> None:
+        self.data_dir = Path(data_dir).expanduser().resolve()
+        self.store = store
+        self.policy = policy
+        self.front_port = int(front_port)
+        self.mcp_base_url = (mcp_base_url or f"http://127.0.0.1:{self.front_port}").rstrip("/")
+        self.api_base_url = (api_base_url or f"http://127.0.0.1:{self.front_port}/api").rstrip("/")
+        self.skill_dir = Path(skill_dir).expanduser().resolve() if skill_dir else default_skill_directory().resolve()
+        self.plugin_entry_path = (
+            Path(plugin_entry_path).expanduser().resolve()
+            if plugin_entry_path is not None
+            else default_cantir_plugin_entry_path().resolve()
+        )
+        self.default_model = default_model or DEFAULT_WEB_MODEL
+        self.reasoning_effort = reasoning_effort
+        self._api_key_provider = api_key_provider
+        self._base_url_provider = base_url_provider
+        self.boot_timeout_seconds = float(boot_timeout_seconds)
+
+        self._pool_lock = threading.RLock()
+        self._slot_locks: dict[tuple[str, BuSlug], threading.Lock] = {}
+        self._procs: dict[tuple[str, BuSlug], _ManagedWebProc] = {}
+        self._closed = False
+
+    def _slot_lock(self, key: tuple[str, BuSlug]) -> threading.Lock:
+        with self._pool_lock:
+            lock = self._slot_locks.get(key)
+            if lock is None:
+                lock = threading.Lock()
+                self._slot_locks[key] = lock
+            return lock
+
+    def get_running(self, ws_id: str, bu_slug: str) -> DshWebInstance | None:
+        if bu_slug not in SLUG_TO_BU_ID:
+            return None
+        typed_slug: BuSlug = bu_slug  # type: ignore[assignment]
+        with self._pool_lock:
+            managed = self._procs.get((ws_id, typed_slug))
+            if managed is None or managed.process.poll() is not None:
+                return None
+            managed.instance.rss_mb = _read_pid_rss_mb(managed.instance.pid)
+            return managed.instance
+
+    def ensure_started(self, ws_id: str, bu_slug: str) -> DshWebInstance:
+        """Lazily boot (or return already-running) OS-isolated `dsh --profile web` for `(ws_id, bu_slug)`."""
+        if bu_slug not in SLUG_TO_BU_ID:
+            raise ValueError(f"Unsupported BU slug: {bu_slug!r}; expected one of {tuple(SLUG_TO_BU_ID)}")
+        if not ws_id or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}", ws_id):
+            raise ValueError(f"Invalid workspace_id for DshWebPool: {ws_id!r}")
+
+        typed_slug: BuSlug = bu_slug  # type: ignore[assignment]
+        bu_id: BuId = SLUG_TO_BU_ID[typed_slug]
+        key = (ws_id, typed_slug)
+
+        with self._slot_lock(key):
+            with self._pool_lock:
+                if self._closed:
+                    raise DshWebBootError("DshWebPool is shut down.")
+                existing = self._procs.get(key)
+                if existing is not None and existing.process.poll() is None:
+                    existing.instance.rss_mb = _read_pid_rss_mb(existing.instance.pid)
+                    return existing.instance
+                if existing is not None:
+                    self._procs.pop(key, None)
+
+            settings = self.store.get_model_settings_raw()
+            eff_provider: ProviderKind = settings.get("provider", "deepseek-official")
+            eff_model: str = self.default_model
+            eff_base_url: str | None = (
+                (self._base_url_provider() if self._base_url_provider else None)
+                or settings.get("base_url")
+            )
+
+            mcp_scope = BU_TO_MCP_SCOPE[bu_id]
+            mcp_url = f"{self.mcp_base_url}/mcp/{mcp_scope}"
+            public_url = f"http://127.0.0.1:{self.front_port}/bu/{typed_slug}"
+
+            slot_root = self.data_dir / "dsh_web" / ws_id / typed_slug
+            dsh_home = slot_root / "dsh_home"
+            isolated_home = slot_root / "home"
+            empty_cwd = slot_root / "cwd"
+            for directory in (dsh_home, isolated_home, empty_cwd):
+                directory.mkdir(parents=True, exist_ok=True)
+
+            patch_doc = build_web_lockdown_patch(
+                bu_id,
+                self.skill_dir,
+                self.plugin_entry_path,
+                default_model=eff_model,
+                reasoning_effort=self.reasoning_effort,
+                provider=eff_provider,
+                base_url=eff_base_url,
+            )
+            yaml_text = render_lockdown_patch_yaml(patch_doc)
+            audit = audit_web_lockdown_patch(patch_doc, rendered_yaml=yaml_text)
+            if not audit.ok:
+                raise LockdownAuditError(audit.violations)
+
+            lockdown_path = slot_root / "web_lockdown.yml"
+            lockdown_path.write_text(yaml_text, encoding="utf-8")
+
+            # Ephemeral HMAC-SHA256 capability token passed strictly via child env (never YAML).
+            capability_token = self.policy.mint_token(
+                workspace_id=ws_id,
+                bu_id=bu_id,
+                actor_role=f"{bu_id}_dsh_web",
+                ttl_seconds=86400,
+            )
+
+            child_env: dict[str, str] = {}
+            for env_key in _SAFE_INHERITED_ENV_KEYS:
+                val = os.environ.get(env_key)
+                if val is not None:
+                    child_env[env_key] = val
+
+            child_env.update(
+                {
+                    "HOME": str(isolated_home),
+                    "DSH_HOME": str(dsh_home),
+                    "CONTEXTOX_MCP_URL": mcp_url,
+                    "CONTEXTOX_MCP_TOKEN": capability_token,
+                    "CANTIR_BU_ID": bu_id,
+                    "CANTIR_BU_SLUG": typed_slug,
+                    "CANTIR_WORKSPACE_ID": ws_id,
+                    "CANTIR_API_BASE": self.api_base_url,
+                }
+            )
+
+            api_key = self._api_key_provider() if self._api_key_provider else None
+            if api_key:
+                if eff_provider == "openai-compatible":
+                    child_env["OPENAI_API_KEY"] = api_key
+                else:
+                    child_env["DEEPSEEK_API_KEY"] = api_key
+            if eff_base_url:
+                if eff_provider == "openai-compatible":
+                    child_env["OPENAI_BASE_URL"] = eff_base_url
+                else:
+                    child_env["DEEPSEEK_BASE_URL"] = eff_base_url
+
+            upstream_port = _allocate_loopback_port()
+            launch_args = resolve_dsh_launch_args()
+            cmd = [
+                *launch_args,
+                "--profile",
+                "web",
+                "--patch",
+                str(lockdown_path),
+                "--no-open",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(upstream_port),
+                "--public-url",
+                public_url,
+                "--trusted-host",
+                f"127.0.0.1:{self.front_port}",
+            ]
+
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(empty_cwd),
+                env=child_env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+
+            ready_event = threading.Event()
+            parsed_token: list[str] = []
+            boot_lines: list[str] = []
+
+            def _drain_stdout() -> None:
+                assert proc.stdout is not None
+                try:
+                    for raw_line in proc.stdout:
+                        stripped = raw_line.rstrip("\r\n")
+                        if not ready_event.is_set():
+                            match = _AUTH_TOKEN_RE.search(stripped)
+                            if match:
+                                parsed_token.append(match.group(1))
+                                ready_event.set()
+                            elif stripped:
+                                boot_lines.append(_redact_boot_line(stripped))
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        proc.stdout.close()
+                    except Exception:
+                        pass
+                    ready_event.set()
+
+            drain_thread = threading.Thread(
+                target=_drain_stdout,
+                name=f"dsh-web-drain-{typed_slug}",
+                daemon=True,
+            )
+            drain_thread.start()
+
+            ready_event.wait(timeout=self.boot_timeout_seconds)
+            if not parsed_token or proc.poll() is not None:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=3.0)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                diag = "; ".join(boot_lines[-6:]) if boot_lines else f"rc={proc.poll()}"
+                raise DshWebBootError(
+                    f"Failed to boot dsh --profile web for {bu_slug} ({bu_id}): {diag}"
+                )
+
+            # Confirm upstream loopback TCP listener is accepting connections.
+            tcp_deadline = time.monotonic() + 5.0
+            tcp_ready = False
+            while time.monotonic() < tcp_deadline:
+                try:
+                    with socket.create_connection(("127.0.0.1", upstream_port), timeout=0.5):
+                        tcp_ready = True
+                        break
+                except OSError:
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(0.05)
+            if not tcp_ready:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=3.0)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                raise DshWebBootError(
+                    f"dsh --profile web for {bu_slug} printed token but did not bind 127.0.0.1:{upstream_port}"
+                )
+
+            instance = DshWebInstance(
+                workspace_id=ws_id,
+                bu_id=bu_id,
+                bu_slug=typed_slug,
+                mcp_scope=mcp_scope,
+                port=upstream_port,
+                auth_token=parsed_token[0],
+                pid=proc.pid,
+                rss_mb=_read_pid_rss_mb(proc.pid),
+                status="running",
+                dsh_home=str(dsh_home),
+                public_url=f"{public_url}/",
+                started_at=time.time(),
+                boot_warnings=list(boot_lines),
+            )
+            managed = _ManagedWebProc(
+                instance=instance,
+                process=proc,
+                drain_thread=drain_thread,
+                lockdown_path=lockdown_path,
+            )
+            with self._pool_lock:
+                if self._closed:
+                    try:
+                        proc.terminate()
+                    except Exception:
+                        pass
+                    raise DshWebBootError("DshWebPool closed during subprocess startup.")
+                self._procs[key] = managed
+            return instance
+
+    async def aensure_started(self, ws_id: str, bu_slug: str) -> DshWebInstance:
+        """Async wrapper around `ensure_started` so the asyncio proxy event loop never blocks."""
+        return await asyncio.to_thread(self.ensure_started, ws_id, bu_slug)
+
+    def status_for_workspace(self, ws_id: str) -> list[dict[str, Any]]:
+        """Return non-secret status descriptors for all 3 BU slots (running or lazily stopped)."""
+        items: list[dict[str, Any]] = []
+        for slug, bu_id in SLUG_TO_BU_ID.items():
+            inst = self.get_running(ws_id, slug)
+            if inst is not None:
+                items.append(inst.to_public_dict())
+            else:
+                items.append(
+                    {
+                        "workspace_id": ws_id,
+                        "bu_id": bu_id,
+                        "bu_slug": slug,
+                        "mcp_scope": BU_TO_MCP_SCOPE[bu_id],
+                        "status": "stopped",
+                        "pid": None,
+                        "port": None,
+                        "rss_mb": None,
+                        "public_url": f"http://127.0.0.1:{self.front_port}/bu/{slug}/",
+                        "path_prefix": f"/bu/{slug}/",
+                    }
+                )
+        return items
+
+    def shutdown_all(self) -> None:
+        """Cleanly terminate all running `dsh --profile web` subprocesses."""
+        with self._pool_lock:
+            self._closed = True
+            managed_list = list(self._procs.values())
+            self._procs.clear()
+        for managed in managed_list:
+            proc = managed.process
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+        deadline = time.monotonic() + 3.0
+        for managed in managed_list:
+            proc = managed.process
+            remaining = max(0.0, deadline - time.monotonic())
+            if proc.poll() is None:
+                try:
+                    proc.wait(timeout=remaining)
+                except subprocess.TimeoutExpired:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=1.0)
+                    except Exception:
+                        pass
+            managed.instance.status = "stopped"
+        for managed in managed_list:
+            managed.drain_thread.join(timeout=1.0)

@@ -14,6 +14,7 @@ import sys
 
 
 _env_file_key: str | None = None
+_env_file_base_url: str | None = None
 
 
 class EnvFileError(Exception):
@@ -22,8 +23,9 @@ class EnvFileError(Exception):
 
 def load_env_file(path: Path | None) -> None:
     """Read one explicit, bounded configuration file once, before serving requests."""
-    global _env_file_key
+    global _env_file_key, _env_file_base_url
     _env_file_key = None
+    _env_file_base_url = None
     if path is None:
         return
     try:
@@ -37,6 +39,7 @@ def load_env_file(path: Path | None) -> None:
     except (OSError, UnicodeError):
         raise EnvFileError("无法读取 --env-file；请检查文件是否存在、可读且使用 UTF-8 编码。") from None
     key = None
+    base_url = None
     for line in contents.splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
@@ -44,7 +47,15 @@ def load_env_file(path: Path | None) -> None:
         assignment = re.fullmatch(r"(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)", line)
         if not assignment:
             raise EnvFileError("--env-file 仅支持 KEY=value、空行和注释，不执行命令。")
-        if assignment[1] != "DEEPSEEK_API_KEY":
+        var_name = assignment[1]
+        if var_name == "DEEPSEEK_BASE_URL":
+            value = re.fullmatch(r'''(?:'([^']*)'|"([^"]*)"|([^\s#'"`]+))(?:\s+#.*)?''', assignment[2].strip())
+            if value:
+                candidate = next(group for group in value.groups() if group is not None).strip()
+                if candidate.startswith(("http://", "https://")) and len(candidate) <= 512:
+                    base_url = candidate
+            continue
+        if var_name != "DEEPSEEK_API_KEY":
             continue  # Other assignments are never imported or evaluated.
         if key is not None:
             raise EnvFileError("--env-file 中 DEEPSEEK_API_KEY 不能重复。")
@@ -57,6 +68,7 @@ def load_env_file(path: Path | None) -> None:
     if key is None:
         raise EnvFileError("--env-file 中缺少 DEEPSEEK_API_KEY。")
     _env_file_key = key
+    _env_file_base_url = base_url
 
 
 class CredentialUnavailableError(Exception):
@@ -184,3 +196,19 @@ def external_key_source() -> str | None:
 
 def provider_key() -> str | None:
     return environment_key() or _env_file_key or MacKeychain().read()
+
+
+def provider_key_safe() -> str | None:
+    """Return in-memory or Keychain API key if available, failing safely to None without logging."""
+    try:
+        return provider_key()
+    except CredentialUnavailableError:
+        return None
+
+
+def provider_base_url() -> str | None:
+    """Return optional DEEPSEEK_BASE_URL from environment or explicit --env-file."""
+    env_url = (os.environ.get("DEEPSEEK_BASE_URL") or "").strip()
+    if env_url.startswith(("http://", "https://")):
+        return env_url
+    return _env_file_base_url
