@@ -7,9 +7,17 @@ requires-python = ">=3.14,<3.15"
 license = { file = "LICENSE" }
 authors = [{ name = "ContextOx contributors" }]
 dependencies = [
+  "deepseek-harness-sdk==0.2.3a3",
+  "duckdb==2.0.1",
   "fastapi==0.141.1",
+  "mcp==2.3.0",
   "pydantic==2.13.5",
   "uvicorn==0.52.4",
+]
+
+[project.optional-dependencies]
+clickhouse = [
+  "clickhouse-connect==1.14.0",
 ]
 
 [project.scripts]
