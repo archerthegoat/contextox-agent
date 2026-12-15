@@ -366,16 +366,16 @@ function makeConflictReport(): CrossBuDeConflictReport {
     report_sha256: SHA_C,
     revenue_bridge: {
       ecom_gmv_wan: 3200,
-      platform_coupon_wan: 230,
-      pre_ship_cancel_7d_wan: 330,
+      platform_coupon_wan: -230,
+      pre_ship_cancel_7d_wan: -330,
       ecom_valid_sales_wan: 2640,
-      post_delivery_returns_t8_t21_wan: 365,
-      total_returns_t21_wan: 695,
-      in_transit_deferral_3d_wan: 85,
+      post_delivery_returns_t8_t21_wan: -365,
+      total_returns_t21_wan: -695,
+      in_transit_deferral_3d_wan: -85,
       fin_net_recognized_revenue_wan: 2190,
-      gmv_to_valid_sales_gap_wan: 560,
-      valid_sales_to_net_rev_gap_wan: 450,
-      total_gmv_to_net_rev_gap_wan: 1010,
+      gmv_to_valid_sales_gap_wan: -560,
+      valid_sales_to_net_rev_gap_wan: -450,
+      total_gmv_to_net_rev_gap_wan: -1010,
     },
     marketing_bridge: {
       ecom_direct_ad_spend_wan: 1000,
@@ -903,10 +903,21 @@ describe("DecisionCanvas Cleansing, DE 3-Number Bridge, and Dual-BU Adjudication
       />,
     );
 
-    // Exact 3-Number Revenue Bridge
+    // Exact 3-Number Revenue Bridge & clean negative formatting (zero -¥- or ¥- defects)
     expect(html).toContain("3,200");
     expect(html).toContain("2,640");
     expect(html).toContain("2,190");
+    expect(html).toContain("Coupon -¥230万");
+    expect(html).toContain("7d Cancel -¥330万");
+    expect(html).toContain("-¥560万");
+    expect(html).toContain("T+8..21 Ret -¥365万");
+    expect(html).toContain("3d Def -¥85万");
+    expect(html).toContain("-¥1,010万");
+    expect(html).toContain("-¥140");
+    expect(html).toContain("-¥5");
+    expect(html).toContain("+¥95");
+    expect(html).not.toContain("-¥-");
+    expect(html).not.toContain("¥-");
     // Exact Marketing Accrual & ROI Bridge
     expect(html).toContain("1,000");
     expect(html).toContain("1,140");

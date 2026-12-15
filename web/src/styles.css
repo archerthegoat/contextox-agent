@@ -1159,7 +1159,8 @@ summary:focus-visible,
 
 .cantir-bu-badge--mediator,
 .cantir-bu-badge[data-bu="mediator"],
-.cantir-bu-badge[data-bu="federation-mediator"] {
+.cantir-bu-badge[data-bu="federation-mediator"],
+.cantir-bu-badge[data-bu="federation_mediator"] {
   color: var(--bu-mediator);
   background: var(--bu-mediator-soft);
   border-color: var(--bu-mediator-border);

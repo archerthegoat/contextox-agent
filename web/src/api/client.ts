@@ -705,6 +705,18 @@ export function formatWan(val: number, decimals = 0): string {
   });
 }
 
+export function formatCurrencyWan(val: number, decimals = 0): string {
+  const absFormatted = formatWan(Math.abs(val), decimals);
+  return val < 0 ? `-¥${absFormatted}` : `¥${absFormatted}`;
+}
+
+export function formatSignedCurrencyWan(val: number, decimals = 0): string {
+  const absFormatted = formatWan(Math.abs(val), decimals);
+  if (val < 0) return `-¥${absFormatted}`;
+  if (val > 0) return `+¥${absFormatted}`;
+  return `¥${absFormatted}`;
+}
+
 export function formatInt(val: number): string {
   return val.toLocaleString("en-US");
 }

@@ -2,7 +2,9 @@ import { useState } from "react";
 
 import {
   formatBuLabel,
+  formatCurrencyWan,
   formatInt,
+  formatSignedCurrencyWan,
   formatWan,
   shortHash,
   type BuId,
@@ -793,11 +795,11 @@ export function DecisionCanvas({
                                       Naive Zone 0 ({delta.metric_name} · {delta.fiscal_month})
                                     </div>
                                     <strong className="cantir-diff-before cantir-mono">
-                                      ¥{formatWan(delta.naive_value_wan, 1)}万
+                                      {formatCurrencyWan(delta.naive_value_wan, 1)}万
                                     </strong>
                                   </div>
                                   <span className="cantir-diff-arrow">
-                                    → Δ {delta.delta_wan >= 0 ? "+" : ""}
+                                    → Δ {delta.delta_wan > 0 ? "+" : ""}
                                     {formatWan(delta.delta_wan, 1)}万 →
                                   </span>
                                   <div>
@@ -805,7 +807,7 @@ export function DecisionCanvas({
                                       Cleaned Zone 1 Silver
                                     </div>
                                     <strong className="cantir-diff-after cantir-mono">
-                                      ¥{formatWan(delta.cleaned_value_wan, 1)}万
+                                      {formatCurrencyWan(delta.cleaned_value_wan, 1)}万
                                     </strong>
                                   </div>
                                 </div>
@@ -1022,12 +1024,13 @@ export function DecisionCanvas({
                             </div>
                             <div className="cantir-metric-footer">
                               <span>
-                                Coupon -¥{formatWan(report.revenue_bridge.platform_coupon_wan)}万 ·
-                                7d Cancel -¥{formatWan(report.revenue_bridge.pre_ship_cancel_7d_wan)}
-                                万
+                                Coupon -¥{formatWan(Math.abs(report.revenue_bridge.platform_coupon_wan))}
+                                万 · 7d Cancel -¥
+                                {formatWan(Math.abs(report.revenue_bridge.pre_ship_cancel_7d_wan))}万
                               </span>
                               <span className="cantir-delta cantir-delta--negative">
-                                -¥{formatWan(report.revenue_bridge.gmv_to_valid_sales_gap_wan)}万
+                                -¥{formatWan(Math.abs(report.revenue_bridge.gmv_to_valid_sales_gap_wan))}
+                                万
                               </span>
                             </div>
                           </article>
@@ -1042,18 +1045,25 @@ export function DecisionCanvas({
                               </span>
                             </div>
                             <div className="cantir-metric-value">
-                              ¥{formatWan(report.revenue_bridge.fin_net_recognized_revenue_wan)}
+                              {formatCurrencyWan(report.revenue_bridge.fin_net_recognized_revenue_wan)}
                               <span className="cantir-metric-unit">万</span>
                             </div>
                             <div className="cantir-metric-footer">
                               <span>
                                 T+8..21 Ret -¥
-                                {formatWan(report.revenue_bridge.post_delivery_returns_t8_t21_wan)}万
-                                · 3d Def -¥
-                                {formatWan(report.revenue_bridge.in_transit_deferral_3d_wan)}万
+                                {formatWan(
+                                  Math.abs(report.revenue_bridge.post_delivery_returns_t8_t21_wan),
+                                )}
+                                万 · 3d Def -¥
+                                {formatWan(Math.abs(report.revenue_bridge.in_transit_deferral_3d_wan))}
+                                万
                               </span>
                               <span className="cantir-delta cantir-delta--negative">
-                                -¥{formatWan(report.revenue_bridge.total_gmv_to_net_rev_gap_wan)}万
+                                -¥
+                                {formatWan(
+                                  Math.abs(report.revenue_bridge.total_gmv_to_net_rev_gap_wan),
+                                )}
+                                万
                               </span>
                             </div>
                           </article>
@@ -1066,13 +1076,12 @@ export function DecisionCanvas({
                               </span>
                             </div>
                             <div className="cantir-metric-value">
-                              {report.totals_cm2.cm2_wan >= 0 ? "+" : ""}¥
-                              {formatWan(report.totals_cm2.cm2_wan)}
+                              {formatSignedCurrencyWan(report.totals_cm2.cm2_wan)}
                               <span className="cantir-metric-unit">万</span>
                             </div>
                             <div className="cantir-metric-footer">
                               <span>
-                                Pre-Mktg GM ¥{formatWan(report.totals_cm2.pre_mktg_gross_margin_wan)}
+                                Pre-Mktg GM {formatCurrencyWan(report.totals_cm2.pre_mktg_gross_margin_wan)}
                                 万
                               </span>
                               <span
@@ -1126,8 +1135,9 @@ export function DecisionCanvas({
                             </div>
                             <div className="cantir-metric-footer">
                               <span>
-                                +¥{formatWan(report.marketing_bridge.fin_kol_agency_accruals_wan)}万
-                                KOL &amp; agency accruals
+                                +¥
+                                {formatWan(Math.abs(report.marketing_bridge.fin_kol_agency_accruals_wan))}
+                                万 KOL &amp; agency accruals
                               </span>
                               <span className="cantir-delta cantir-delta--negative">
                                 {report.marketing_bridge.fin_net_roi.toFixed(2)}x (Δ{" "}
@@ -1201,7 +1211,7 @@ export function DecisionCanvas({
                                             : "cantir-delta--positive"
                                         }`}
                                       >
-                                        {row.cm2_wan >= 0 ? "+" : ""}¥{formatWan(row.cm2_wan)}
+                                        {formatSignedCurrencyWan(row.cm2_wan)}
                                       </span>
                                     </td>
                                     <td>
@@ -1247,8 +1257,7 @@ export function DecisionCanvas({
                                 </td>
                                 <td className="cantir-num">Inverted</td>
                                 <td className="cantir-num">
-                                  {report.totals_cm2.cm2_wan >= 0 ? "+" : ""}¥
-                                  {formatWan(report.totals_cm2.cm2_wan)}
+                                  {formatSignedCurrencyWan(report.totals_cm2.cm2_wan)}
                                 </td>
                                 <td>
                                   <div className="cantir-waterfall-track">
@@ -1297,10 +1306,10 @@ export function DecisionCanvas({
                               {report.november_drift_preview.return_rate_pct.toFixed(1)}%
                             </span>
                             <span className="cantir-state-banner__detail">
-                              GMV ¥{formatWan(report.november_drift_preview.ecom_gmv_wan)}万 vs
-                              T+21 Returns ¥
-                              {formatWan(report.november_drift_preview.total_returns_t21_wan)}万
-                              (flagged for Demo v0.2 DA causal attribution).
+                              GMV {formatCurrencyWan(report.november_drift_preview.ecom_gmv_wan)}万 vs
+                              T+21 Returns{" "}
+                              {formatCurrencyWan(Math.abs(report.november_drift_preview.total_returns_t21_wan))}
+                              万 (flagged for Demo v0.2 DA causal attribution).
                             </span>
                           </div>
                         </div>
@@ -1325,7 +1334,7 @@ export function DecisionCanvas({
                                   </strong>
                                   <span className="cantir-spacer" />
                                   <span className="cantir-mono">
-                                    ¥{formatWan(anchor.value_wan, 1)}万 ·{" "}
+                                    {formatCurrencyWan(anchor.value_wan, 1)}万 ·{" "}
                                     {formatInt(anchor.row_count)} rows
                                   </span>
                                 </div>
