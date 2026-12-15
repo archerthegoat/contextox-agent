@@ -14,7 +14,7 @@ import hmac
 import json
 import secrets
 import time
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -200,6 +200,7 @@ class PolicyEngine:
         *,
         secret_key: bytes | None = None,
         k_anonymity_floor: int = DEFAULT_K_ANONYMITY_FLOOR,
+        on_receipt: Callable[[PolicyAuditReceipt], None] | None = None,
     ) -> None:
         self.store = store
         # Ephemeral per-process 256-bit HMAC key (never persisted to disk).
@@ -207,6 +208,16 @@ class PolicyEngine:
         if len(self._secret_key) < 32:
             raise ValueError("PEP HMAC secret key must be at least 32 bytes (256 bits).")
         self.k_anonymity_floor = k_anonymity_floor
+        self._on_receipt = on_receipt
+
+    def _emit_receipt(self, receipt: PolicyAuditReceipt) -> None:
+        if self._on_receipt is None:
+            return
+        try:
+            self._on_receipt(receipt)
+        except Exception:
+            # Never weaken or abort PEP authorization if an SSE listener fails.
+            pass
 
     def mint_token(
         self,
@@ -355,6 +366,7 @@ class PolicyEngine:
                 detail=err.message,
                 dataset_sha256="",
             )
+            self._emit_receipt(receipt)
             return PolicyAuthorizationResult(
                 allowed=False,
                 decision="deny",
@@ -497,6 +509,7 @@ class PolicyEngine:
             detail=detail,
             dataset_sha256=dataset_sha,
         )
+        self._emit_receipt(receipt)
         return PolicyAuthorizationResult(
             allowed=allowed,
             decision=decision,
@@ -638,6 +651,7 @@ class PolicyEngine:
                 ),
                 dataset_sha256="",
             )
+            self._emit_receipt(receipt)
             return RedTeamProbeResponse(
                 probe_kind=probe_kind,
                 blocked=k_res.all_suppressed,

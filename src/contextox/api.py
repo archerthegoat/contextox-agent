@@ -375,8 +375,26 @@ def create_app(
     resolved_skill_dir = Path(skill_dir).expanduser().resolve() if skill_dir else default_skill_directory().resolve()
 
     store = GovernanceStore(resolved_data_dir)
-    policy = PolicyEngine(store)
     events = EventBroker(store)
+
+    def _publish_policy_receipt(receipt: PolicyAuditReceipt) -> None:
+        events.publish(
+            workspace_id=receipt.workspace_id,
+            event_type="policy_audit_receipt",
+            bu_id=receipt.bu_id,
+            phase="pep_audit",
+            message=f"{receipt.decision.upper()} {receipt.tool_name} on {receipt.target_resource}",
+            payload={
+                "receipt_id": receipt.receipt_id,
+                "decision": receipt.decision,
+                "reason_code": receipt.reason_code,
+                "requested_tier": receipt.requested_tier,
+                "tool_name": receipt.tool_name,
+                "target_resource": receipt.target_resource,
+            },
+        )
+
+    policy = PolicyEngine(store, on_receipt=_publish_policy_receipt)
     harness_pool = DshHarnessPool(
         store=store,
         policy=policy,

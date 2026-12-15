@@ -934,10 +934,10 @@ window.__ModuleLoader__.load({
               "span",
               {
                 className: "cantir-meta-pill cantir-lockdown-pill",
-                title: "Declarative dsh Lockdown Patch verified: zero coding/shell/fs tools, zero external telemetry",
+                title: "Lockdown Active · session-log OFF · 0 coding tools",
               },
               h("span", { className: "cantir-shield-dot" }),
-              "Lockdown Active · session-log OFF · 0 coding tools"
+              "Lockdown · 0 coding"
             ),
             needsSeed
               ? h(
@@ -959,7 +959,7 @@ window.__ModuleLoader__.load({
                 onClick: () => store.toggleGovernanceDock(),
               },
               h("span", { className: `cantir-sse-dot is-${snap.sseStatus}` }),
-              h("span", null, "Governance Dock"),
+              h("span", null, "Governance"),
               pendingTickets > 0
                 ? h("span", { className: "cantir-count-badge" }, String(pendingTickets))
                 : null
