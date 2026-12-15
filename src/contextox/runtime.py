@@ -299,6 +299,9 @@ WEB_LOCKDOWN_DISABLED_PLUGINS: tuple[str, ...] = (
     # MCP generic resource readers (only explicit ContextOx PEP-guarded MCP tools allowed)
     "mcp-resources",
     # Unsafe / non-Cantir built-in Web UI plugins
+    # NOTE: Keep `ui-file-drag` enabled as a pure browser-side Cordis DI provider for the
+    # `fileDrag` UI service required by `@deepseek-ai/dsh-client-ui-chat` and `ui-attachment`
+    # (all server-side filesystem/coding tools `tool-fs`, `tool-fs-search`, `tool-bash` stay OFF).
     "ui-sidebar-terminal",
     "ui-sidebar-files",
     "ui-brand-official",
@@ -322,7 +325,6 @@ WEB_LOCKDOWN_DISABLED_PLUGINS: tuple[str, ...] = (
     "ui-message-feedback",
     "ui-open-in-app",
     "ui-file-actions",
-    "ui-file-drag",
     "ui-deliverables",
     "ui-sidebar-documentpreview",
     "client-ui-creation-recommendations",

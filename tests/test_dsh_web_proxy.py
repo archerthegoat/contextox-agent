@@ -82,6 +82,13 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                     True,
                     msg=f"{mandatory_off} must be disabled",
                 )
+            # `ui-file-drag` is a pure browser UI DI provider (`fileDrag`) required by `ui-chat`
+            # and `ui-attachment`; it must stay enabled while server-side fs/coding tools stay OFF.
+            self.assertNotIn("ui-file-drag", by_id)
+            self.assertIs(by_id["tool-fs"]["disabled"], True)
+            self.assertIs(by_id["tool-fs-search"]["disabled"], True)
+            self.assertIs(by_id["tool-bash"]["disabled"], True)
+            self.assertIs(by_id["ui-sidebar-files"]["disabled"], True)
 
             # Confirm DeepSeek-V4.1-Flash default + models NOT overridden (both flash & v4-pro live!)
             llm_ds_cfg = by_id["llm-deepseek"]["config"]
@@ -243,7 +250,20 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                     html = html_bytes.decode("utf-8", errors="replace")
                     self.assertIn('<base href="./">', html)
                     self.assertIn("__DSH_BOOT__", html)
-                    self.assertNotIn("ui-brand-official", html)
+                    m_boot = re.search(
+                        r'globalThis\["__DSH_BOOT__"\]\s*=\s*(\{.*?\});?\s*</script>',
+                        html,
+                        re.S,
+                    )
+                    self.assertIsNotNone(m_boot, msg="Expected __DSH_BOOT__ JSON in HTML")
+                    assert m_boot is not None
+                    boot_entries = {e["id"] for e in json.loads(m_boot.group(1))["entries"]}
+                    self.assertIn("@deepseek-ai/dsh-client-ui-file-drag", boot_entries)
+                    self.assertIn("@deepseek-ai/dsh-client-ui-chat", boot_entries)
+                    self.assertNotIn("@deepseek-ai/dsh-client-ui-brand-official", boot_entries)
+                    self.assertNotIn("@deepseek-ai/dsh-client-ui-sidebar-files", boot_entries)
+                    self.assertNotIn("@deepseek-ai/dsh-client-ui-sidebar-terminal", boot_entries)
+                    self.assertNotIn("@deepseek-ai/dsh-client-ui-plugin-manager", boot_entries)
                     if plugin_path.is_file():
                         self.assertIn("cantir-ui", html)
                         m_client = re.search(r'"(plugins/\?\?cantir-ui/client\.js[^"]*)"', html)
