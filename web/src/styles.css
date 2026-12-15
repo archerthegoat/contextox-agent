@@ -902,6 +902,8 @@ summary:focus-visible,
 .cantir-tabs {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 2px;
   padding: 3px;
   border: 1px solid var(--border-subtle);
@@ -1015,7 +1017,8 @@ summary:focus-visible,
   font-size: 11.5px;
   line-height: 1.55;
   overflow-x: auto;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Native Modal Dialog */
@@ -1212,7 +1215,8 @@ summary:focus-visible,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   padding: 2px 2px 4px;
 }
 
@@ -1610,7 +1614,8 @@ summary:focus-visible,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   padding-top: 6px;
   border-top: 1px solid var(--border-subtle);
   font-size: var(--text-xs);
@@ -1634,6 +1639,8 @@ summary:focus-visible,
   font-size: 11px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .cantir-delta--negative {
@@ -1668,7 +1675,7 @@ summary:focus-visible,
 }
 
 .cantir-table th {
-  padding: 9px 12px;
+  padding: 8px 9px;
   border-bottom: 1px solid var(--border-default);
   background: rgba(17, 22, 34, 0.9);
   font-size: var(--text-2xs);
@@ -1680,7 +1687,7 @@ summary:focus-visible,
 }
 
 .cantir-table td {
-  padding: 9px 12px;
+  padding: 8px 9px;
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   vertical-align: middle;
@@ -1814,7 +1821,8 @@ summary:focus-visible,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
 }
 
 .cantir-signoff-bu {
