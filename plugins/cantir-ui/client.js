@@ -193,23 +193,24 @@ window.__ModuleLoader__.load({
     ];
 
     const KNOWN_TABLE_LABELS = {
+      dim_channel_campaign_map_dirty: "渠道活动映射表（含脏格式）",
+      ecom_ad_creatives_bids: "电商广告创意出价表",
+      ecom_sku_supplier_cost: "SKU 采购底价主表",
+      ods_ad_spend_daily_raw: "电商广告投放日报",
       ods_ch_order_events_raw: "电商订单流水原表",
-      ods_ch_refund_events_raw: "电商售后退款原表",
-      ods_ch_ad_spend_daily_raw: "电商广告投放日报",
-      ods_ch_sku_cost_master: "SKU 采购底价主表",
-      ods_ch_user_profile_raw: "电商用户明细原表",
-      ods_pg_channel_mapping_raw: "电商渠道映射原表",
-      ods_pg_inventory_snapshot_raw: "电商库存快照原表",
-      fin_revenue_recognition_ledger: "财务收入确认总账",
-      fin_marketing_accrual_ledger: "财务营销补计明细",
+      ods_erp_returns_clawbacks_raw: "电商售后退款原表",
+      ods_wms_logistics_cost_raw: "仓储履约与物流费用表",
+      fin_accrued_mktg_ledger: "财务营销补计明细",
       fin_company_pnl: "公司利润表总账",
-      fin_channel_budget_map: "财务渠道预算映射",
+      fin_fixed_cost_payroll: "财务固定成本与薪酬表",
+      fin_recognized_rev_gl: "财务收入确认总账",
     };
 
     const SSE_EVENT_TYPES = [
       "workspace_created",
       "dataset_seeded",
       "kb_source_uploaded",
+      "kb_connection_added",
       "kb_connection_registered",
       "kb_schema_updated",
       "kb_review_pushed",
@@ -525,8 +526,15 @@ window.__ModuleLoader__.load({
         }
       }
 
+      function syncBodySplitClass() {
+        if (typeof document === "undefined" || !document.body) return;
+        const splitActive = !disposed && Boolean(state.dockOpen && !state.embeddedMounted);
+        document.body.classList.toggle("cantir-split-open", splitActive);
+      }
+
       function setState(patch) {
         state = { ...state, ...patch };
+        syncBodySplitClass();
         emit();
       }
 
@@ -594,7 +602,7 @@ window.__ModuleLoader__.load({
       function pickDefaultPreviewTable(sources, buId) {
         if (!Array.isArray(sources) || sources.length === 0) return null;
         if (buId === "fin_bu") {
-          const finPrimary = sources.find((s) => s.table_name === "fin_revenue_recognition_ledger");
+          const finPrimary = sources.find((s) => s.table_name === "fin_recognized_rev_gl");
           if (finPrimary) return finPrimary.table_name;
           const anyFin = sources.find((s) => s.bu_id === "fin_bu");
           if (anyFin) return anyFin.table_name;
@@ -1425,12 +1433,14 @@ window.__ModuleLoader__.load({
         dispatchStarterPrompt,
         dispose: () => {
           disposed = true;
+          syncBodySplitClass();
           closeSse();
           if (refreshTimer) clearTimeout(refreshTimer);
           if (bannerTimer) clearTimeout(bannerTimer);
           if (navResetTimer) clearTimeout(navResetTimer);
           listeners.clear();
         },
+        syncBodySplitClass,
       };
     }
 
@@ -3921,13 +3931,22 @@ window.__ModuleLoader__.load({
           }
         };
 
-        return h(
-          CantirSafeBoundary,
+        const drawerOverlay = h(
+          Fragment,
           null,
+          isDrawer
+            ? h("div", {
+                className: "cantir-drawer-backdrop",
+                "aria-hidden": "true",
+                onClick: () => store.closeDock(),
+              })
+            : null,
           h(
             "aside",
             {
-              className: isDrawer ? "cantir-dock cantir-dock-drawer" : "cantir-dock cantir-dock-embedded",
+              className: isDrawer
+                ? "cantir-dock cantir-dock-drawer cantir-dock-overlay"
+                : "cantir-dock cantir-dock-embedded",
               "data-cantir-dock": "true",
               "aria-label": "Cantir 企业知识库构建工作台",
             },
@@ -3975,11 +3994,11 @@ window.__ModuleLoader__.load({
                   "button",
                   {
                     type: "button",
-                    className: "cantir-icon-btn",
-                    title: "收起右侧工作台",
+                    className: isDrawer ? "cantir-btn cantir-btn-xs cantir-close-chat-btn" : "cantir-icon-btn",
+                    title: "收起右侧工作台并切回对话",
                     onClick: () => store.closeDock(),
                   },
-                  "✕"
+                  isDrawer ? "← 切回对话" : "✕"
                 )
               )
             ),
@@ -4007,6 +4026,8 @@ window.__ModuleLoader__.load({
             h("div", { className: "cantir-dock-scroll" }, renderStepBody())
           )
         );
+
+        return h(CantirSafeBoundary, null, drawerOverlay);
       };
     }
 
@@ -4074,6 +4095,7 @@ window.__ModuleLoader__.load({
 
       ctx.effect(() => installWhiteLabelDocumentGuards(), "cantir-ui: document branding");
       ctx.effect(() => {
+        store.syncBodySplitClass();
         store.hydrate();
         return () => store.dispose();
       }, "cantir-ui: kb studio store");
@@ -4199,8 +4221,9 @@ a[href*="feishu.cn"], a[href*="deepseek.com/feedback"] { display: none !importan
 .cantir-wordmark-sub { font-size: 10.5px; font-weight: 600; color: var(--cantir-cyan); padding: 1px 6px; border-radius: 999px; border: 1px solid rgba(34,211,238,0.4); background: rgba(34,211,238,0.1); white-space: nowrap; }
 .cantir-error-fallback { padding: 6px 10px; font-size: 12px; color: var(--cantir-red); background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.35); border-radius: 6px; }
 
-/* Single-Row Ultra-Clean Chinese Header Strip */
-.cantir-header-strip { display: flex; flex-wrap: nowrap; align-items: center; gap: 7px; padding: 2px 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; font-family: var(--cantir-font); }
+/* Single-Row Ultra-Clean Chinese Header Strip (reserve safe left clearance for collapsed dsh sidebar toggle) */
+.cantir-header-strip { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; padding: 2px 4px; padding-left: 48px; max-width: 100%; overflow-x: auto; scrollbar-width: none; font-family: var(--cantir-font); box-sizing: border-box; }
+[data-sidebar-collapsed] .cantir-header-strip, [data-sidebar-drawer] .cantir-header-strip { padding-left: 52px; }
 .cantir-header-strip::-webkit-scrollbar { display: none; }
 .cantir-bu-switcher { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 10px; background: var(--dsw-alias-bg-layer-1, rgba(148,163,184,0.12)); border: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.22)); flex: none; }
 .cantir-bu-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: none; border-radius: 7px; background: transparent; color: var(--dsw-alias-label-secondary, #64748b); font-size: 12px; font-weight: 500; cursor: pointer; transition: background 120ms, color 120ms; white-space: nowrap; }
@@ -4225,8 +4248,15 @@ a[href*="feishu.cn"], a[href*="deepseek.com/feedback"] { display: none !importan
 /* Hero Frame & 4 Plain-Chinese Starter Cards */
 .cantir-hero-pass { display: contents; }
 .cantir-hero-layer { position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; overflow-y: auto; box-sizing: border-box; font-family: var(--cantir-font); }
-@media (min-width: 1120px) {
-  .cantir-hero-layer.has-studio-drawer { padding-right: min(552px, 46vw); }
+
+/* Desktop Side-by-Side Split Layout when non-embedded Studio drawer is open */
+@media (min-width: 1080px) {
+  body.cantir-split-open #root {
+    padding-right: clamp(460px, 46vw, 560px);
+    box-sizing: border-box;
+    background: var(--dsw-alias-bg-base, #ffffff);
+    transition: padding-right 160ms ease;
+  }
 }
 .cantir-hero-backdrop { position: absolute; inset: 0; z-index: 0; pointer-events: none; background: radial-gradient(circle at 48% 18%, rgba(34,211,238,0.08), transparent 56%); }
 .cantir-starters-wrap { position: relative; z-index: 2; width: 100%; max-width: 740px; margin: 0 auto 24px; padding: 0 18px; box-sizing: border-box; flex: none; }
@@ -4245,15 +4275,21 @@ a[href*="feishu.cn"], a[href*="deepseek.com/feedback"] { display: none !importan
 .cantir-starter-fill-btn { padding: 2px 8px; border-radius: 6px; border: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.3)); background: transparent; color: var(--dsw-alias-label-secondary, #64748b); font-size: 11px; cursor: pointer; }
 .cantir-starter-fill-btn:hover { color: var(--dsw-alias-label-primary, #0f172a); border-color: var(--cantir-cyan); }
 
-/* Right Studio Dock (DockKit Tab & Auto-Open Drawer) */
+/* Right Studio Dock (DockKit Tab & Auto-Open Side-by-Side / Responsive Overlay Drawer) */
 .cantir-dock { display: flex; flex-direction: column; background: var(--dsw-alias-bg-base, #ffffff); color: var(--dsw-alias-label-primary, #0f172a); font-family: var(--cantir-font); font-size: 12px; line-height: 1.5; overflow: hidden; }
 .cantir-dock-embedded { width: 100%; height: 100%; min-height: 0; }
-.cantir-dock-drawer { position: fixed; top: 52px; right: 12px; bottom: 12px; width: min(532px, calc(100vw - 24px)); z-index: 60; border-radius: 14px; border: 1px solid var(--dsw-alias-border-l3, rgba(148,163,184,0.3)); box-shadow: 0 20px 48px rgba(0,0,0,0.28); pointer-events: auto; }
+.cantir-drawer-backdrop { display: none; }
+.cantir-dock-drawer, .cantir-dock-overlay { position: fixed; top: 52px; right: 12px; bottom: 12px; width: clamp(448px, 45vw, 548px); z-index: 60; border-radius: 14px; border: 1px solid var(--dsw-alias-border-l3, rgba(148,163,184,0.3)); box-shadow: 0 20px 48px rgba(0,0,0,0.28); pointer-events: auto; }
+@media (max-width: 1079px) {
+  .cantir-drawer-backdrop { display: block; position: fixed; inset: 0; z-index: 55; background: rgba(15,23,42,0.42); backdrop-filter: blur(2px); pointer-events: auto; }
+  .cantir-dock-drawer, .cantir-dock-overlay { left: 12px; right: 12px; width: auto; top: 52px; bottom: 12px; }
+}
 .cantir-dock-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.2)); flex: none; }
 .cantir-dock-title { font-size: 13.5px; font-weight: 700; }
 .cantir-dock-sub { font-size: 11px; color: var(--dsw-alias-label-secondary, #64748b); }
-.cantir-dock-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px 16px; }
-.cantir-step-body { display: flex; flex-direction: column; gap: 11px; }
+.cantir-dock-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 14px 28px; scroll-padding-top: 16px; }
+.cantir-step-body { display: flex; flex-direction: column; gap: 12px; padding-bottom: 8px; }
+.cantir-close-chat-btn { border-color: rgba(148,163,184,0.4); }
 
 /* 6-Step Visual Connected Flowchart */
 .cantir-flow-wrap { padding: 10px 12px 9px; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.2)); background: var(--dsw-alias-bg-layer-1, rgba(148,163,184,0.05)); flex: none; }
@@ -4317,7 +4353,7 @@ a[href*="feishu.cn"], a[href*="deepseek.com/feedback"] { display: none !importan
 .cantir-field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--dsw-alias-label-secondary, #64748b); }
 
 /* Banners & Tags */
-.cantir-banner { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 12px; font-size: 11.5px; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.2)); flex: none; }
+.cantir-banner { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; font-size: 11.5px; line-height: 1.4; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(148,163,184,0.2)); flex: none; }
 .cantir-banner.is-ok { background: rgba(16,185,129,0.14); color: var(--cantir-green); }
 .cantir-banner.is-info { background: rgba(34,211,238,0.14); color: var(--cantir-cyan); }
 .cantir-banner.is-warn { background: rgba(245,158,11,0.14); color: var(--cantir-amber); }

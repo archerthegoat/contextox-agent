@@ -161,6 +161,7 @@ class TestCantirUiPlugin(unittest.TestCase):
             "/kb/business-confirm",
             "/kb/final-approve",
             "kb_source_uploaded",
+            "kb_connection_added",
             "kb_schema_updated",
             "kb_review_pushed",
             "kb_business_confirmed",
@@ -169,6 +170,27 @@ class TestCantirUiPlugin(unittest.TestCase):
             "silver_views_compiled",
         ):
             self.assertIn(flow_marker, client_src, f"Missing 6-step KB flow marker: {flow_marker}")
+
+        # Visual layout & exact 11 seeded table Chinese label regressions (#74)
+        for layout_marker in (
+            "cantir-split-open",
+            "padding-left: 48px",
+            "clamp(460px, 46vw, 560px)",
+            "clamp(448px, 45vw, 548px)",
+            "← 切回对话",
+            "dim_channel_campaign_map_dirty",
+            "ecom_ad_creatives_bids",
+            "ecom_sku_supplier_cost",
+            "ods_ad_spend_daily_raw",
+            "ods_ch_order_events_raw",
+            "ods_erp_returns_clawbacks_raw",
+            "ods_wms_logistics_cost_raw",
+            "fin_accrued_mktg_ledger",
+            "fin_company_pnl",
+            "fin_fixed_cost_payroll",
+            "fin_recognized_rev_gl",
+        ):
+            self.assertIn(layout_marker, client_src, f"Missing visual/table regression marker: {layout_marker}")
 
     def test_live_dsh_profile_web_boots_cantir_ui_plugin(self) -> None:
         dsh_bin = Path(bundled_runtime_path()).resolve()
