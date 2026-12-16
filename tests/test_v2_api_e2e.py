@@ -437,8 +437,55 @@ class V2ApiEndToEndTests(unittest.TestCase):
                     )
                     self.assertEqual(ecom_cat.status_code, 200)
 
-                    # 5. Decision Overview & Simulate exact UI keys
-                    dec_ov = client2.get(f"/api/workspaces/{ws_id}/decisions/overview").json()
+                    # 4b. GET /decisions/overview enforces actor PEP validation + immutable audit on 200 ONLY (NOT 304, NO SSE storm)
+                    bad_bu_ov = client2.get(
+                        f"/api/workspaces/{ws_id}/decisions/overview?actor_bu=evil_bu&actor_role=bu_analyst"
+                    )
+                    self.assertEqual(bad_bu_ov.status_code, 422)
+
+                    bad_role_ov = client2.get(
+                        f"/api/workspaces/{ws_id}/decisions/overview?actor_bu=fin_bu&actor_role=rogue_role"
+                    )
+                    self.assertEqual(bad_role_ov.status_code, 403)
+                    self.assertEqual(bad_role_ov.json()["code"], "invalid_actor_role")
+                    self.assertTrue(bad_role_ov.json()["detail"]["audit_receipt_id"].startswith("aud_"))
+
+                    audits_before_ov = client2.get(f"/api/workspaces/{ws_id}/audit-receipts").json()
+                    sse_before_ov = client2.get(f"/api/workspaces/{ws_id}/events?once=true").text
+                    fin_ov_res = client2.get(
+                        f"/api/workspaces/{ws_id}/decisions/overview?actor_bu=fin_bu&actor_role=bu_analyst"
+                    )
+                    self.assertEqual(fin_ov_res.status_code, 200)
+                    fin_ov_etag = fin_ov_res.headers["etag"]
+                    audits_after_200 = client2.get(f"/api/workspaces/{ws_id}/audit-receipts").json()
+                    sse_after_200 = client2.get(f"/api/workspaces/{ws_id}/events?once=true").text
+                    self.assertEqual(audits_after_200["total_count"], audits_before_ov["total_count"] + 1)
+                    self.assertEqual(sse_after_200, sse_before_ov)
+                    latest_ov_rcpt = audits_after_200["receipts"][0]
+                    self.assertEqual(latest_ov_rcpt["tool_name"], "decisions_overview")
+                    self.assertEqual(latest_ov_rcpt["bu_id"], "fin_bu")
+                    self.assertEqual(latest_ov_rcpt["actor_role"], "bu_analyst")
+                    self.assertEqual(latest_ov_rcpt["decision"], "allow")
+                    self.assertEqual(latest_ov_rcpt["reason_code"], "decisions_overview_allowed")
+
+                    # 304 Not Modified MUST NOT write another audit receipt!
+                    fin_ov_304 = client2.get(
+                        f"/api/workspaces/{ws_id}/decisions/overview?actor_bu=fin_bu&actor_role=bu_analyst",
+                        headers={"If-None-Match": fin_ov_etag},
+                    )
+                    self.assertEqual(fin_ov_304.status_code, 304)
+                    audits_after_304 = client2.get(f"/api/workspaces/{ws_id}/audit-receipts").json()
+                    self.assertEqual(audits_after_304["total_count"], audits_after_200["total_count"])
+
+                    # Different actor scope MUST NOT get 304 from fin_bu's ETag!
+                    ecom_ov_res = client2.get(
+                        f"/api/workspaces/{ws_id}/decisions/overview?actor_bu=ecom_bu&actor_role=bu_analyst",
+                        headers={"If-None-Match": fin_ov_etag},
+                    )
+                    self.assertEqual(ecom_ov_res.status_code, 200)
+
+                    # 5. Decision Overview & Simulate exact UI keys + empty protect_channels/protect_vip_tiers preservation
+                    dec_ov = fin_ov_res.json()
                     self.assertTrue(dec_ov["silver_ready"])
                     wf = dec_ov["waterfall"]
                     self.assertAlmostEqual(wf["ecom_gmv_wan"], 3200.0, delta=0.01)
@@ -450,21 +497,48 @@ class V2ApiEndToEndTests(unittest.TestCase):
                     self.assertEqual(sc["recommended_scenario_id"], "option_a_roi_protect")
                     self.assertEqual(len(sc["items"]), 4)
 
+                    # Explicit empty arrays [] MUST be honored (NOT silently replaced by CH4 / V5,V6!)
+                    sim_empty_res = client2.post(
+                        f"/api/workspaces/{ws_id}/decisions/simulate",
+                        json={
+                            "target_cut_pct": 0.15,
+                            "protect_channels": [],
+                            "protect_vip_tiers": [],
+                            "max_single_channel_cut_pct": 0.45,
+                        },
+                    )
+                    self.assertEqual(sim_empty_res.status_code, 200)
+                    sim_empty_body = sim_empty_res.json()
+                    self.assertEqual(sim_empty_body["scenarios"]["protect_channels"], [])
+                    self.assertEqual(sim_empty_body["scenarios"]["protect_vip_tiers"], [])
+                    # Persisted overview readback ALSO preserves []!
+                    ov_after_empty = client2.get(
+                        f"/api/workspaces/{ws_id}/decisions/overview?actor_bu=federation_mediator&actor_role=bu_analyst"
+                    ).json()
+                    self.assertEqual(ov_after_empty["scenarios"]["protect_channels"], [])
+                    self.assertEqual(ov_after_empty["scenarios"]["protect_vip_tiers"], [])
+
+                    # Omitted protect_channels / protect_vip_tiers defaults cleanly to ["CH4"] / ["V5", "V6"]
                     sim_res = client2.post(
                         f"/api/workspaces/{ws_id}/decisions/simulate",
                         json={
                             "target_cut_pct": 0.15,
-                            "protect_channels": ["CH4"],
-                            "protect_vip_tiers": ["V5", "V6"],
                             "max_single_channel_cut_pct": 0.45,
                         },
                     )
                     self.assertEqual(sim_res.status_code, 200)
                     sim_body = sim_res.json()
                     self.assertAlmostEqual(sim_body["scenarios"]["target_cut_pct"], 0.15, delta=0.001)
+                    self.assertEqual(sim_body["scenarios"]["protect_channels"], ["CH4"])
+                    self.assertEqual(sim_body["scenarios"]["protect_vip_tiers"], ["V5", "V6"])
                     self.assertTrue(sim_body["audit_receipt_id"].startswith("aud_"))
 
-                    # 6. Dual-BU Sign-off enforcement: wrong BU -> 403; super_admin signs 1 side only; both -> BOUND_CONTRACT
+                    # 6. Strict Dual-BU Sign-off enforcement:
+                    #    - wrong BU -> 403 decision_sign_bu_mismatch + immutable deny receipt
+                    #    - super_admin attempting to sign fin_bu or ecom_bu -> 403 decision_sign_bu_mismatch + deny receipt
+                    #    - switching scenario_id after one side signed clears first side's signature
+                    #    - both BUs signing same scenario_id -> BOUND_CONTRACT
+                    #    - re-signing BOUND_CONTRACT (same or different scenario) -> 409 decision_already_bound
                     wrong_bu = client2.post(
                         f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=fin_bu&actor_role=bu_analyst",
                         json={
@@ -477,38 +551,119 @@ class V2ApiEndToEndTests(unittest.TestCase):
                     self.assertEqual(wrong_bu.status_code, 403)
                     self.assertEqual(wrong_bu.json()["code"], "decision_sign_bu_mismatch")
 
-                    # Super admin signs ONLY fin_bu side (never completes both sides!)
-                    sa_fin = client2.post(
-                        f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=federation_mediator&actor_role=super_admin",
+                    for sa_query, sa_side in (
+                        ("actor_bu=federation_mediator&actor_role=super_admin", "fin_bu"),
+                        ("actor_bu=federation_mediator&actor_role=super_admin", "ecom_bu"),
+                        ("actor_bu=fin_bu&actor_role=super_admin", "fin_bu"),
+                        ("actor_bu=ecom_bu&actor_role=super_admin", "ecom_bu"),
+                    ):
+                        with self.subTest(sa_query=sa_query, sa_side=sa_side):
+                            sa_deny = client2.post(
+                                f"/api/workspaces/{ws_id}/decisions/sign?{sa_query}",
+                                json={
+                                    "adjudication_id": "adj_q4_budget_cut_2026",
+                                    "scenario_id": "option_a_roi_protect",
+                                    "side": sa_side,
+                                    "comment_zh": "超管尝试直接签字",
+                                },
+                            )
+                            self.assertEqual(sa_deny.status_code, 403)
+                            self.assertEqual(sa_deny.json()["code"], "decision_sign_bu_mismatch")
+                            deny_rcpt_id = sa_deny.json()["detail"]["audit_receipt_id"]
+                            self.assertTrue(deny_rcpt_id.startswith("aud_"))
+                            all_rcpts = client2.get(f"/api/workspaces/{ws_id}/audit-receipts").json()["receipts"]
+                            matched_deny = next(r for r in all_rcpts if r["receipt_id"] == deny_rcpt_id)
+                            self.assertEqual(matched_deny["decision"], "deny")
+                            self.assertEqual(matched_deny["reason_code"], "decision_sign_bu_mismatch")
+
+                    # Finance BU signs option_a_roi_protect -> FIN_SIGNED
+                    fin_sign_a = client2.post(
+                        f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=fin_bu&actor_role=bu_analyst",
                         json={
                             "adjudication_id": "adj_q4_budget_cut_2026",
                             "scenario_id": "option_a_roi_protect",
                             "side": "fin_bu",
-                            "comment_zh": "超管代签财务侧",
+                            "comment_zh": "财务侧先签方案 A",
                         },
                     )
-                    self.assertEqual(sa_fin.status_code, 200)
-                    adj_fin = sa_fin.json()["adjudication"]
+                    self.assertEqual(fin_sign_a.status_code, 200)
+                    adj_fin = fin_sign_a.json()["adjudication"]
                     self.assertEqual(adj_fin["status"], "FIN_SIGNED")
+                    self.assertEqual(adj_fin["selected_scenario_id"], "option_a_roi_protect")
                     self.assertTrue(adj_fin["fin_signed"])
                     self.assertFalse(adj_fin["ecom_signed"])
                     self.assertIsNone(adj_fin["contract_id"])
 
-                    # E-commerce signs ecom_bu side -> BOUND_CONTRACT!
-                    ecom_sign = client2.post(
+                    # E-commerce switches to option_c_gmv_floor -> MUST clear fin_bu's prior signature (NOT bind!)
+                    ecom_switch = client2.post(
                         f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=ecom_bu&actor_role=bu_analyst",
                         json={
                             "adjudication_id": "adj_q4_budget_cut_2026",
-                            "scenario_id": "option_a_roi_protect",
+                            "scenario_id": "option_c_gmv_floor",
                             "side": "ecom_bu",
-                            "comment_zh": "电商侧确认执行方案 A",
+                            "comment_zh": "电商提议切换方案 C",
                         },
                     )
-                    self.assertEqual(ecom_sign.status_code, 200)
-                    adj_bound = ecom_sign.json()["adjudication"]
+                    self.assertEqual(ecom_switch.status_code, 200)
+                    adj_sw = ecom_switch.json()["adjudication"]
+                    self.assertEqual(adj_sw["status"], "ECOM_SIGNED")
+                    self.assertEqual(adj_sw["selected_scenario_id"], "option_c_gmv_floor")
+                    self.assertFalse(adj_sw["fin_signed"])
+                    self.assertIsNone(adj_sw["fin_signed_by"])
+                    self.assertIsNone(adj_sw["fin_receipt_id"])
+                    self.assertTrue(adj_sw["ecom_signed"])
+                    self.assertIsNone(adj_sw["contract_id"])
+
+                    # Finance BU agrees on option_c_gmv_floor -> BOTH signed exact same scenario -> BOUND_CONTRACT!
+                    fin_sign_c = client2.post(
+                        f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=fin_bu&actor_role=bu_analyst",
+                        json={
+                            "adjudication_id": "adj_q4_budget_cut_2026",
+                            "scenario_id": "option_c_gmv_floor",
+                            "side": "fin_bu",
+                            "comment_zh": "财务确认执行方案 C",
+                        },
+                    )
+                    self.assertEqual(fin_sign_c.status_code, 200)
+                    adj_bound = fin_sign_c.json()["adjudication"]
                     self.assertEqual(adj_bound["status"], "BOUND_CONTRACT")
+                    self.assertEqual(adj_bound["selected_scenario_id"], "option_c_gmv_floor")
                     self.assertTrue(adj_bound["fin_signed"] and adj_bound["ecom_signed"])
                     self.assertTrue(str(adj_bound["contract_id"]).startswith("ctr_dec_"))
+
+                    # Attempting to re-sign BOUND_CONTRACT (same OR different scenario) MUST return 409 decision_already_bound!
+                    audits_before_rebind = client2.get(f"/api/workspaces/{ws_id}/audit-receipts").json()["total_count"]
+                    rebind_diff = client2.post(
+                        f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=ecom_bu&actor_role=bu_analyst",
+                        json={
+                            "adjudication_id": "adj_q4_budget_cut_2026",
+                            "scenario_id": "option_b_profit_max",
+                            "side": "ecom_bu",
+                            "comment_zh": "尝试单侧改绑方案 B",
+                        },
+                    )
+                    self.assertEqual(rebind_diff.status_code, 409)
+                    self.assertEqual(rebind_diff.json()["code"], "decision_already_bound")
+
+                    rebind_same = client2.post(
+                        f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=fin_bu&actor_role=bu_analyst",
+                        json={
+                            "adjudication_id": "adj_q4_budget_cut_2026",
+                            "scenario_id": "option_c_gmv_floor",
+                            "side": "fin_bu",
+                            "comment_zh": "尝试重复签字",
+                        },
+                    )
+                    self.assertEqual(rebind_same.status_code, 409)
+                    self.assertEqual(rebind_same.json()["code"], "decision_already_bound")
+                    # Rejected 409 calls MUST NOT write bogus allow receipts or mutate contract_id!
+                    audits_after_rebind = client2.get(f"/api/workspaces/{ws_id}/audit-receipts").json()["total_count"]
+                    self.assertEqual(audits_after_rebind, audits_before_rebind)
+                    ov_still_bound = client2.get(
+                        f"/api/workspaces/{ws_id}/decisions/overview?actor_bu=fin_bu&actor_role=bu_analyst"
+                    ).json()
+                    self.assertEqual(ov_still_bound["adjudications"][0]["contract_id"], adj_bound["contract_id"])
+                    self.assertEqual(ov_still_bound["adjudications"][0]["selected_scenario_id"], "option_c_gmv_floor")
 
                     # 7. Drift Check (Nov 49.5% breach) freezes ¥60万 and transitions BOUND_CONTRACT -> REOPENED_DRIFT!
                     drift_res = client2.post(

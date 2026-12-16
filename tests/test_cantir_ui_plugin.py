@@ -294,6 +294,11 @@ class TestCantirUiPlugin(unittest.TestCase):
             "✅ 已生效执行契约",
             "触发高危漂移熔断",
             "模拟双十一 49.5% 退货率冲击",
+            "基线清洗表尚未编译完成，请先在「知识库 → 导入与治理」完成编译",
+            "cumulative_wan",
+            "net_recognized_rev_wan",
+            "delta_vs_flat_cut",
+            "strategy_summary_zh",
         ):
             self.assertIn(kb_marker, client_src, f"Missing KB/Decision marker: {kb_marker}")
 
@@ -334,7 +339,7 @@ const assert = require("assert");
 
 const clientCode = fs.readFileSync(process.argv[1], "utf8");
 
-function createMockEnv({ pathname = "/bu/federation/", initialSession = [["cantir_pending_panel", "cantir-builder"]], hasPreviewNotice = true } = {}) {
+function createMockEnv({ pathname = "/bu/federation/", initialSession = [["cantir_pending_panel", "cantir-builder"]], hasPreviewNotice = true, silverReady = true, graph304Mode = false } = {}) {
   const origin = "http://127.0.0.1:8788";
   const fetchCalls = [];
   const navigatedTo = [];
@@ -507,50 +512,231 @@ function createMockEnv({ pathname = "/bu/federation/", initialSession = [["canti
   let savedCustomViews = [];
   let activeGrants = [];
   let decisionAdj = {
-    adjudication_id: "adj_q4_budget_cut",
-    scenario_id: "option_a_roi_protect",
-    status: "pending",
+    adjudication_id: "adj_q4_budget_cut_2026",
+    workspace_id: "ws_demo",
+    title_zh: "2026 Q4 预算削减 20% 跨部门协同执行契约",
+    status: "PENDING_DUAL_SIGN",
+    selected_scenario_id: "option_a_roi_protect",
+    target_cut_pct: 0.20,
     fin_signed: false,
+    fin_signed_by: null,
+    fin_signed_at: null,
+    fin_comment_zh: "",
+    fin_receipt_id: null,
     ecom_signed: false,
-    approvals: [],
+    ecom_signed_by: null,
+    ecom_signed_at: null,
+    ecom_comment_zh: "",
+    ecom_receipt_id: null,
+    contract_id: null,
+    contract_bound_at: null,
+    frozen_budget_wan: 0.0,
+    drift_reopen_reason_zh: "",
+    evidence_view_hash: sha64,
+    updated_at: "2026-10-31T12:00:00Z",
   };
   let driftState = {
+    guard_id: "grd_q4_return_rate",
     status: "OK",
+    breached: false,
     metric_name: "return_rate_pct",
+    channel_id: "CH1",
+    baseline_month: "2026-10",
+    observed_month: "2026-11",
+    threshold_pct: 35.0,
     baseline_value: 35.4,
     observed_value: 34.8,
-    threshold_pct: 35.0,
+    delta_pct_pts: -0.6,
+    threshold_margin: -0.2,
+    observation_source: "duckdb_silver_live",
     freeze_budget_wan: 60.0,
+    reopen_adjudication: false,
+    recommended_action_code: "CONTINUE_MONITORING",
     recommended_action: "退货率处于阈值内",
-    evidence_ref: { contract_version_id: "baseline", view_hash: sha64, query_fingerprint: sha64, audit_receipt_id: "aud_dr_0" },
+    channel_observations: [],
+    evidence_ref: { contract_version_id: "baseline", view_hash: sha64, query_fingerprint: sha64, k_min: 10, fiscal_month: "2026-11", audit_receipt_id: "aud_dr_0" },
   };
+  const makeCheck = (allPassed) => ({
+    budget_target_met: true,
+    protect_channels_satisfied: allPassed,
+    protect_vip_tiers_satisfied: allPassed,
+    single_channel_cap_satisfied: true,
+    kol_accrual_accounted: true,
+    v6_t30_exemption_accounted: true,
+    all_passed: allPassed,
+    violations: allPassed ? [] : ["受保护渠道 CH4（微信私域）遭到削减"],
+  });
   const makeScenarios = (cutPct) => ({
+    fiscal_month: "2026-10",
     target_cut_pct: cutPct,
+    target_cut_wan: Number((1140 * cutPct).toFixed(2)),
+    protect_channels: ["CH4"],
+    protect_vip_tiers: ["V5", "V6"],
+    max_single_channel_cut_pct: 0.45,
+    baseline_spend_wan: 1140.0,
+    baseline_gmv_wan: 3200.0,
+    baseline_net_rev_wan: 2190.0,
+    baseline_cm2_wan: 224.0,
+    baseline_net_roi: 1.92,
     recommended_scenario_id: "option_a_roi_protect",
+    recommendation_rationale_zh: "方案 A 兼顾 V5/V6 VIP 留存、CH4 私域零削减与达人坑位解约优先。",
     items: [
-      { scenario_id: "flat_cut", title_zh: "一刀切方案", projected_net_rev_wan: 1860.0, projected_cm2_wan: 137.8, projected_net_roi: 2.04, delta_vs_flat_cm2_wan: 0, constraints_passed: false },
-      { scenario_id: "option_a_roi_protect", title_zh: "方案 A · ROI 与核心客群保护", projected_net_rev_wan: 1962.0, projected_cm2_wan: 206.2, projected_net_roi: 2.15, delta_vs_flat_cm2_wan: 68.4, delta_vs_flat_net_rev_wan: 102.0, constraints_passed: true },
-      { scenario_id: "option_b_profit_max", title_zh: "方案 B · 净利优先", projected_net_rev_wan: 1979.0, projected_cm2_wan: 216.7, projected_net_roi: 2.17, delta_vs_flat_cm2_wan: 78.9, delta_vs_flat_net_rev_wan: 119.0, constraints_passed: true },
-      { scenario_id: "option_c_gmv_floor", title_zh: "方案 C · 规模底线", projected_net_rev_wan: 1945.0, projected_cm2_wan: 195.3, projected_net_roi: 2.13, delta_vs_flat_cm2_wan: 57.5, delta_vs_flat_net_rev_wan: 85.0, constraints_passed: true },
+      {
+        scenario_id: "flat_cut",
+        label_zh: "一刀切方案",
+        strategy_summary_zh: "全渠道等比例均削，破坏高毛利私域与 V5/V6 VIP 留存。",
+        is_recommended: false,
+        before_total_spend_wan: 1140.0,
+        after_total_spend_wan: Number((1140 * (1 - cutPct)).toFixed(2)),
+        total_spend_cut_wan: Number((1140 * cutPct).toFixed(2)),
+        achieved_cut_pct: Number((cutPct * 100).toFixed(2)),
+        projected_gmv_wan: 2680.0,
+        delta_gmv_wan: -520.0,
+        projected_net_rev_wan: 1860.0,
+        delta_net_rev_wan: -330.0,
+        projected_cm2_wan: 137.8,
+        delta_cm2_wan: -86.2,
+        projected_net_roi: 2.04,
+        kol_accrual_unwound_wan: 28.0,
+        v6_t30_exemption_reserve_wan: 12.4,
+        delta_vs_flat_cut: { delta_gmv_wan: 0.0, delta_net_rev_wan: 0.0, delta_cm2_wan: 0.0, delta_net_roi: 0.0 },
+        constraints_checked: makeCheck(false),
+        allocations: [],
+      },
+      {
+        scenario_id: "option_a_roi_protect",
+        label_zh: "方案 A · ROI 与核心客群保护",
+        strategy_summary_zh: "优先压降抖音低效坑位与高退货投放，全额保护 CH4 私域与 V5/V6 VIP。",
+        is_recommended: true,
+        before_total_spend_wan: 1140.0,
+        after_total_spend_wan: Number((1140 * (1 - cutPct)).toFixed(2)),
+        total_spend_cut_wan: Number((1140 * cutPct).toFixed(2)),
+        achieved_cut_pct: Number((cutPct * 100).toFixed(2)),
+        projected_gmv_wan: 2810.0,
+        delta_gmv_wan: -390.0,
+        projected_net_rev_wan: 1962.0,
+        delta_net_rev_wan: -228.0,
+        projected_cm2_wan: 206.24,
+        delta_cm2_wan: -17.76,
+        projected_net_roi: 2.15,
+        kol_accrual_unwound_wan: 64.0,
+        v6_t30_exemption_reserve_wan: 12.4,
+        delta_vs_flat_cut: { delta_gmv_wan: 130.0, delta_net_rev_wan: 102.0, delta_cm2_wan: 68.44, delta_net_roi: 0.11 },
+        constraints_checked: makeCheck(true),
+        allocations: [],
+      },
+      {
+        scenario_id: "option_b_profit_max",
+        label_zh: "方案 B · 净利优先",
+        strategy_summary_zh: "按边际贡献毛利最大化压缩高退货渠道，允许单渠道达上限。",
+        is_recommended: false,
+        before_total_spend_wan: 1140.0,
+        after_total_spend_wan: Number((1140 * (1 - cutPct)).toFixed(2)),
+        total_spend_cut_wan: Number((1140 * cutPct).toFixed(2)),
+        achieved_cut_pct: Number((cutPct * 100).toFixed(2)),
+        projected_gmv_wan: 2765.0,
+        delta_gmv_wan: -435.0,
+        projected_net_rev_wan: 1979.0,
+        delta_net_rev_wan: -211.0,
+        projected_cm2_wan: 216.7,
+        delta_cm2_wan: -7.3,
+        projected_net_roi: 2.17,
+        kol_accrual_unwound_wan: 70.0,
+        v6_t30_exemption_reserve_wan: 12.4,
+        delta_vs_flat_cut: { delta_gmv_wan: 85.0, delta_net_rev_wan: 119.0, delta_cm2_wan: 78.9, delta_net_roi: 0.13 },
+        constraints_checked: makeCheck(true),
+        allocations: [],
+      },
+      {
+        scenario_id: "option_c_gmv_floor",
+        label_zh: "方案 C · 规模底线",
+        strategy_summary_zh: "在预算约束下最小化表观 GMV 回落，兼顾私域零削减。",
+        is_recommended: false,
+        before_total_spend_wan: 1140.0,
+        after_total_spend_wan: Number((1140 * (1 - cutPct)).toFixed(2)),
+        total_spend_cut_wan: Number((1140 * cutPct).toFixed(2)),
+        achieved_cut_pct: Number((cutPct * 100).toFixed(2)),
+        projected_gmv_wan: 2860.0,
+        delta_gmv_wan: -340.0,
+        projected_net_rev_wan: 1945.0,
+        delta_net_rev_wan: -245.0,
+        projected_cm2_wan: 195.3,
+        delta_cm2_wan: -28.7,
+        projected_net_roi: 2.13,
+        kol_accrual_unwound_wan: 52.0,
+        v6_t30_exemption_reserve_wan: 12.4,
+        delta_vs_flat_cut: { delta_gmv_wan: 180.0, delta_net_rev_wan: 85.0, delta_cm2_wan: 57.5, delta_net_roi: 0.09 },
+        constraints_checked: makeCheck(true),
+        allocations: [],
+      },
     ],
-    evidence_ref: { contract_version_id: "baseline", view_hash: sha64, query_fingerprint: sha64, audit_receipt_id: "aud_ds_1" },
+    constraints_checked: {
+      flat_cut: makeCheck(false),
+      option_a_roi_protect: makeCheck(true),
+      option_b_profit_max: makeCheck(true),
+      option_c_gmv_floor: makeCheck(true),
+    },
+    evidence_ref: { contract_version_id: "baseline", view_hash: sha64, query_fingerprint: sha64, k_min: 10, fiscal_month: "2026-10", audit_receipt_id: "aud_ds_1" },
   });
   let currentScenarios = makeScenarios(0.20);
   const sampleWaterfall = {
     fiscal_month: "2026-10",
-    ecom_gmv_wan: 3200,
-    ecom_valid_order_wan: 2640,
-    fin_net_recognized_rev_wan: 2190,
-    ecom_direct_ad_spend_wan: 1000,
-    fin_kol_accrual_wan: 140,
-    fin_accrued_mktg_wan: 1140,
+    revenue_bridge: [
+      { step_id: "ecom_gmv", label_zh: "电商支付 GMV（去重 + UTC+8 校准）", step_kind: "start", delta_wan: 3200.0, cumulative_wan: 3200.0, share_of_start_pct: 100.0, note_zh: "" },
+      { step_id: "platform_coupon", label_zh: "平台及商家补贴优惠券冲减", step_kind: "deduction", delta_wan: -220.0, cumulative_wan: 2980.0, share_of_start_pct: -6.88, note_zh: "" },
+      { step_id: "pre_ship_cancel_7d", label_zh: "发货前 7 天取消与秒退", step_kind: "deduction", delta_wan: -340.0, cumulative_wan: 2640.0, share_of_start_pct: -10.63, note_zh: "" },
+      { step_id: "ecom_valid_sales", label_zh: "电商有效成交（Valid Orders）", step_kind: "subtotal", delta_wan: 2640.0, cumulative_wan: 2640.0, share_of_start_pct: 82.5, note_zh: "" },
+      { step_id: "post_delivery_return_t8_t21", label_zh: "签收后 T+8..T+21 跨期退货冲回", step_kind: "deduction", delta_wan: -390.0, cumulative_wan: 2250.0, share_of_start_pct: -12.19, note_zh: "" },
+      { step_id: "in_transit_deferral_3d", label_zh: "月末 3 天在途发货递延（UTC+8 截止）", step_kind: "deduction", delta_wan: -60.0, cumulative_wan: 2190.0, share_of_start_pct: -1.88, note_zh: "" },
+      { step_id: "fin_net_recognized_revenue", label_zh: "财务 ASC 606 净确收（Net Recognized Revenue）", step_kind: "end", delta_wan: 2190.0, cumulative_wan: 2190.0, share_of_start_pct: 68.44, note_zh: "" },
+    ],
+    marketing_bridge: [
+      { step_id: "ecom_direct_ad_spend", label_zh: "电商广告后台直投消耗", step_kind: "start", delta_wan: 1000.0, cumulative_wan: 1000.0, share_of_start_pct: 100.0, note_zh: "" },
+      { step_id: "fin_kol_agency_accruals", label_zh: "财务权责补计（达人固定坑位费与代理服务费）", step_kind: "addition", delta_wan: 140.0, cumulative_wan: 1140.0, share_of_start_pct: 14.0, note_zh: "" },
+      { step_id: "fin_total_accrued_mktg", label_zh: "财务全口径权责营销费", step_kind: "end", delta_wan: 1140.0, cumulative_wan: 1140.0, share_of_start_pct: 114.0, note_zh: "" },
+    ],
+    ecom_gmv_wan: 3200.0,
+    ecom_valid_order_wan: 2640.0,
+    fin_net_recognized_rev_wan: 2190.0,
+    ecom_direct_ad_spend_wan: 1000.0,
+    fin_kol_accrual_wan: 140.0,
+    fin_accrued_mktg_wan: 1140.0,
     ecom_gmv_roi: 3.20,
     fin_net_roi: 1.92,
+    roi_illusion_gap: -1.28,
+    cogs_platform_reverse_wan: 826.0,
+    pre_mktg_gross_margin_wan: 1364.0,
+    cm2_margin_wan: 224.0,
+    v6_t30_exemption_impact: {
+      v6_gmv_wan: 480.0,
+      v6_sample_count: 1200,
+      observed_late_clawback_t22_t28_wan: 8.5,
+      historical_late_clawback_rate_pct: 2.58,
+      estimated_v6_t30_exemption_reserve_wan: 12.4,
+      accounting_treatment_zh: "V6 黑金装备官享有 T+30 退货豁免权益；主收入桥按 T+21 对账，另单列备付敞口 ¥12.40万。",
+    },
+    ranking_inversion_detected: true,
+    suppressed_bucket_count: 0,
+    all_suppressed: false,
     channels: [
-      { channel_id: "CH1", ecom_gmv_wan: 1380, fin_net_recognized_rev_wan: 810, fin_accrued_mktg_wan: 540, ecom_gmv_roi: 3.1, fin_net_roi: 1.50 },
-      { channel_id: "CH4", ecom_gmv_wan: 420, fin_net_recognized_rev_wan: 390, fin_accrued_mktg_wan: 80, ecom_gmv_roi: 5.2, fin_net_roi: 4.88 },
+      {
+        channel_id: "CH1", channel_name: "Douyin Live", channel_name_zh: "抖音直播", sample_count: 14000,
+        gmv_wan: 1380.0, platform_coupon_wan: -110.0, pre_ship_cancel_7d_wan: -160.0, valid_order_wan: 1110.0,
+        post_delivery_return_t8_t21_wan: -260.0, total_return_t21_wan: -420.0, in_transit_deferral_3d_wan: -40.0,
+        net_recognized_rev_wan: 810.0, direct_ad_spend_wan: 445.0, kol_accrual_wan: 95.0, accrued_mktg_wan: 540.0,
+        cogs_platform_reverse_wan: 360.0, pre_mktg_gross_margin_wan: 450.0, cm2_margin_wan: -90.0,
+        return_rate_pct: 30.43, gmv_roi: 3.10, net_roi: 1.50, ecom_rank: 2, fin_rank: 4, rank_shift: -2,
+      },
+      {
+        channel_id: "CH4", channel_name: "WeChat Private Domain", channel_name_zh: "微信私域", sample_count: 5200,
+        gmv_wan: 420.0, platform_coupon_wan: -10.0, pre_ship_cancel_7d_wan: -10.0, valid_order_wan: 400.0,
+        post_delivery_return_t8_t21_wan: -8.0, total_return_t21_wan: -18.0, in_transit_deferral_3d_wan: -2.0,
+        net_recognized_rev_wan: 390.0, direct_ad_spend_wan: 80.0, kol_accrual_wan: 0.0, accrued_mktg_wan: 80.0,
+        cogs_platform_reverse_wan: 130.0, pre_mktg_gross_margin_wan: 260.0, cm2_margin_wan: 180.0,
+        return_rate_pct: 4.29, gmv_roi: 5.25, net_roi: 4.88, ecom_rank: 1, fin_rank: 1, rank_shift: 0,
+      },
     ],
-    evidence_ref: { contract_version_id: "baseline", view_hash: sha64, query_fingerprint: sha64, audit_receipt_id: "aud_da_1" },
+    evidence_ref: { contract_version_id: "baseline", view_hash: sha64, query_fingerprint: sha64, k_min: 10, fiscal_month: "2026-10", audit_receipt_id: "aud_da_1" },
   };
   const sampleUploads = [
     { upload_id: "up_memo_1", filename: "q4_vip_memo.md", bu_id: "ecom_bu", access_tier: "SHARED_CONTRACT", row_count: 0, snippet: "# Q4 VIP 备忘", description: "Q4 VIP 备忘" },
@@ -569,8 +755,15 @@ function createMockEnv({ pathname = "/bu/federation/", initialSession = [["canti
       ok: status >= 200 && status < 300,
       status,
       headers: { get: (k) => extraHeaders[String(k).toLowerCase()] || null },
-      text: async () => JSON.stringify(obj),
+      text: async () => (status === 304 ? "" : JSON.stringify(obj)),
     });
+    const notModified = (etag) => ({
+      ok: false,
+      status: 304,
+      headers: { get: (k) => (String(k).toLowerCase() === "etag" ? etag : null) },
+      text: async () => "",
+    });
+    const ifNoneMatch = reqHeaders["If-None-Match"] || reqHeaders["if-none-match"] || null;
 
     if (url.startsWith("/api/cantir/bootstrap")) {
       return okJson({ workspace_id: "ws_demo", enterprise_name: "Qinglan Outdoor (青岚轻户外)", total_rows: 505600 });
@@ -619,10 +812,10 @@ function createMockEnv({ pathname = "/bu/federation/", initialSession = [["canti
       return okJson({
         workspace_id: "ws_demo",
         workspace_revision: 3,
-        silver_ready: true,
-        waterfall: sampleWaterfall,
-        scenarios: currentScenarios,
-        drift_guard: driftState,
+        silver_ready: silverReady,
+        waterfall: silverReady ? sampleWaterfall : null,
+        scenarios: silverReady ? currentScenarios : null,
+        drift_guard: silverReady ? driftState : null,
         adjudications: [decisionAdj],
         pending_grants: [],
       });
@@ -632,8 +825,12 @@ function createMockEnv({ pathname = "/bu/federation/", initialSession = [["canti
       return okJson({ scenarios: currentScenarios, waterfall: sampleWaterfall, audit_receipt_id: "aud_sim_1" });
     }
     if (url.startsWith("/api/workspaces/ws_demo/decisions/sign") && method === "POST") {
-      if (body.side === "fin_bu") decisionAdj = { ...decisionAdj, status: "FIN_SIGNED", fin_signed: true, fin_receipt_id: "aud_sign_fin" };
-      if (body.side === "ecom_bu") decisionAdj = { ...decisionAdj, status: "ECOM_SIGNED", ecom_signed: true, ecom_receipt_id: "aud_sign_ecom" };
+      const effBu = (body && body.actor_bu) || (url.match(/actor_bu=([^&]+)/) || [])[1] || "";
+      if (effBu !== body.side) {
+        return okJson({ code: "decision_sign_bu_mismatch", message: "仅对应部门身份可签署本部门会签" }, 403);
+      }
+      if (body.side === "fin_bu") decisionAdj = { ...decisionAdj, status: "FIN_SIGNED", selected_scenario_id: body.scenario_id || decisionAdj.selected_scenario_id, fin_signed: true, fin_receipt_id: "aud_sign_fin" };
+      if (body.side === "ecom_bu") decisionAdj = { ...decisionAdj, status: "ECOM_SIGNED", selected_scenario_id: body.scenario_id || decisionAdj.selected_scenario_id, ecom_signed: true, ecom_receipt_id: "aud_sign_ecom" };
       if (decisionAdj.fin_signed && decisionAdj.ecom_signed) decisionAdj = { ...decisionAdj, status: "BOUND_CONTRACT", contract_id: "ctr_q4_2026" };
       return okJson({ adjudication: decisionAdj, audit_receipt_id: body.side === "fin_bu" ? "aud_sign_fin" : "aud_sign_ecom" });
     }
@@ -675,6 +872,33 @@ function createMockEnv({ pathname = "/bu/federation/", initialSession = [["canti
     if (url.startsWith("/api/workspaces/ws_demo/kb/graph")) {
       const hasFields = url.includes("include_fields=true") || url.includes("expand_node_id=");
       const isFinAnalyst = url.includes("actor_bu=fin_bu") && url.includes("actor_role=bu_analyst");
+      const isFinScope = url.includes("library_scope=fin_bu");
+      if (graph304Mode) {
+        const etag = `W/"rev-3-${isFinScope ? "fin" : "all"}-${hasFields ? "40" : "22"}"`;
+        if (ifNoneMatch === etag) {
+          return notModified(etag);
+        }
+        const targetCount = isFinScope ? 8 : (hasFields ? 40 : 22);
+        const nodes = Array.from({ length: targetCount }, (_, i) => ({
+          id: i < 22 ? `node_${i}` : `field:tbl:f_${i}`,
+          kind: i < 22 ? (i === 0 ? "department" : "source_table") : "field",
+          label_zh: i < 22 ? `节点_${i}` : `field_${i}`,
+          subtitle_zh: isFinScope ? "财务库" : "全局库",
+          owner_bu: isFinScope ? "fin_bu" : "ecom_bu",
+          library_scope: isFinScope ? "fin_bu" : "shared",
+          access_tier: "SHARED_CONTRACT",
+          locked: false,
+          bound_fields: [],
+          metadata_json: {},
+        }));
+        return okJson({
+          workspace_id: "ws_demo",
+          include_fields: hasFields,
+          nodes,
+          edges: [],
+          stats: { node_count: nodes.length, edge_count: 0, model_count: 1, glossary_count: 1, doc_count: 1, table_count: isFinScope ? 7 : 21, field_count: hasFields && !isFinScope ? 18 : 0 },
+        }, 200, { etag });
+      }
       const nodes = [
         { id: "dept:ecom_bu", kind: "department", label_zh: "电商部", subtitle_zh: "电商数据域", owner_bu: "ecom_bu", library_scope: "ecom_bu", access_tier: "SHARED_CONTRACT", locked: false, bound_fields: [], metadata_json: {} },
         { id: "model:kbe_baseline_channel_sku", kind: "data_model", label_zh: "渠道主数据标准库", subtitle_zh: "v1.0.0", owner_bu: "federation_mediator", library_scope: "shared", access_tier: "SHARED_CONTRACT", locked: false, bound_fields: ["channel_id"], metadata_json: {}, entry_id: "kbe_baseline_channel_sku" },
@@ -989,6 +1213,17 @@ const extractText = (node) => {
   return "";
 };
 
+const findElements = (node, pred, out = []) => {
+  if (node == null || typeof node !== "object") return out;
+  if (Array.isArray(node)) {
+    for (const item of node) findElements(item, pred, out);
+    return out;
+  }
+  if (pred(node)) out.push(node);
+  if (node.renderedChildren) findElements(node.renderedChildren, pred, out);
+  return out;
+};
+
 (async () => {
   const env = createMockEnv({ pathname: "/bu/federation/" });
   await new Promise((r) => setImmediate(r));
@@ -1214,31 +1449,94 @@ const extractText = (node) => {
   assert.strictEqual(env.store.getSnapshot().decisionFocusSection, "scenarios", "kb_ui_focus(view='decision', sub_view='scenarios') must focus scenarios section!");
   assert.strictEqual(env.store.getSnapshot().decisionScenarioId, "option_a_roi_protect");
 
-  // 8e. NEW `🧭 跨部门决策` Sidecar Full Flow (DA Waterfall + DS Simulate + Dual-BU Sign-off + Drift Guard) + AI Focus Banner!
+  // 8e. NEW `🧭 跨部门决策` Sidecar Full Flow (Real Pydantic Waterfall + Channel + Nested Delta + Strict Dual-BU Sign-off + Drift Guard + BOUND_CONTRACT badge clear!)
   const overlaySlot = bySlot("shell.overlay")[0];
-  let decText = extractText(env.renderTree({ type: overlaySlot.comp, props: {} }));
+  const decisionTrailingSlot = bySlot("sidebar.panellist.trailing").find((s) => s.meta.id === "cantir-decision");
+  let decTree = env.renderTree({ type: overlaySlot.comp, props: {} });
+  let decText = extractText(decTree);
   assert(decText.includes("AI 同屏联动：AI 已完成 20% 预算削减约束仿真"), "aiFocusBanner must render visibly inside Sidecar");
-  assert(decText.includes("¥3,200万") && decText.includes("¥2,640万") && decText.includes("¥2,190万"), "Decision Waterfall must render live Revenue Bridge");
-  assert(decText.includes("¥1,000万") && decText.includes("¥1,140万"), "Decision Waterfall must render live Marketing Bridge");
+  // (a) Real Pydantic WaterfallStep (cumulative_wan + delta_wan), ChannelWaterfallRow (net_recognized_rev_wan), BudgetScenarioResult (delta_vs_flat_cut + strategy_summary_zh)
+  assert(decText.includes("¥3,200万") && decText.includes("¥2,980万") && decText.includes("¥2,640万") && decText.includes("¥2,190万"), "Decision Waterfall must render real cumulative_wan Revenue Bridge");
+  assert(decText.includes("-220万") && decText.includes("-340万") && decText.includes("-390万") && decText.includes("-60万"), "Decision Waterfall must render real delta_wan Revenue deductions");
+  assert(decText.includes("¥1,000万") && decText.includes("¥1,140万") && decText.includes("+140万"), "Decision Waterfall must render real cumulative_wan + delta_wan Marketing Bridge");
+  assert(!decText.includes("¥0万"), "Waterfall MUST NEVER render ¥0万 when cumulative_wan is populated!");
+  const wfBars = findElements(decTree, (n) => n.props && typeof n.props.className === "string" && n.props.className.includes("cantir-wf-fill"));
+  const barWidths = wfBars.map((b) => b.props && b.props.style && b.props.style.width);
+  assert(barWidths.includes("100%") && barWidths.includes("68%"), `Waterfall bar widths must be proportional (got ${JSON.stringify(barWidths)})`);
+  assert(decText.includes("¥810万") && decText.includes("¥390万"), "Channel table must read net_recognized_rev_wan (never blank)");
   assert(decText.includes("方案 A · ROI 与核心客群保护") && decText.includes("推荐"), "Decision Simulator must compare scenarios side-by-side");
+  assert(decText.includes("+68.44万 vs 一刀切") && decText.includes("净确收 +102.00万"), "Scenario card must render nested delta_vs_flat_cut.delta_cm2_wan & delta_net_rev_wan");
+  assert(decText.includes("优先压降抖音低效坑位与高退货投放"), "Scenario card must render strategy_summary_zh");
 
   await env.store.simulateBudgetScenarios({ target_cut_pct: 0.25, protect_ch4: true, protect_vip: true });
   assert(env.fetchCalls.some((c) => c.url.startsWith("/api/workspaces/ws_demo/decisions/simulate") && c.url.includes("actor_bu=") && c.body.target_cut_pct === 0.25));
 
-  // Single-side sign MUST NOT enact contract; second independent side enacts `✅ 已生效执行契约`!
-  await env.store.signDecisionContract("adj_q4_budget_cut_2026", "option_a_roi_protect", "fin_bu");
-  decText = extractText(env.renderTree({ type: overlaySlot.comp, props: {} }));
+  // (d) Strict Dual-BU Sign-off Gating: super_admin MUST NOT sign directly and MUST see 1-click switch helper buttons!
+  const superSignFin = await env.store.signDecisionContract("adj_q4_budget_cut_2026", "option_a_roi_protect", "fin_bu");
+  assert.strictEqual(superSignFin.ok, false, "super_admin MUST be blocked from directly signing fin_bu");
+  assert.strictEqual(superSignFin.status, 403);
+  const superSignEcom = await env.store.signDecisionContract("adj_q4_budget_cut_2026", "option_a_roi_protect", "ecom_bu");
+  assert.strictEqual(superSignEcom.ok, false, "super_admin MUST be blocked from directly signing ecom_bu");
+  assert.strictEqual(superSignEcom.status, 403);
+  decTree = env.renderTree({ type: overlaySlot.comp, props: {} });
+  decText = extractText(decTree);
+  assert.strictEqual(findElements(decTree, (n) => n.props && n.props["data-cantir-sign-side"]).length, 0, "super_admin MUST NOT render any direct sign button");
+  assert(decText.includes("切换至 💼 财务部（周远）会签") && decText.includes("切换至 🛒 电商部（苏禾）会签"), "super_admin MUST see 1-click switch-to-BU sign helper buttons");
+
+  // Click the 1-click Finance switch helper button -> switches persona to fin_bu & persists cantir-decision!
+  const finSwitchBtn = findElements(decTree, (n) => n.props && n.props["data-cantir-switch-sign-side"] === "fin_bu")[0];
+  assert(finSwitchBtn && typeof finSwitchBtn.props.onClick === "function", "Finance switch helper button must have onClick");
+  await finSwitchBtn.props.onClick();
+  assert.strictEqual(env.store.getSnapshot().activePersonaId, "persona_fin_bp");
+  assert.strictEqual(env.sessionStorage.getItem("cantir_pending_panel"), "cantir-decision");
+  await env.store.refreshDecisions(true);
+
+  // Single-side Finance sign MUST NOT enact contract; Ecom side renders switch button!
+  const finSignOk = await env.store.signDecisionContract("adj_q4_budget_cut_2026", "option_a_roi_protect", "fin_bu");
+  assert.strictEqual(finSignOk.ok, true, "Finance BP must be allowed to sign fin_bu side");
+  decTree = env.renderTree({ type: overlaySlot.comp, props: {} });
+  decText = extractText(decTree);
   assert(decText.includes("单边已签 · 待另一部门会签"), "Single-side Finance sign MUST NOT complete contract");
   assert(!decText.includes("✅ 已生效执行契约"), "Single-side sign must not render enacted badge");
+  assert(decText.includes("切换至 🛒 电商部（苏禾）会签"), "Finance BP must see 1-click switch helper for Ecom side");
 
-  await env.store.signDecisionContract("adj_q4_budget_cut_2026", "option_a_roi_protect", "ecom_bu");
+  // Switch to Ecom Ops & sign second independent side -> enacts `✅ 已生效执行契约`!
+  await env.store.selectPersona("persona_ecom_ops");
+  await env.store.refreshDecisions(true);
+  const ecomSignOk = await env.store.signDecisionContract("adj_q4_budget_cut_2026", "option_a_roi_protect", "ecom_bu");
+  assert.strictEqual(ecomSignOk.ok, true, "Ecom Ops must be allowed to sign ecom_bu side");
   decText = extractText(env.renderTree({ type: overlaySlot.comp, props: {} }));
   assert(decText.includes("✅ 已生效执行契约") && decText.includes("ctr_q4_2026"), "Dual-BU independent sign-off must transition cleanly to 已生效执行契约");
 
-  // Double-11 49.5% Drift Guard Shock -> Freezes ¥60万 & Reopens Sign-off (REOPENED_DRIFT)!
+  // (e) Double-11 49.5% Drift Guard Shock -> Freezes ¥60万, sets `漂移` danger nav badge & Reopens Sign-off (REOPENED_DRIFT)!
   await env.store.runDriftCheck({ observed_month: "2026-11", threshold_pct: 35.0, observed_override_pct: 49.5 });
   decText = extractText(env.renderTree({ type: overlaySlot.comp, props: {} }));
   assert(decText.includes("触发高危漂移熔断") && decText.includes("冻结 ¥60万 预算并重开会签") && decText.includes("熔断重开会签"), "Drift shock must render red breach & reopen sign-off");
+  let decBadgeNode = env.renderTree({ type: decisionTrailingSlot.comp, props: { wide: true } });
+  assert.strictEqual(extractText(decBadgeNode), "漂移", "Active drift breach must display 漂移 nav badge");
+  assert(decBadgeNode.props.className.includes("is-danger"), "Active drift breach nav badge must carry is-danger class");
+
+  // Re-sign BOTH BUs into BOUND_CONTRACT while historical drift_guard.breached === true -> MUST CLEAR `漂移` nav badge & breach alert!
+  await env.store.selectPersona("persona_fin_bp");
+  await env.store.refreshDecisions(true);
+  await env.store.signDecisionContract("adj_q4_budget_cut_2026", "option_a_roi_protect", "fin_bu");
+  const afterFinResignText = extractText(env.renderTree({ type: overlaySlot.comp, props: {} }));
+  assert(afterFinResignText.includes("✓ 已会签"), "Finance side must display ✓ 已会签 immediately after re-signing post-drift");
+  await env.store.selectPersona("persona_ecom_ops");
+  await env.store.refreshDecisions(true);
+  await env.store.signDecisionContract("adj_q4_budget_cut_2026", "option_a_roi_protect", "ecom_bu");
+  assert.strictEqual(env.store.getSnapshot().decisionsOverview.drift_guard.breached, true, "Historical drift_guard.breached remains true");
+  assert.strictEqual(env.store.getSnapshot().decisionsOverview.adjudications[0].status, "BOUND_CONTRACT");
+  decBadgeNode = env.renderTree({ type: decisionTrailingSlot.comp, props: { wide: true } });
+  assert.strictEqual(extractText(decBadgeNode), "已签", "BOUND_CONTRACT MUST clear 漂移 nav badge to 已签 even when historical drift_guard.breached === true");
+  assert(!decBadgeNode.props.className.includes("is-danger"), "Cleared nav badge must NOT carry is-danger class");
+  decText = extractText(env.renderTree({ type: overlaySlot.comp, props: {} }));
+  assert(decText.includes("✅ 已生效执行契约") && decText.includes("✅ 熔断已重签解除"), "Re-signed BOUND_CONTRACT must clear breach state");
+  assert(!decText.includes("🔴 熔断重开会签") && !decText.includes("🔴 高危漂移熔断"), "Re-signed BOUND_CONTRACT must NOT retain red breach banners");
+
+  // Restore super_admin persona for subsequent Org/KB tests in `env`
+  await env.store.selectPersona("persona_super_admin");
+  await env.store.refreshDecisions(true);
 
   // 9. Org `4 级权限矩阵 (N)` Badge Count + Zero Dev Jargon Sweep + Super-Admin Gating + PEP Cache Invalidation
   env.store.openSidecar("cantir-org", { orgTab: "audit" });
@@ -1414,10 +1712,61 @@ const extractText = (node) => {
   assert(env.getUseMemoCalls() > 0, "ObsidianGraphCanvas must memoize layout via React.useMemo");
   // Verify Finance persona CANNOT sign Ecom side of Decision contract!
   await ecomEnv.store.selectPersona("persona_fin_bp");
-  const crossSign = await ecomEnv.store.signDecisionContract("adj_q4_budget_cut", "option_a_roi_protect", "ecom_bu");
+  const crossSign = await ecomEnv.store.signDecisionContract("adj_q4_budget_cut_2026", "option_a_roi_protect", "ecom_bu");
   assert.strictEqual(crossSign.ok, false, "Finance persona must be blocked from signing Ecom side");
   assert.strictEqual(crossSign.status, 403);
   ecomEnv.cleanup();
+
+  // 14. Regression (b): URL-keyed `{ etag, data }` 304 round-trip for `include_fields=false -> true -> false` AND `setKbLibraryScope` + `revisionByKey`!
+  const cacheEnv = createMockEnv({ pathname: "/bu/federation/", graph304Mode: true });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  cacheEnv.store.openSidecar("cantir-kb", { kbLifecycle: "active", kbViewTab: "graph" });
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(cacheEnv.store.getSnapshot().kbGraph.nodes.length, 22, "Initial include_fields=false graph must have 22 nodes");
+
+  // Toggle include_fields=true -> 200 with 40 nodes
+  await cacheEnv.store.refreshKbGraph(true, null);
+  assert.strictEqual(cacheEnv.store.getSnapshot().kbGraph.nodes.length, 40, "include_fields=true graph must have 40 nodes");
+
+  // Toggle back to include_fields=false -> sends If-None-Match, server returns HTTP 304 empty body -> MUST restore exact 22-node graph!
+  const callsBefore304 = cacheEnv.fetchCalls.length;
+  await cacheEnv.store.refreshKbGraph(false, null);
+  const backCall = cacheEnv.fetchCalls.slice(callsBefore304).find((c) => c.url.includes("/kb/graph") && c.url.includes("include_fields=false"));
+  assert(backCall && backCall.headers && backCall.headers["If-None-Match"] === 'W/"rev-3-all-22"', "Returning to include_fields=false must send cached ETag If-None-Match");
+  assert.strictEqual(cacheEnv.store.getSnapshot().kbGraph.nodes.length, 22, "HTTP 304 on include_fields=false MUST restore exact 22-node graph (NOT stale 40 nodes)!");
+
+  // Switch library scope fin_bu -> all (setKbLibraryScope sets kbGraph:null before refetch!) -> HTTP 304 MUST restore 22-node graph instead of leaving null!
+  await cacheEnv.store.setKbLibraryScope("fin_bu");
+  assert.strictEqual(cacheEnv.store.getSnapshot().kbGraph.nodes.length, 8, "fin_bu scoped graph must have 8 nodes");
+  await cacheEnv.store.setKbLibraryScope("all");
+  assert(cacheEnv.store.getSnapshot().kbGraph !== null, "setKbLibraryScope('all') on HTTP 304 MUST NOT leave kbGraph null!");
+  assert.strictEqual(cacheEnv.store.getSnapshot().kbGraph.nodes.length, 22, "setKbLibraryScope('all') on HTTP 304 must restore exact 22-node graph!");
+
+  // Verify revisionByKey also restores cached decisionsOverview if cleared to null while workspace_revision is unchanged
+  await cacheEnv.store.refreshDecisions();
+  assert(cacheEnv.store.getSnapshot().decisionsOverview !== null);
+  cacheEnv.store.setState({ decisionsOverview: null });
+  await cacheEnv.store.refreshDecisions();
+  assert(cacheEnv.store.getSnapshot().decisionsOverview !== null, "revisionByKey match must still restore cached payload when state slot was null");
+  cacheEnv.cleanup();
+
+  // 15. Regression (c): `silver_ready: false` renders explicit blocked notice and hides ALL hardcoded fallback figures!
+  const uncompiledEnv = createMockEnv({ pathname: "/bu/federation/", silverReady: false });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  uncompiledEnv.store.openSidecar("cantir-decision");
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  const uncompiledOverlay = uncompiledEnv.registeredSlots.find((s) => s.meta.name === "shell.overlay");
+  const uncompiledText = extractText(uncompiledEnv.renderTree({ type: uncompiledOverlay.comp, props: {} }));
+  assert(uncompiledText.includes("基线清洗表尚未编译完成，请先在「知识库 → 导入与治理」完成编译"), "silver_ready=false MUST render explicit blocked notice");
+  for (const forbiddenNum of ["¥3,200万", "¥2,640万", "¥2,190万", "¥1,000万", "¥1,140万", "35.4%"]) {
+    assert(!uncompiledText.includes(forbiddenNum), `silver_ready=false MUST NOT render hardcoded fallback figure: ${forbiddenNum}`);
+  }
+  const uncompiledBadge = uncompiledEnv.registeredSlots.find((s) => s.meta.name === "sidebar.panellist.trailing" && s.meta.id === "cantir-decision");
+  assert.strictEqual(extractText(uncompiledEnv.renderTree({ type: uncompiledBadge.comp, props: { wide: true } })), "待编译");
+  uncompiledEnv.cleanup();
 
   console.log("CANTIR_DIRECTION_B_VM_SMOKE_PASS");
 })().catch((err) => {

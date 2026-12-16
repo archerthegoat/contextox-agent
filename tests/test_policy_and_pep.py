@@ -305,31 +305,66 @@ class PolicyAndPepTests(unittest.TestCase):
         self.assertFalse(after_fin.ecom_signed)
         self.assertIsNone(after_fin.contract_id)
 
-        # Mismatched scenario on opposite side fails closed!
-        with self.assertRaises(StoreConflictError):
-            dstore.sign_adjudication(
-                self.ws_id,
-                adjudication_id=DEFAULT_DECISION_ADJUDICATION_ID,
-                side="ecom_bu",
-                scenario_id="option_c_gmv_floor",
-                signer_label="苏禾",
-                comment_zh="不同方案",
-                receipt_id="aud_ecom_bad",
-            )
-
-        after_both = dstore.sign_adjudication(
+        # Switching scenario_id on opposite side clears prior side's signature (NEVER binds mismatched scenarios!)
+        switched_ecom = dstore.sign_adjudication(
             self.ws_id,
             adjudication_id=DEFAULT_DECISION_ADJUDICATION_ID,
             side="ecom_bu",
-            scenario_id="option_a_roi_protect",
+            scenario_id="option_c_gmv_floor",
             signer_label="苏禾",
-            comment_zh="电商确认",
-            receipt_id="aud_ecom_1",
+            comment_zh="提议改选方案 C",
+            receipt_id="aud_ecom_switch",
+        )
+        self.assertEqual(switched_ecom.status, "ECOM_SIGNED")
+        self.assertEqual(switched_ecom.selected_scenario_id, "option_c_gmv_floor")
+        self.assertFalse(switched_ecom.fin_signed)
+        self.assertIsNone(switched_ecom.fin_signed_by)
+        self.assertIsNone(switched_ecom.fin_signed_at)
+        self.assertIsNone(switched_ecom.fin_receipt_id)
+        self.assertEqual(switched_ecom.fin_comment_zh, "")
+        self.assertTrue(switched_ecom.ecom_signed)
+        self.assertIsNone(switched_ecom.contract_id)
+
+        # Both sides signing the exact same scenario_id binds the contract!
+        after_both = dstore.sign_adjudication(
+            self.ws_id,
+            adjudication_id=DEFAULT_DECISION_ADJUDICATION_ID,
+            side="fin_bu",
+            scenario_id="option_c_gmv_floor",
+            signer_label="周远",
+            comment_zh="财务同意方案 C",
+            receipt_id="aud_fin_2",
         )
         self.assertEqual(after_both.status, "BOUND_CONTRACT")
+        self.assertEqual(after_both.selected_scenario_id, "option_c_gmv_floor")
         self.assertTrue(after_both.fin_signed and after_both.ecom_signed)
         self.assertIsNotNone(after_both.contract_id)
         self.assertTrue(str(after_both.contract_id).startswith("ctr_dec_"))
+
+        # Once BOUND_CONTRACT, ANY further sign call (different or same scenario) MUST fail closed 409!
+        for attempt_side, attempt_scenario in (
+            ("fin_bu", "option_a_roi_protect"),
+            ("ecom_bu", "option_b_profit_max"),
+            ("fin_bu", "option_c_gmv_floor"),
+        ):
+            with self.subTest(side=attempt_side, scenario_id=attempt_scenario):
+                with self.assertRaises(StoreConflictError) as cm_bound:
+                    dstore.sign_adjudication(
+                        self.ws_id,
+                        adjudication_id=DEFAULT_DECISION_ADJUDICATION_ID,
+                        side=attempt_side,  # type: ignore[arg-type]
+                        scenario_id=attempt_scenario,  # type: ignore[arg-type]
+                        signer_label="重签尝试",
+                        comment_zh="尝试单侧改绑",
+                        receipt_id="aud_should_not_persist",
+                    )
+                self.assertEqual(cm_bound.exception.code, "decision_already_bound")
+
+        # Persisted contract remains completely unchanged after rejected re-sign attempts
+        _, adjs_after, _, _, _ = dstore.get_snapshot(self.ws_id)
+        self.assertEqual(adjs_after[0].status, "BOUND_CONTRACT")
+        self.assertEqual(adjs_after[0].contract_id, after_both.contract_id)
+        self.assertEqual(adjs_after[0].selected_scenario_id, "option_c_gmv_floor")
 
 
 if __name__ == "__main__":

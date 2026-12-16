@@ -2064,9 +2064,9 @@ export interface components {
              */
             max_single_channel_cut_pct: number;
             /** Protect Channels */
-            protect_channels?: string[];
+            protect_channels?: string[] | null;
             /** Protect Vip Tiers */
-            protect_vip_tiers?: string[];
+            protect_vip_tiers?: string[] | null;
             /**
              * Target Cut Pct
              * @default 0.2
@@ -6046,7 +6046,10 @@ export interface operations {
     };
     get_decisions_overview_api_workspaces__ws_id__decisions_overview_get: {
         parameters: {
-            query?: never;
+            query?: {
+                actor_bu?: "fin_bu" | "ecom_bu" | "federation_mediator";
+                actor_role?: string;
+            };
             header?: never;
             path: {
                 ws_id: string;

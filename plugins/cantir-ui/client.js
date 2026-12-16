@@ -515,6 +515,7 @@ window.__ModuleLoader__.load({
     }
 
     function formatWan(val, fallback) {
+      if (val === null || val === undefined || val === "") return fallback || "—";
       const n = Number(val);
       if (!Number.isFinite(n)) return fallback || "—";
       const abs = Math.abs(n);
@@ -556,7 +557,8 @@ window.__ModuleLoader__.load({
     }
 
     async function apiJson(url, opts) {
-      const init = { ...(opts || {}) };
+      const { cachedEntry, ...fetchOpts } = opts || {};
+      const init = { ...fetchOpts };
       if (init.body && typeof init.body !== "string") {
         init.headers = { "Content-Type": "application/json", ...(init.headers || {}) };
         init.body = JSON.stringify(init.body);
@@ -565,7 +567,16 @@ window.__ModuleLoader__.load({
         const res = await fetch(url, init);
         const etag = res && res.headers && typeof res.headers.get === "function" ? res.headers.get("etag") : null;
         if (res.status === 304) {
-          return { ok: true, status: 304, data: null, etag, notModified: true };
+          const cachedData = cachedEntry && Object.prototype.hasOwnProperty.call(cachedEntry, "data")
+            ? cachedEntry.data
+            : null;
+          return {
+            ok: true,
+            status: 304,
+            data: cachedData,
+            etag: etag || (cachedEntry && cachedEntry.etag) || null,
+            notModified: true,
+          };
         }
         let data = null;
         try {
@@ -597,6 +608,8 @@ window.__ModuleLoader__.load({
       const warmedSlugs = new Set();
       const etagByUrl = new Map();
       const revisionByKey = new Map();
+      let lastOrgOverviewRaw = null;
+      let lastEntriesRaw = null;
       const refreshers = [];
 
       // Restore valid Sidecar panel + tab/asset state persisted across Department switch,
@@ -680,19 +693,56 @@ window.__ModuleLoader__.load({
         return api;
       }
 
+      function setBoundedCache(map, key, value, maxEntries = 64) {
+        if (map.has(key)) map.delete(key);
+        else if (map.size >= maxEntries) {
+          const oldest = map.keys().next().value;
+          if (oldest !== undefined) map.delete(oldest);
+        }
+        map.set(key, value);
+      }
+
+      function invalidateUrlCache(substr) {
+        for (const k of Array.from(etagByUrl.keys())) {
+          if (!substr || k.includes(substr)) etagByUrl.delete(k);
+        }
+        for (const k of Array.from(revisionByKey.keys())) {
+          if (!substr || k.includes(substr)) revisionByKey.delete(k);
+        }
+      }
+
       async function cachedGetJson(cacheKey, url, opts) {
-        const force = opts && opts.force;
-        const prevEtag = !force ? etagByUrl.get(url) : null;
-        const headers = prevEtag ? { "If-None-Match": prevEtag } : undefined;
-        const res = await apiJson(url, headers ? { headers } : undefined);
-        if (res.notModified) return { ...res, unchanged: true };
-        if (res.ok && res.etag) etagByUrl.set(url, res.etag);
-        if (res.ok && res.data && typeof res.data.workspace_revision === "number" && !force) {
-          const revKey = `${cacheKey}:${url}`;
-          if (revisionByKey.get(revKey) === res.data.workspace_revision) {
+        const force = Boolean(opts && opts.force);
+        const { actorBu, actorRole } = getEffectiveActor();
+        const actorScopeKey = `${actorBu}:${actorRole}`;
+        const urlCacheKey = `${actorScopeKey}::${url}`;
+        const revKey = `${cacheKey}:${urlCacheKey}`;
+        const prevEntry = !force ? etagByUrl.get(urlCacheKey) : null;
+        const headers = prevEntry && prevEntry.etag ? { "If-None-Match": prevEntry.etag } : undefined;
+        let res = await apiJson(url, headers ? { headers, cachedEntry: prevEntry } : { cachedEntry: prevEntry });
+        if (res.notModified) {
+          if (res.data != null) {
+            if (res.etag && (!prevEntry || res.etag !== prevEntry.etag)) {
+              setBoundedCache(etagByUrl, urlCacheKey, { etag: res.etag, data: res.data });
+            }
             return { ...res, unchanged: true };
           }
-          revisionByKey.set(revKey, res.data.workspace_revision);
+          // Defensive fallback: if server returned 304 without a cached payload, refetch fresh 200
+          etagByUrl.delete(urlCacheKey);
+          revisionByKey.delete(revKey);
+          res = await apiJson(url);
+        }
+        if (res.ok && res.data != null) {
+          if (res.etag) {
+            setBoundedCache(etagByUrl, urlCacheKey, { etag: res.etag, data: res.data });
+          }
+          if (typeof res.data.workspace_revision === "number") {
+            const prevRevEntry = revisionByKey.get(revKey);
+            if (!force && prevRevEntry && prevRevEntry.revision === res.data.workspace_revision) {
+              return { ...res, data: prevRevEntry.data, unchanged: true };
+            }
+            setBoundedCache(revisionByKey, revKey, { revision: res.data.workspace_revision, data: res.data });
+          }
         }
         return { ...res, unchanged: false };
       }
@@ -1033,7 +1083,6 @@ window.__ModuleLoader__.load({
         const { actorBu, actorRole } = getEffectiveActor();
         const url = `/api/workspaces/${state.workspaceId}/sources?actor_bu=${encodeURIComponent(actorBu)}&actor_role=${encodeURIComponent(actorRole)}`;
         const res = await cachedGetJson("sources", url);
-        if (res.unchanged) return;
         if (res.ok && res.data && Array.isArray(res.data.sources)) {
           setState({ sources: res.data.sources });
         }
@@ -1046,8 +1095,10 @@ window.__ModuleLoader__.load({
         const url = `/api/workspaces/${state.workspaceId}/kb/catalog` +
           `?actor_bu=${encodeURIComponent(actorBu)}&actor_role=${encodeURIComponent(actorRole)}&library_scope=${encodeURIComponent(scope)}`;
         const res = await cachedGetJson("kb_catalog", url, { force });
-        if (res.unchanged) return state.kbCatalog;
         if (res.ok && res.data) {
+          if (res.unchanged && state.kbCatalog === res.data && state.kbLibraryScope === scope) {
+            return state.kbCatalog;
+          }
           const cat = res.data;
           const activeModels = Array.isArray(cat.active_models) ? cat.active_models : [];
           const glossaries = Array.isArray(cat.glossary_assets) ? cat.glossary_assets : [];
@@ -1150,13 +1201,13 @@ window.__ModuleLoader__.load({
           `&library_scope=${encodeURIComponent(scope)}&include_fields=${includeFields ? "true" : "false"}`;
         if (expandNodeId) url += `&expand_node_id=${encodeURIComponent(expandNodeId)}`;
         const res = await cachedGetJson("kb_graph", url);
-        if (res.unchanged) {
-          setState({ kbGraphLoading: false });
-          return state.kbGraph;
-        }
         if (res.ok && res.data) {
           setState({ kbGraph: res.data, kbGraphLoading: false, kbGraphError: null });
           return res.data;
+        }
+        if (res.unchanged) {
+          setState({ kbGraphLoading: false });
+          return state.kbGraph;
         }
         setState({
           kbGraphLoading: false,
@@ -1178,6 +1229,7 @@ window.__ModuleLoader__.load({
         const res = await apiJson(`/api/workspaces/${state.workspaceId}/kb/assets`, { method: "POST", body: payload });
         setState({ busyAction: null });
         if (res.ok && res.data) {
+          invalidateUrlCache("/kb/");
           notify("info", `已发布知识资产：${res.data.title_zh}（已纳入全文检索与关联图谱）`);
           await Promise.all([refreshKbCatalog(undefined, true), refreshKbGraph(state.graphIncludeFields, state.graphExpandedNodeId)]);
           setState({
@@ -1227,12 +1279,14 @@ window.__ModuleLoader__.load({
           cachedGetJson("kb_entries", `/api/workspaces/${state.workspaceId}/kb/entries`, { force: Boolean(forceDraft) }),
         ]);
         const nextPatch = {};
-        if (pRes.ok && pRes.data && !pRes.unchanged) {
+        const applyPipeline = Boolean(pRes.ok && pRes.data && (!pRes.unchanged || state.pipeline !== pRes.data));
+        if (applyPipeline) {
           nextPatch.pipeline = pRes.data;
           if (Array.isArray(pRes.data.selected_tables)) nextPatch.selectedTables = pRes.data.selected_tables;
           if (Array.isArray(pRes.data.kb_entries)) nextPatch.kbEntries = pRes.data.kb_entries;
         }
-        if (eRes.ok && eRes.data && !eRes.unchanged) {
+        if (eRes.ok && eRes.data && (!eRes.unchanged || lastEntriesRaw !== eRes.data)) {
+          lastEntriesRaw = eRes.data;
           const activeList = Array.isArray(eRes.data.active_entries) && eRes.data.active_entries.length > 0
             ? eRes.data.active_entries
             : (Array.isArray(eRes.data.entries) ? eRes.data.entries.filter((x) => x.status !== "archived") : []);
@@ -1244,7 +1298,7 @@ window.__ModuleLoader__.load({
           if (!state.selectedKbItem) nextPatch.selectedKbItem = { kind: "data_model", id: entries[0].entry_id };
         }
         if (Object.keys(nextPatch).length > 0) setState(nextPatch);
-        if (pRes.ok && pRes.data && !pRes.unchanged) syncDraftFromPipeline(pRes.data, forceDraft);
+        if (applyPipeline) syncDraftFromPipeline(pRes.data, forceDraft);
       }
       const pipelineRefresher = createCoalescedRefresher(_refreshPipelineImpl, 850);
       const refreshPipeline = (forceDraft) => pipelineRefresher.runNow(forceDraft);
@@ -1252,8 +1306,9 @@ window.__ModuleLoader__.load({
       async function _refreshOrgOverviewImpl(force) {
         if (!state.workspaceId) return;
         const res = await cachedGetJson("org_overview", `/api/workspaces/${state.workspaceId}/org/overview`, { force });
-        if (res.unchanged) return;
         if (res.ok && res.data) {
+          if (res.unchanged && lastOrgOverviewRaw === res.data) return;
+          lastOrgOverviewRaw = res.data;
           const personas = Array.isArray(res.data.personas) && res.data.personas.length > 0 ? res.data.personas : DEFAULT_PERSONAS;
           const departments = Array.isArray(res.data.departments) && res.data.departments.length > 0 ? res.data.departments : DEFAULT_DEPARTMENTS;
           let nextPid = state.activePersonaId;
@@ -1313,14 +1368,16 @@ window.__ModuleLoader__.load({
           `?actor_bu=${encodeURIComponent(actorBu)}&actor_role=${encodeURIComponent(actorRole)}`;
         setState({ decisionsLoading: true, decisionsError: null });
         const res = await cachedGetJson("decisions_overview", url, { force });
-        if (res.unchanged) {
-          setState({ decisionsLoading: false });
-          return state.decisionsOverview;
-        }
         if (res.ok && res.data) {
+          if (res.unchanged && state.decisionsOverview === res.data) {
+            setState({ decisionsLoading: false });
+            return state.decisionsOverview;
+          }
           const ov = res.data;
+          const firstAdj = Array.isArray(ov.adjudications) ? ov.adjudications[0] : null;
           const recId = (ov.scenarios && ov.scenarios.recommended_scenario_id) ||
             (ov.scenarios && Array.isArray(ov.scenarios.items) && ov.scenarios.items[0] && ov.scenarios.items[0].scenario_id) ||
+            (firstAdj && (firstAdj.selected_scenario_id || firstAdj.scenario_id)) ||
             state.decisionScenarioId;
           const rawCut = ov.scenarios && ov.scenarios.target_cut_pct;
           const normalizedCut = typeof rawCut === "number" ? (rawCut > 1 ? rawCut / 100 : rawCut) : state.decisionTargetCutPct;
@@ -1332,6 +1389,10 @@ window.__ModuleLoader__.load({
             decisionTargetCutPct: normalizedCut,
           });
           return ov;
+        }
+        if (res.unchanged) {
+          setState({ decisionsLoading: false });
+          return state.decisionsOverview;
         }
         setState({
           decisionsLoading: false,
@@ -1372,6 +1433,7 @@ window.__ModuleLoader__.load({
         });
         setState({ busyAction: null });
         if (res.ok && res.data) {
+          invalidateUrlCache("/decisions/overview");
           const prev = state.decisionsOverview || {};
           const nextScenarios = res.data.scenarios || prev.scenarios;
           const nextWaterfall = res.data.waterfall || prev.waterfall;
@@ -1395,14 +1457,16 @@ window.__ModuleLoader__.load({
         const { persona } = getEffectiveActor();
         const role = persona ? persona.actor_role : "bu_analyst";
         const actorBu = persona ? persona.actor_bu : state.activeBu.buId;
-        if (role !== "super_admin" && actorBu !== side) {
-          notify("warn", `当前身份「${persona.display_name}」仅可签署本部门会签，请切换至对应部门身份`);
+        const sideLabel = side === "fin_bu" ? "财务部" : "电商部";
+        if (role === "super_admin" || actorBu !== side) {
+          const switchHint = side === "fin_bu" ? "💼 财务部（周远）" : "🛒 电商部（苏禾）";
+          notify("warn", `双部门独立会签门禁：当前身份「${(persona && persona.display_name) || roleLabelZh(role)}」不可直接签署${sideLabel}会签，请先切换至 ${switchHint}`);
           return { ok: false, status: 403 };
         }
-        const sideLabel = side === "fin_bu" ? "财务部" : "电商部";
         setState({ busyAction: `decision_sign_${side}` });
         const url = `/api/workspaces/${state.workspaceId}/decisions/sign` +
           `?actor_bu=${encodeURIComponent(actorBu)}&actor_role=${encodeURIComponent(role)}`;
+        const signerName = persona ? `${persona.display_name}（${persona.title_zh}）` : `${sideLabel}负责人`;
         const res = await apiJson(url, {
           method: "POST",
           headers: { "X-Cantir-Actor-Bu": actorBu, "X-Cantir-Actor-Role": role },
@@ -1411,10 +1475,14 @@ window.__ModuleLoader__.load({
             scenario_id: scenarioId || state.decisionScenarioId || "option_a_roi_protect",
             side,
             comment_zh: commentZh || `${sideLabel}已核验口径证据指纹并确认执行该预算削减方案`,
+            actor_bu: actorBu,
+            actor_role: role,
+            signer_name: signerName,
           },
         });
         setState({ busyAction: null });
         if (res.ok && res.data) {
+          invalidateUrlCache("/decisions/overview");
           const updatedAdj = res.data.adjudication;
           const receiptId = res.data.audit_receipt_id || (updatedAdj && updatedAdj.audit_receipt_id) || "";
           const prev = state.decisionsOverview || {};
@@ -1463,6 +1531,7 @@ window.__ModuleLoader__.load({
         });
         setState({ busyAction: null });
         if (res.ok && res.data) {
+          invalidateUrlCache("/decisions/overview");
           const prev = state.decisionsOverview || {};
           const nextGuard = res.data.drift_guard || prev.drift_guard;
           const updatedAdj = res.data.adjudication;
@@ -1587,6 +1656,8 @@ window.__ModuleLoader__.load({
 
         etagByUrl.clear();
         revisionByKey.clear();
+        lastOrgOverviewRaw = null;
+        lastEntriesRaw = null;
 
         setState({
           activePersonaId: target.persona_id,
@@ -1734,6 +1805,9 @@ window.__ModuleLoader__.load({
         const res = await apiJson(`/api/workspaces/${state.workspaceId}/uploads`, { method: "POST", body: payload });
         setState({ busyAction: null });
         if (res.ok && res.data) {
+          invalidateUrlCache("/kb/");
+          invalidateUrlCache("/sources");
+          invalidateUrlCache("/org/");
           const isDocOrMedia = ["md", "txt", "pdf", "png", "jpg", "jpeg", "webp", "svg"].includes(String(res.data.kind || "").toLowerCase());
           const isTable = Boolean(res.data.table_name) && !isDocOrMedia;
           notify("info", isTable
@@ -1797,6 +1871,8 @@ window.__ModuleLoader__.load({
               errors.push(`${buLabel}清洗视图编译失败：${(comp.data && (comp.data.message_zh || comp.data.message)) || comp.error || "请重试"}`);
             }
           }
+          invalidateUrlCache("/decisions/overview");
+          invalidateUrlCache("/kb/");
           await Promise.all([refreshWorkspace(), refreshPipeline(false), refreshCleansingPlans(), loadCompare(state.compareTable)]);
           if (errors.length > 0) {
             const msg = errors.join("；");
@@ -1916,6 +1992,8 @@ window.__ModuleLoader__.load({
         });
         setState({ busyAction: null });
         if (res.ok && res.data) {
+          invalidateUrlCache("/kb/");
+          invalidateUrlCache("/org/");
           notify("info", `已正式发布入库 · ${res.data.entry.version} 生效！`);
           setState({
             selectedKbEntryId: res.data.entry.entry_id,
@@ -1984,6 +2062,7 @@ window.__ModuleLoader__.load({
         const res = await apiJson(`/api/workspaces/${state.workspaceId}/org/departments`, { method: "POST", body: payload });
         setState({ busyAction: null });
         if (res.ok && res.data) {
+          invalidateUrlCache("/org/");
           notify("info", `已新建业务部门：${res.data.name_zh}`);
           await refreshOrgOverview();
         } else {
@@ -1998,6 +2077,7 @@ window.__ModuleLoader__.load({
         const res = await apiJson(`/api/workspaces/${state.workspaceId}/org/personas`, { method: "POST", body: payload });
         setState({ busyAction: null });
         if (res.ok && res.data) {
+          invalidateUrlCache("/org/");
           notify("info", `已新增成员：${res.data.display_name}（${res.data.title_zh}）`);
           await refreshOrgOverview();
         } else {
@@ -2021,6 +2101,8 @@ window.__ModuleLoader__.load({
         });
         setState({ busyAction: null });
         if (res.ok && res.data) {
+          invalidateUrlCache("/org/");
+          invalidateUrlCache("/sources");
           notify("info", `已签发临时脱敏授权：${tableLabel(targetTable)} → ${(BU_BY_ID[granteeBu] || {}).labelZh || granteeBu}`);
         } else if (res.status === 403 && res.data) {
           const rid = (res.data.detail && res.data.detail.audit_receipt_id) || "";
@@ -2038,6 +2120,8 @@ window.__ModuleLoader__.load({
         const res = await apiJson(`/api/workspaces/${state.workspaceId}/org/grants/${encodeURIComponent(grantId)}`, { method: "DELETE" });
         setState({ busyAction: null });
         if (res.ok) {
+          invalidateUrlCache("/org/");
+          invalidateUrlCache("/sources");
           notify("info", "已撤销临时脱敏授权，立即恢复跨部门 403 隔离");
           await Promise.all([refreshOrgOverview(), refreshSources(), refreshAuditReceipts()]);
         }
@@ -4596,63 +4680,88 @@ window.__ModuleLoader__.load({
       const persona = store.getActivePersona();
       const actorRole = persona ? persona.actor_role : "bu_analyst";
       const actorBu = persona ? persona.actor_bu : snap.activeBu.buId;
-      const isSuperAdmin = actorRole === "super_admin";
+      const personaList = (snap.orgOverview && Array.isArray(snap.orgOverview.personas) && snap.orgOverview.personas.length > 0)
+        ? snap.orgOverview.personas
+        : DEFAULT_PERSONAS;
 
       const targetCutPct = typeof snap.decisionTargetCutPct === "number" ? snap.decisionTargetCutPct : 0.20;
       const cutPctInt = Math.round(targetCutPct * 100);
       const protectCh4 = snap.decisionProtectCh4 !== false;
       const protectVip = snap.decisionProtectVip !== false;
 
-      // Normalize DA Waterfall data (supports both wrapped overview shape and direct analytics_duckdb fields)
-      const wf = (ov && ov.waterfall) || {};
-      const revStepsRaw = wf.revenue_bridge || wf.revenue_waterfall || null;
-      const mktgStepsRaw = wf.marketing_bridge || wf.marketing_waterfall || null;
-      const gmvWan = typeof wf.ecom_gmv_wan === "number" ? wf.ecom_gmv_wan : 3200;
-      const validWan = typeof wf.ecom_valid_order_wan === "number" ? wf.ecom_valid_order_wan : 2640;
-      const netRevWan = typeof wf.fin_net_recognized_rev_wan === "number" ? wf.fin_net_recognized_rev_wan : 2190;
-      const directAdWan = typeof wf.ecom_direct_ad_spend_wan === "number" ? wf.ecom_direct_ad_spend_wan : 1000;
-      const accruedMktgWan = typeof wf.fin_accrued_mktg_wan === "number" ? wf.fin_accrued_mktg_wan : 1140;
-      const kolAccrualWan = typeof wf.fin_kol_accrual_wan === "number" ? wf.fin_kol_accrual_wan : Math.max(0, accruedMktgWan - directAdWan);
-      const gmvRoi = typeof wf.ecom_gmv_roi === "number" ? wf.ecom_gmv_roi : (directAdWan > 0 ? gmvWan / directAdWan : 3.2);
-      const netRoi = typeof wf.fin_net_roi === "number" ? wf.fin_net_roi : (accruedMktgWan > 0 ? netRevWan / accruedMktgWan : 1.92);
-      const wfChannels = Array.isArray(wf.channels) ? wf.channels : (Array.isArray(wf.channel_breakdown) ? wf.channel_breakdown : []);
+      const isSilverBlocked = Boolean(ov && ov.silver_ready === false);
+      const silverReady = Boolean(ov && ov.silver_ready !== false);
+
+      // Normalize DA Waterfall data (never fall back to hardcoded 3200/2640/2190 figures when uncompiled!)
+      const wf = (silverReady && ov && ov.waterfall) ? ov.waterfall : null;
+      const revStepsRaw = wf ? (wf.revenue_bridge || wf.revenue_waterfall || null) : null;
+      const mktgStepsRaw = wf ? (wf.marketing_bridge || wf.marketing_waterfall || null) : null;
+      const gmvWan = wf && typeof wf.ecom_gmv_wan === "number" ? wf.ecom_gmv_wan : null;
+      const validWan = wf && typeof wf.ecom_valid_order_wan === "number" ? wf.ecom_valid_order_wan : null;
+      const netRevWan = wf && typeof wf.fin_net_recognized_rev_wan === "number" ? wf.fin_net_recognized_rev_wan : null;
+      const directAdWan = wf && typeof wf.ecom_direct_ad_spend_wan === "number" ? wf.ecom_direct_ad_spend_wan : null;
+      const accruedMktgWan = wf && typeof wf.fin_accrued_mktg_wan === "number" ? wf.fin_accrued_mktg_wan : null;
+      const kolAccrualWan = wf && typeof wf.fin_kol_accrual_wan === "number"
+        ? wf.fin_kol_accrual_wan
+        : (typeof accruedMktgWan === "number" && typeof directAdWan === "number" ? Math.max(0, accruedMktgWan - directAdWan) : null);
+      const gmvRoi = wf && typeof wf.ecom_gmv_roi === "number"
+        ? wf.ecom_gmv_roi
+        : (typeof gmvWan === "number" && typeof directAdWan === "number" && directAdWan > 0 ? gmvWan / directAdWan : null);
+      const netRoi = wf && typeof wf.fin_net_roi === "number"
+        ? wf.fin_net_roi
+        : (typeof netRevWan === "number" && typeof accruedMktgWan === "number" && accruedMktgWan > 0 ? netRevWan / accruedMktgWan : null);
+      const wfChannels = wf && Array.isArray(wf.channels) ? wf.channels : (wf && Array.isArray(wf.channel_breakdown) ? wf.channel_breakdown : []);
+
+      const mapWaterfallStep = (st, idx, total, palette) => {
+        const value = Number(st.cumulative_wan ?? st.amount_wan ?? st.value_wan ?? st.ending_wan ?? 0);
+        const kind = st.step_kind || "";
+        const isDeltaStep = kind
+          ? (kind === "deduction" || kind === "addition")
+          : (typeof st.delta_wan === "number" && st.delta_wan !== value);
+        const delta = isDeltaStep && typeof st.delta_wan === "number" ? st.delta_wan : null;
+        let tone = palette.mid;
+        if (kind === "end" || idx === total - 1) tone = palette.end;
+        else if (kind === "start" || idx === 0) tone = palette.start;
+        else if (kind === "addition") tone = palette.end;
+        return {
+          key: st.step_id || `${palette.prefix}_${idx}`,
+          label: st.label_zh || st.name_zh || st.label || `阶段 ${idx + 1}`,
+          value,
+          delta,
+          tone,
+        };
+      };
 
       const revenueBars = Array.isArray(revStepsRaw) && revStepsRaw.length > 0
-        ? revStepsRaw.map((st, idx) => ({
-          key: st.step_id || `rev_${idx}`,
-          label: st.label_zh || st.name_zh || st.label || `阶段 ${idx + 1}`,
-          value: Number(st.amount_wan ?? st.value_wan ?? st.ending_wan ?? 0),
-          delta: st.delta_wan,
-          tone: idx === revStepsRaw.length - 1 ? "is-cyan" : idx === 0 ? "is-slate" : "is-indigo",
-        }))
-        : [
-          { key: "gmv", label: "电商支付 GMV", value: gmvWan, delta: null, tone: "is-slate" },
-          { key: "valid", label: "有效成交额（扣取消与售前退）", value: validWan, delta: -(gmvWan - validWan), tone: "is-indigo" },
-          { key: "net", label: "财务净确收（含 V6 T+30 豁免）", value: netRevWan, delta: -(validWan - netRevWan), tone: "is-cyan" },
-        ];
+        ? revStepsRaw.map((st, idx) => mapWaterfallStep(st, idx, revStepsRaw.length, { prefix: "rev", start: "is-slate", mid: "is-indigo", end: "is-cyan" }))
+        : (typeof gmvWan === "number" && typeof validWan === "number" && typeof netRevWan === "number"
+          ? [
+            { key: "gmv", label: "电商支付 GMV", value: gmvWan, delta: null, tone: "is-slate" },
+            { key: "valid", label: "有效成交额（扣取消与售前退）", value: validWan, delta: -(gmvWan - validWan), tone: "is-indigo" },
+            { key: "net", label: "财务净确收（含 V6 T+30 豁免）", value: netRevWan, delta: -(validWan - netRevWan), tone: "is-cyan" },
+          ]
+          : []);
       const maxRevBar = Math.max(1, ...revenueBars.map((b) => Math.abs(b.value || 0)));
 
       const marketingBars = Array.isArray(mktgStepsRaw) && mktgStepsRaw.length > 0
-        ? mktgStepsRaw.map((st, idx) => ({
-          key: st.step_id || `mktg_${idx}`,
-          label: st.label_zh || st.name_zh || st.label || `阶段 ${idx + 1}`,
-          value: Number(st.amount_wan ?? st.value_wan ?? st.ending_wan ?? 0),
-          delta: st.delta_wan,
-          tone: idx === mktgStepsRaw.length - 1 ? "is-amber" : "is-slate",
-        }))
-        : [
-          { key: "ad", label: `电商直接投放（GMV ROI ${gmvRoi.toFixed(2)}x）`, value: directAdWan, delta: null, tone: "is-slate" },
-          { key: "accrued", label: `财务权责总营销（补计 +${formatWan(kolAccrualWan)} · 净 ROI ${netRoi.toFixed(2)}x）`, value: accruedMktgWan, delta: kolAccrualWan, tone: "is-amber" },
-        ];
+        ? mktgStepsRaw.map((st, idx) => mapWaterfallStep(st, idx, mktgStepsRaw.length, { prefix: "mktg", start: "is-slate", mid: "is-amber", end: "is-amber" }))
+        : (typeof directAdWan === "number" && typeof accruedMktgWan === "number"
+          ? [
+            { key: "ad", label: `电商直接投放${typeof gmvRoi === "number" ? `（GMV ROI ${gmvRoi.toFixed(2)}x）` : ""}`, value: directAdWan, delta: null, tone: "is-slate" },
+            { key: "accrued", label: `财务权责总营销（${typeof kolAccrualWan === "number" ? `补计 +${formatWan(kolAccrualWan)}` : "含权责补计"}${typeof netRoi === "number" ? ` · 净 ROI ${netRoi.toFixed(2)}x` : ""}）`, value: accruedMktgWan, delta: kolAccrualWan, tone: "is-amber" },
+          ]
+          : []);
       const maxMktgBar = Math.max(1, ...marketingBars.map((b) => Math.abs(b.value || 0)));
 
+      const formatDeltaWan = (d) => `${d > 0 ? "+" : ""}${Number.isInteger(d) ? d : d.toFixed(1)}万`;
+
       // Normalize DS Scenarios
-      const scObj = (ov && ov.scenarios) || {};
+      const scObj = (silverReady && ov && ov.scenarios) ? ov.scenarios : {};
       const scenarioItems = Array.isArray(scObj.items) ? scObj.items : (Array.isArray(scObj.scenarios) ? scObj.scenarios : []);
       const recScenarioId = scObj.recommended_scenario_id || "option_a_roi_protect";
       const selectedScenarioId = snap.decisionScenarioId || recScenarioId;
       const scenarioTitleZh = (item) => {
-        if (item.title_zh || item.name_zh || item.label_zh) return item.title_zh || item.name_zh || item.label_zh;
+        if (item.label_zh || item.title_zh || item.name_zh) return item.label_zh || item.title_zh || item.name_zh;
         const id = item.scenario_id || "";
         if (id === "flat_cut") return "一刀切方案（全渠道均削）";
         if (id === "option_a_roi_protect") return "方案 A · ROI 与核心客群保护";
@@ -4665,7 +4774,7 @@ window.__ModuleLoader__.load({
       const adjs = (ov && Array.isArray(ov.adjudications) && ov.adjudications) || [];
       const curAdj = adjs[0] || {
         adjudication_id: "adj_q4_budget_cut_2026",
-        scenario_id: selectedScenarioId,
+        selected_scenario_id: selectedScenarioId,
         status: "PENDING_DUAL_SIGN",
         fin_signed: false,
         ecom_signed: false,
@@ -4681,32 +4790,28 @@ window.__ModuleLoader__.load({
       const drift = (ov && ov.drift_guard) || null;
       const driftBaselineVal = drift ? (drift.baseline_value ?? drift.baseline_pct) : null;
       const driftObservedVal = drift ? (drift.observed_value ?? drift.observed_pct) : null;
-      const driftBreached = Boolean(drift && (drift.status === "DRIFT_BREACH_HIGH" || drift.status === "BREACHED" || drift.breached === true));
+      const rawDriftBreached = Boolean(drift && (drift.status === "DRIFT_BREACH_HIGH" || drift.status === "BREACHED" || drift.breached === true));
       const adjStatusUpper = String(curAdj.status || "").toUpperCase();
-      const isReopened = adjStatusUpper === "REOPENED_DRIFT" || adjStatusUpper === "REOPENED" || (driftBreached && !(finSigned && ecomSigned));
-      const isEnacted = !isReopened && (
-        (finSigned && ecomSigned) ||
+      const isBoundStatus =
         adjStatusUpper === "BOUND_CONTRACT" ||
         adjStatusUpper === "ENACTED" ||
         adjStatusUpper === "APPROVED" ||
-        adjStatusUpper === "ACTIVE"
-      );
+        adjStatusUpper === "ACTIVE";
+      const isReopened = adjStatusUpper === "REOPENED_DRIFT" || adjStatusUpper === "REOPENED" || (rawDriftBreached && !isBoundStatus);
+      const isEnacted = !isReopened && (isBoundStatus || (finSigned && ecomSigned));
+      const driftBreached = isReopened;
+      const driftResolvedByResign = Boolean(rawDriftBreached && isBoundStatus);
       const focusSec = snap.decisionFocusSection || null;
 
       const pendingGrants = (ov && Array.isArray(ov.pending_grants) ? ov.pending_grants : []).filter((g) => g.status !== "revoked");
       const activeScenarioObj = scenarioItems.find((s) => s.scenario_id === selectedScenarioId) || scenarioItems[0] || null;
+      const boundScenarioId = curAdj.selected_scenario_id || curAdj.scenario_id || selectedScenarioId;
+      const boundScenarioObj = scenarioItems.find((s) => s.scenario_id === boundScenarioId) || activeScenarioObj;
 
       return h("div", { className: "cantir-sidecar-body-inner cantir-decision-wrap", "data-cantir-panel": PANEL_IDS.DECISION },
         snap.decisionsError ? h("div", { className: "cantir-error-banner", role: "alert" },
           h("span", null, snap.decisionsError),
           h("button", { type: "button", className: "cantir-btn-xs is-primary", onClick: () => store.refreshDecisions(true) }, "重试加载")) : null,
-
-        ov && ov.silver_ready === false ? h("div", { className: "cantir-warn-banner" },
-          h("span", null, "当前工作区尚未完成只读清洗编译，部分实时归因与仿真数据需要先执行只读清洗。"),
-          h("button", {
-            type: "button", className: "cantir-btn-xs is-primary",
-            onClick: () => store.openSidecar(PANEL_IDS.KB, { kbLifecycle: "inbox" }),
-          }, "前往一键清洗 →")) : null,
 
         pendingGrants.length > 0 ? h("div", { className: "cantir-grant-callout" },
           h("span", { className: "cantir-xs" }, `待审批跨部门临时脱敏申请：${pendingGrants.length} 条`),
@@ -4717,220 +4822,265 @@ window.__ModuleLoader__.load({
 
         snap.decisionsLoading && !ov
           ? h("div", { className: "cantir-empty" }, "正在加载跨部门归因瀑布桥与预算仿真数据…")
-          : h(React.Fragment, null,
-            // ===== Section 1: 归因瀑布桥（DA） =====
-            h("section", { className: `cantir-card${focusSec === "waterfall" ? " is-ai-focus" : ""}`, "data-cantir-decision-section": "waterfall" },
+          : isSilverBlocked
+            ? h("section", { className: "cantir-card", "data-cantir-decision-blocked": "silver_not_ready" },
               h("div", { className: "cantir-card-head" },
-                h("div", { className: "cantir-inline-badges" },
-                  h("strong", null, "1. 跨部门口径归因瀑布桥（DA）"),
-                  h("span", { className: "cantir-chip" }, `${wf.fiscal_month || "2026-10"} 经营对账`)),
-                h("button", {
-                  type: "button", className: "cantir-btn cantir-btn-ai",
-                  onClick: () => store.askAiFromSidecar(
-                    `请基于当前跨部门归因瀑布桥（电商支付 GMV ${formatWan(gmvWan)} → 有效成交 ${formatWan(validWan)} → 财务净确收 ${formatWan(netRevWan)}；直接投放 ${formatWan(directAdWan)} → 财务权责总营销 ${formatWan(accruedMktgWan)}，含达人坑位补计 ${formatWan(kolAccrualWan)}），深入拆解各渠道净 ROI 排名倒挂的原因与核心改善抓手。`
-                  ),
-                }, "💬 让 AI 深入归因")),
-              h("div", { className: "cantir-wf-grid" },
-                h("div", { className: "cantir-wf-col" },
-                  h("div", { className: "cantir-wf-subtitle" }, "收入口径桥（GMV → 净确收）"),
-                  revenueBars.map((bar) => {
-                    const pct = Math.max(8, Math.min(100, Math.round((Math.abs(bar.value) / maxRevBar) * 100)));
-                    return h("div", { key: bar.key, className: "cantir-wf-bar-row" },
-                      h("div", { className: "cantir-wf-bar-top" },
-                        h("span", { className: "cantir-xs" }, bar.label),
-                        h("strong", { className: "cantir-xs" },
-                          formatWan(bar.value),
-                          typeof bar.delta === "number" && bar.delta !== 0
-                            ? h("span", { className: `cantir-wf-delta ${bar.delta < 0 ? "is-neg" : "is-pos"}` }, ` (${bar.delta > 0 ? "+" : ""}${bar.delta.toFixed(0)}万)`)
-                            : null)),
-                      h("div", { className: "cantir-wf-track" },
-                        h("div", { className: `cantir-wf-fill ${bar.tone}`, style: { width: `${pct}%` } })));
-                  })),
-                h("div", { className: "cantir-wf-col" },
-                  h("div", { className: "cantir-wf-subtitle" }, "营销权责桥（直接投放 → 权责总营销）"),
-                  marketingBars.map((bar) => {
-                    const pct = Math.max(8, Math.min(100, Math.round((Math.abs(bar.value) / maxMktgBar) * 100)));
-                    return h("div", { key: bar.key, className: "cantir-wf-bar-row" },
-                      h("div", { className: "cantir-wf-bar-top" },
-                        h("span", { className: "cantir-xs" }, bar.label),
-                        h("strong", { className: "cantir-xs" }, formatWan(bar.value))),
-                      h("div", { className: "cantir-wf-track" },
-                        h("div", { className: `cantir-wf-fill ${bar.tone}`, style: { width: `${pct}%` } })));
-                  }))),
-              wfChannels.length > 0 ? h("div", { className: "cantir-table-scroll" },
-                h("table", { className: "cantir-table is-compact" },
-                  h("thead", null, h("tr", null,
-                    h("th", null, "渠道"), h("th", null, "GMV"), h("th", null, "财务净确收"),
-                    h("th", null, "权责营销"), h("th", null, "GMV ROI"), h("th", null, "净 ROI"))),
-                  h("tbody", null, wfChannels.map((ch, idx) =>
-                    h("tr", { key: ch.channel_id || idx },
-                      h("td", { style: { fontWeight: 600 } }, CHANNEL_LABELS_ZH[ch.channel_id] || ch.channel_name_zh || ch.channel_id),
-                      h("td", null, formatWan(ch.ecom_gmv_wan ?? ch.gmv_wan)),
-                      h("td", null, formatWan(ch.fin_net_recognized_rev_wan ?? ch.net_rev_wan)),
-                      h("td", null, formatWan(ch.fin_accrued_mktg_wan ?? ch.accrued_mktg_wan)),
-                      h("td", null, typeof (ch.ecom_gmv_roi ?? ch.gmv_roi) === "number" ? `${Number(ch.ecom_gmv_roi ?? ch.gmv_roi).toFixed(2)}x` : "—"),
-                      h("td", { style: { fontWeight: 700, color: "var(--cantir-cyan)" } }, typeof (ch.fin_net_roi ?? ch.net_roi) === "number" ? `${Number(ch.fin_net_roi ?? ch.net_roi).toFixed(2)}x` : "—")))))) : null,
-              renderEvidenceChip(wf.evidence_ref)),
-
-            // ===== Section 2: 预算削减约束仿真器（DS） =====
-            h("section", { className: `cantir-card${focusSec === "scenarios" ? " is-ai-focus" : ""}`, "data-cantir-decision-section": "scenarios" },
-              h("div", { className: "cantir-card-head" },
-                h("div", { className: "cantir-inline-badges" },
-                  h("strong", null, "2. 预算削减约束仿真器（DS）"),
-                  h("span", { className: "cantir-chip" }, `目标削减 ${cutPctInt}%`)),
+                h("strong", null, "🔒 跨部门决策引擎待就绪（基线清洗表未编译）"),
+                h("span", { className: "cantir-cell-pill is-elevated" }, "已阻断 · 待编译")),
+              h("div", { className: "cantir-warn-banner", role: "status" },
+                h("span", null, "基线清洗表尚未编译完成，请先在「知识库 → 导入与治理」完成编译"),
                 h("button", {
                   type: "button", className: "cantir-btn cantir-btn-primary",
-                  disabled: snap.busyAction === "simulate_scenarios",
-                  "data-cantir-run-sim": "true",
-                  onClick: () => store.simulateBudgetScenarios({ target_cut_pct: targetCutPct, protect_ch4: protectCh4, protect_vip: protectVip }),
-                }, snap.busyAction === "simulate_scenarios" ? "仿真计算中…" : "⚡ 运行仿真")),
-
-              h("div", { className: "cantir-sim-controls" },
-                h("div", { className: "cantir-filter-pills" },
-                  h("span", { className: "cantir-xs cantir-muted" }, "削减比例："),
-                  [0.10, 0.15, 0.20, 0.25].map((pct) =>
+                  onClick: () => store.openSidecar(PANEL_IDS.KB, { kbLifecycle: "inbox" }),
+                }, "前往「导入与治理」完成编译 →")),
+              h("div", { className: "cantir-hint-bar" },
+                "为保证口径严格可审计，未完成电商部与财务部只读清洗视图编译前不展示兜底静态数字。完成编译后将自动解锁归因瀑布桥、预算仿真与双部门独立会签。"))
+            : !ov
+              ? h("div", { className: "cantir-empty" },
+                "暂未加载跨部门决策快照。",
+                h("button", { type: "button", className: "cantir-btn-xs is-primary", style: { marginLeft: 8 }, onClick: () => store.refreshDecisions(true) }, "刷新加载"))
+              : h(React.Fragment, null,
+                // ===== Section 1: 归因瀑布桥（DA） =====
+                h("section", { className: `cantir-card${focusSec === "waterfall" ? " is-ai-focus" : ""}`, "data-cantir-decision-section": "waterfall" },
+                  h("div", { className: "cantir-card-head" },
+                    h("div", { className: "cantir-inline-badges" },
+                      h("strong", null, "1. 跨部门口径归因瀑布桥（DA）"),
+                      h("span", { className: "cantir-chip" }, `${(wf && wf.fiscal_month) || "2026-10"} 经营对账`)),
                     h("button", {
-                      key: pct, type: "button",
-                      className: `cantir-chip-btn${Math.abs(targetCutPct - pct) < 0.005 ? " is-active" : ""}`,
-                      onClick: () => store.setState({ decisionTargetCutPct: pct }),
-                    }, `${Math.round(pct * 100)}%`)),
-                  h("input", {
-                    type: "range", min: 10, max: 30, step: 1,
-                    value: cutPctInt,
-                    "aria-label": "预算削减目标比例",
-                    className: "cantir-sim-slider",
-                    onChange: (e) => store.setState({ decisionTargetCutPct: Number(e.target.value) / 100 }),
-                  })),
-                h("div", { className: "cantir-filter-pills" },
-                  h("button", {
-                    type: "button",
-                    className: `cantir-chip-btn${protectCh4 ? " is-active" : " is-off"}`,
-                    onClick: () => store.setState({ decisionProtectCh4: !protectCh4 }),
-                  }, `${protectCh4 ? "✓ " : ""}保护 CH4 私域`),
-                  h("button", {
-                    type: "button",
-                    className: `cantir-chip-btn${protectVip ? " is-active" : " is-off"}`,
-                    onClick: () => store.setState({ decisionProtectVip: !protectVip }),
-                  }, `${protectVip ? "✓ " : ""}保护 V5/V6 VIP`))),
+                      type: "button", className: "cantir-btn cantir-btn-ai",
+                      onClick: () => store.askAiFromSidecar(
+                        `请基于当前跨部门归因瀑布桥（电商支付 GMV ${formatWan(gmvWan)} → 有效成交 ${formatWan(validWan)} → 财务净确收 ${formatWan(netRevWan)}；直接投放 ${formatWan(directAdWan)} → 财务权责总营销 ${formatWan(accruedMktgWan)}，含达人坑位补计 ${formatWan(kolAccrualWan)}），深入拆解各渠道净 ROI 排名倒挂的原因与核心改善抓手。`
+                      ),
+                    }, "💬 让 AI 深入归因")),
+                  h("div", { className: "cantir-wf-grid" },
+                    h("div", { className: "cantir-wf-col" },
+                      h("div", { className: "cantir-wf-subtitle" }, "收入口径桥（GMV → 净确收）"),
+                      revenueBars.length === 0
+                        ? h("div", { className: "cantir-xs cantir-muted" }, "暂无收入桥聚合步骤")
+                        : revenueBars.map((bar) => {
+                          const pct = Math.max(8, Math.min(100, Math.round((Math.abs(bar.value) / maxRevBar) * 100)));
+                          return h("div", { key: bar.key, className: "cantir-wf-bar-row" },
+                            h("div", { className: "cantir-wf-bar-top" },
+                              h("span", { className: "cantir-xs" }, bar.label),
+                              h("strong", { className: "cantir-xs" },
+                                formatWan(bar.value),
+                                typeof bar.delta === "number" && bar.delta !== 0
+                                  ? h("span", { className: `cantir-wf-delta ${bar.delta < 0 ? "is-neg" : "is-pos"}` }, ` (${formatDeltaWan(bar.delta)})`)
+                                  : null)),
+                            h("div", { className: "cantir-wf-track" },
+                              h("div", { className: `cantir-wf-fill ${bar.tone}`, style: { width: `${pct}%` } })));
+                        })),
+                    h("div", { className: "cantir-wf-col" },
+                      h("div", { className: "cantir-wf-subtitle" }, "营销权责桥（直接投放 → 权责总营销）"),
+                      marketingBars.length === 0
+                        ? h("div", { className: "cantir-xs cantir-muted" }, "暂无营销权责桥聚合步骤")
+                        : marketingBars.map((bar) => {
+                          const pct = Math.max(8, Math.min(100, Math.round((Math.abs(bar.value) / maxMktgBar) * 100)));
+                          return h("div", { key: bar.key, className: "cantir-wf-bar-row" },
+                            h("div", { className: "cantir-wf-bar-top" },
+                              h("span", { className: "cantir-xs" }, bar.label),
+                              h("strong", { className: "cantir-xs" },
+                                formatWan(bar.value),
+                                typeof bar.delta === "number" && bar.delta !== 0
+                                  ? h("span", { className: `cantir-wf-delta ${bar.delta < 0 ? "is-neg" : "is-pos"}` }, ` (${formatDeltaWan(bar.delta)})`)
+                                  : null)),
+                            h("div", { className: "cantir-wf-track" },
+                              h("div", { className: `cantir-wf-fill ${bar.tone}`, style: { width: `${pct}%` } })));
+                        }))),
+                  wfChannels.length > 0 ? h("div", { className: "cantir-table-scroll" },
+                    h("table", { className: "cantir-table is-compact" },
+                      h("thead", null, h("tr", null,
+                        h("th", null, "渠道"), h("th", null, "GMV"), h("th", null, "财务净确收"),
+                        h("th", null, "权责营销"), h("th", null, "GMV ROI"), h("th", null, "净 ROI"))),
+                      h("tbody", null, wfChannels.map((ch, idx) =>
+                        h("tr", { key: ch.channel_id || idx },
+                          h("td", { style: { fontWeight: 600 } }, CHANNEL_LABELS_ZH[ch.channel_id] || ch.channel_name_zh || ch.channel_id),
+                          h("td", null, formatWan(ch.gmv_wan ?? ch.ecom_gmv_wan)),
+                          h("td", null, formatWan(ch.net_recognized_rev_wan ?? ch.fin_net_recognized_rev_wan ?? ch.net_rev_wan)),
+                          h("td", null, formatWan(ch.accrued_mktg_wan ?? ch.fin_accrued_mktg_wan)),
+                          h("td", null, typeof (ch.gmv_roi ?? ch.ecom_gmv_roi) === "number" ? `${Number(ch.gmv_roi ?? ch.ecom_gmv_roi).toFixed(2)}x` : "—"),
+                          h("td", { style: { fontWeight: 700, color: "var(--cantir-cyan)" } }, typeof (ch.net_roi ?? ch.fin_net_roi) === "number" ? `${Number(ch.net_roi ?? ch.fin_net_roi).toFixed(2)}x` : "—")))))) : null,
+                  renderEvidenceChip(wf && wf.evidence_ref)),
 
-              scenarioItems.length === 0
-                ? h("div", { className: "cantir-empty" }, "点击「⚡ 运行仿真」即可对比一刀切与方案 A / B / C 的净确收、CM2 毛利与净 ROI 影响。")
-                : h("div", { className: "cantir-scenario-grid" },
-                  scenarioItems.map((sc) => {
-                    const isRec = sc.scenario_id === recScenarioId;
-                    const isPick = sc.scenario_id === selectedScenarioId;
-                    const netRev = sc.projected_net_rev_wan ?? sc.net_rev_wan;
-                    const cm2 = sc.projected_cm2_wan ?? sc.cm2_wan;
-                    const roi = sc.projected_net_roi ?? sc.net_roi;
-                    const deltaCm2 = sc.delta_vs_flat_cm2_wan ?? sc.cm2_delta_vs_flat_wan;
-                    const deltaRev = sc.delta_vs_flat_net_rev_wan ?? sc.net_rev_delta_vs_flat_wan;
-                    const checkObj = (scObj.constraints_checked && scObj.constraints_checked[sc.scenario_id]) || null;
-                    const compliant = checkObj ? checkObj.all_passed !== false && checkObj.compliant !== false : (sc.constraints_passed !== false);
-                    return h("button", {
-                      key: sc.scenario_id, type: "button",
-                      className: `cantir-scenario-card${isPick ? " is-selected" : ""}${isRec ? " is-recommended" : ""}`,
-                      onClick: () => store.setState({ decisionScenarioId: sc.scenario_id }),
-                    },
-                      h("div", { className: "cantir-scenario-top" },
-                        h("strong", null, scenarioTitleZh(sc)),
-                        isRec ? h("span", { className: "cantir-rec-badge" }, "推荐") : null),
-                      h("div", { className: "cantir-scenario-metrics" },
-                        h("div", null, h("span", { className: "cantir-xs cantir-muted" }, "预计净确收"), h("strong", null, formatWan(netRev))),
-                        h("div", null, h("span", { className: "cantir-xs cantir-muted" }, "净贡献 CM2"), h("strong", null, formatWan(cm2))),
-                        h("div", null, h("span", { className: "cantir-xs cantir-muted" }, "综合净 ROI"), h("strong", null, typeof roi === "number" ? `${roi.toFixed(2)}x` : "—"))),
-                      h("div", { className: "cantir-scenario-foot" },
-                        typeof deltaCm2 === "number" && sc.scenario_id !== "flat_cut"
-                          ? h("span", { className: `cantir-xs ${deltaCm2 >= 0 ? "cantir-status-ok" : "cantir-muted"}` },
-                            `相对一刀切：CM2 ${deltaCm2 >= 0 ? "+" : ""}${deltaCm2.toFixed(1)}万${typeof deltaRev === "number" ? ` · 净确收 ${deltaRev >= 0 ? "+" : ""}${deltaRev.toFixed(1)}万` : ""}`)
-                          : h("span", { className: "cantir-xs cantir-muted" }, sc.scenario_id === "flat_cut" ? "全渠道等比例基准" : (sc.summary_zh || "已通过弹性模型测算")),
-                        h("span", { className: `cantir-cell-pill ${compliant ? "is-owner" : "is-denied"}` }, compliant ? "✓ 满足约束" : "⚠ 约束未满")));
-                  })),
-              renderEvidenceChip(scObj.evidence_ref)),
+                // ===== Section 2: 预算削减约束仿真器（DS） =====
+                h("section", { className: `cantir-card${focusSec === "scenarios" ? " is-ai-focus" : ""}`, "data-cantir-decision-section": "scenarios" },
+                  h("div", { className: "cantir-card-head" },
+                    h("div", { className: "cantir-inline-badges" },
+                      h("strong", null, "2. 预算削减约束仿真器（DS）"),
+                      h("span", { className: "cantir-chip" }, `目标削减 ${cutPctInt}%`)),
+                    h("button", {
+                      type: "button", className: "cantir-btn cantir-btn-primary",
+                      disabled: snap.busyAction === "simulate_scenarios",
+                      "data-cantir-run-sim": "true",
+                      onClick: () => store.simulateBudgetScenarios({ target_cut_pct: targetCutPct, protect_ch4: protectCh4, protect_vip: protectVip }),
+                    }, snap.busyAction === "simulate_scenarios" ? "仿真计算中…" : "⚡ 运行仿真")),
 
-            // ===== Section 3: 双部门会签与执行契约（Dual-BU Sign-off） =====
-            h("section", { className: "cantir-card", "data-cantir-decision-section": "signoff" },
-              h("div", { className: "cantir-card-head" },
-                h("div", { className: "cantir-inline-badges" },
-                  h("strong", null, "3. 双部门会签与执行契约"),
-                  activeScenarioObj ? h("span", { className: "cantir-chip" }, `当前拟签：${scenarioTitleZh(activeScenarioObj)}`) : null),
-                isEnacted
-                  ? h("span", { className: "cantir-enacted-pill", "data-cantir-contract-status": "enacted" }, "✅ 已生效执行契约")
-                  : isReopened
-                    ? h("span", { className: "cantir-cell-pill is-locked", "data-cantir-contract-status": "reopened" }, "🔴 熔断重开会签")
-                    : h("span", { className: "cantir-cell-pill is-elevated", "data-cantir-contract-status": "pending" },
-                      finSigned || ecomSigned ? "⏳ 单边已签 · 待另一部门会签" : "📝 待双部门独立会签")),
+                  h("div", { className: "cantir-sim-controls" },
+                    h("div", { className: "cantir-filter-pills" },
+                      h("span", { className: "cantir-xs cantir-muted" }, "削减比例："),
+                      [0.10, 0.15, 0.20, 0.25].map((pct) =>
+                        h("button", {
+                          key: pct, type: "button",
+                          className: `cantir-chip-btn${Math.abs(targetCutPct - pct) < 0.005 ? " is-active" : ""}`,
+                          onClick: () => store.setState({ decisionTargetCutPct: pct }),
+                        }, `${Math.round(pct * 100)}%`)),
+                      h("input", {
+                        type: "range", min: 10, max: 30, step: 1,
+                        value: cutPctInt,
+                        "aria-label": "预算削减目标比例",
+                        className: "cantir-sim-slider",
+                        onChange: (e) => store.setState({ decisionTargetCutPct: Number(e.target.value) / 100 }),
+                      })),
+                    h("div", { className: "cantir-filter-pills" },
+                      h("button", {
+                        type: "button",
+                        className: `cantir-chip-btn${protectCh4 ? " is-active" : " is-off"}`,
+                        onClick: () => store.setState({ decisionProtectCh4: !protectCh4 }),
+                      }, `${protectCh4 ? "✓ " : ""}保护 CH4 私域`),
+                      h("button", {
+                        type: "button",
+                        className: `cantir-chip-btn${protectVip ? " is-active" : " is-off"}`,
+                        onClick: () => store.setState({ decisionProtectVip: !protectVip }),
+                      }, `${protectVip ? "✓ " : ""}保护 V5/V6 VIP`))),
 
-              h("div", { className: "cantir-signoff-list" },
-                [
-                  { side: "fin_bu", icon: "💼", deptName: "财务部", owner: "周远 · 财务分析 BP", signed: finSigned, receipt: finReceiptId },
-                  { side: "ecom_bu", icon: "🛒", deptName: "电商部", owner: "苏禾 · 电商数据运营", signed: ecomSigned, receipt: ecomReceiptId },
-                ].map((s) => {
-                  const canSign = isSuperAdmin || actorBu === s.side;
-                  return h("div", { key: s.side, className: `cantir-signoff-card${s.signed && !isReopened ? " is-done" : ""}` },
-                    h("div", null,
-                      h("strong", null, `${s.icon} ${s.deptName}独立会签`),
-                      h("div", { className: "cantir-xs cantir-muted" },
-                        `${s.owner} · ${s.signed && !isReopened ? `已完成签署${s.receipt ? `（存证 ${s.receipt}）` : ""}` : "等待签署确认（单边签字不生效）"}`)),
-                    h("div", { className: "cantir-btn-group" },
-                      s.signed && !isReopened
-                        ? h("span", { className: "cantir-status-ok" }, "✓ 已会签")
-                        : canSign
-                          ? h("button", {
-                            type: "button", className: "cantir-btn cantir-btn-primary",
-                            disabled: snap.busyAction === `decision_sign_${s.side}`,
-                            "data-cantir-sign-side": s.side,
-                            onClick: () => store.signDecisionContract(curAdj.adjudication_id, selectedScenarioId, s.side),
-                          }, snap.busyAction === `decision_sign_${s.side}`
-                            ? "签署中…"
-                            : (isSuperAdmin ? `${s.icon} 代签${s.deptName}会签` : `${s.icon} 确认${s.deptName}会签`))
-                          : h("span", { className: "cantir-xs cantir-muted" }, `需${s.deptName}身份签署`)));
-                })),
+                  scenarioItems.length === 0
+                    ? h("div", { className: "cantir-empty" }, "点击「⚡ 运行仿真」即可对比一刀切与方案 A / B / C 的净确收、CM2 毛利与净 ROI 影响。")
+                    : h("div", { className: "cantir-scenario-grid" },
+                      scenarioItems.map((sc) => {
+                        const isRec = sc.scenario_id === recScenarioId;
+                        const isPick = sc.scenario_id === selectedScenarioId;
+                        const netRev = sc.projected_net_rev_wan ?? sc.net_rev_wan;
+                        const cm2 = sc.projected_cm2_wan ?? sc.cm2_wan;
+                        const roi = sc.projected_net_roi ?? sc.net_roi;
+                        const deltaVsFlat = sc.delta_vs_flat_cut && typeof sc.delta_vs_flat_cut === "object" ? sc.delta_vs_flat_cut : null;
+                        const deltaCm2 = (deltaVsFlat && typeof deltaVsFlat.delta_cm2_wan === "number" ? deltaVsFlat.delta_cm2_wan : undefined)
+                          ?? sc.delta_vs_flat_cm2_wan ?? sc.cm2_delta_vs_flat_wan;
+                        const deltaRev = (deltaVsFlat && typeof deltaVsFlat.delta_net_rev_wan === "number" ? deltaVsFlat.delta_net_rev_wan : undefined)
+                          ?? sc.delta_vs_flat_net_rev_wan ?? sc.net_rev_delta_vs_flat_wan;
+                        const summaryZh = sc.strategy_summary_zh ?? sc.summary_zh ?? sc.rationale_zh ?? "";
+                        const checkObj = sc.constraints_checked || (scObj.constraints_checked && scObj.constraints_checked[sc.scenario_id]) || null;
+                        const compliant = checkObj ? checkObj.all_passed !== false && checkObj.compliant !== false : (sc.constraints_passed !== false);
+                        return h("button", {
+                          key: sc.scenario_id, type: "button",
+                          className: `cantir-scenario-card${isPick ? " is-selected" : ""}${isRec ? " is-recommended" : ""}`,
+                          onClick: () => store.setState({ decisionScenarioId: sc.scenario_id }),
+                        },
+                          h("div", { className: "cantir-scenario-top" },
+                            h("strong", null, scenarioTitleZh(sc)),
+                            isRec ? h("span", { className: "cantir-rec-badge" }, "推荐") : null),
+                          h("div", { className: "cantir-scenario-metrics" },
+                            h("div", null, h("span", { className: "cantir-xs cantir-muted" }, "预计净确收"), h("strong", null, formatWan(netRev))),
+                            h("div", null, h("span", { className: "cantir-xs cantir-muted" }, "净贡献 CM2"), h("strong", null, formatWan(cm2))),
+                            h("div", null, h("span", { className: "cantir-xs cantir-muted" }, "综合净 ROI"), h("strong", null, typeof roi === "number" ? `${roi.toFixed(2)}x` : "—"))),
+                          summaryZh ? h("div", { className: "cantir-xs cantir-muted" }, summaryZh) : null,
+                          h("div", { className: "cantir-scenario-foot" },
+                            typeof deltaCm2 === "number" && sc.scenario_id !== "flat_cut"
+                              ? h("span", { className: `cantir-xs ${deltaCm2 >= 0 ? "cantir-status-ok" : "cantir-muted"}` },
+                                `${deltaCm2 >= 0 ? "+" : ""}${deltaCm2.toFixed(2)}万 vs 一刀切${typeof deltaRev === "number" ? ` · 净确收 ${deltaRev >= 0 ? "+" : ""}${deltaRev.toFixed(2)}万` : ""}`)
+                              : h("span", { className: "cantir-xs cantir-muted" }, sc.scenario_id === "flat_cut" ? "全渠道等比例基准" : (summaryZh || "已通过弹性模型测算")),
+                            h("span", { className: `cantir-cell-pill ${compliant ? "is-owner" : "is-denied"}` }, compliant ? "✓ 满足约束" : "⚠ 约束未满")));
+                      })),
+                  renderEvidenceChip(scObj.evidence_ref)),
 
-              isEnacted ? h("div", { className: "cantir-published-box" },
-                h("div", { className: "cantir-published-title" }, "✅ 已生效执行契约 · 财务部与电商部双边独立存证已锁定"),
-                h("span", { className: "cantir-xs cantir-muted" },
-                  `执行方案：${activeScenarioObj ? scenarioTitleZh(activeScenarioObj) : selectedScenarioId}${curAdj.contract_id ? ` · 契约号 ${curAdj.contract_id}` : ""}`)) : null),
+                // ===== Section 3: 双部门会签与执行契约（Dual-BU Sign-off） =====
+                h("section", { className: "cantir-card", "data-cantir-decision-section": "signoff" },
+                  h("div", { className: "cantir-card-head" },
+                    h("div", { className: "cantir-inline-badges" },
+                      h("strong", null, "3. 双部门会签与执行契约"),
+                      activeScenarioObj ? h("span", { className: "cantir-chip" }, `当前拟签：${scenarioTitleZh(activeScenarioObj)}`) : null),
+                    isEnacted
+                      ? h("span", { className: "cantir-enacted-pill", "data-cantir-contract-status": "enacted" }, "✅ 已生效执行契约")
+                      : (adjStatusUpper === "REOPENED_DRIFT" || adjStatusUpper === "REOPENED" || (isReopened && !finSigned && !ecomSigned))
+                        ? h("span", { className: "cantir-cell-pill is-locked", "data-cantir-contract-status": "reopened" }, "🔴 熔断重开会签")
+                        : h("span", { className: "cantir-cell-pill is-elevated", "data-cantir-contract-status": "pending" },
+                          finSigned || ecomSigned ? "⏳ 单边已签 · 待另一部门会签" : "📝 待双部门独立会签")),
 
-            // ===== Section 4: 双十一退货率漂移守卫（Drift Guard） =====
-            h("section", {
-              className: `cantir-card${driftBreached ? " is-drift-breach" : ""}${focusSec === "drift" ? " is-ai-focus" : ""}`,
-              "data-cantir-decision-section": "drift",
-            },
-              h("div", { className: "cantir-card-head" },
-                h("div", { className: "cantir-inline-badges" },
-                  h("strong", null, "4. 双十一退货率漂移守卫（Drift Guard）"),
-                  h("span", { className: `cantir-cell-pill ${driftBreached ? "is-locked" : "is-owner"}` },
-                    driftBreached ? "🔴 高危漂移熔断" : "🟢 处于安全阈值")),
-                h("button", {
-                  type: "button", className: "cantir-btn cantir-btn-secondary",
-                  disabled: snap.busyAction === "drift_check",
-                  "data-cantir-drift-trigger": "true",
-                  onClick: () => store.runDriftCheck({ observed_month: "2026-11", threshold_pct: 35.0, observed_override_pct: 49.5 }),
-                }, snap.busyAction === "drift_check" ? "漂移检测中…" : "⚡ 模拟双十一 49.5% 退货率冲击")),
+                  h("div", { className: "cantir-signoff-list" },
+                    [
+                      { side: "fin_bu", icon: "💼", deptName: "财务部", owner: "周远 · 财务分析 BP", defaultName: "周远", defaultPersonaId: "persona_fin_bp", signed: finSigned, receipt: finReceiptId },
+                      { side: "ecom_bu", icon: "🛒", deptName: "电商部", owner: "苏禾 · 电商数据运营", defaultName: "苏禾", defaultPersonaId: "persona_ecom_ops", signed: ecomSigned, receipt: ecomReceiptId },
+                    ].map((s) => {
+                      const canSign = actorRole !== "super_admin" && actorBu === s.side;
+                      const sideDone = Boolean(s.signed && adjStatusUpper !== "REOPENED_DRIFT" && adjStatusUpper !== "REOPENED");
+                      const targetPersona =
+                        personaList.find((p) => p.persona_id === s.defaultPersonaId) ||
+                        personaList.find((p) => p.actor_bu === s.side) ||
+                        null;
+                      const switchPersonaId = (targetPersona && targetPersona.persona_id) || s.defaultPersonaId;
+                      const switchLabel = `切换至 ${s.icon} ${s.deptName}（${(targetPersona && targetPersona.display_name) || s.defaultName}）会签`;
+                      return h("div", { key: s.side, className: `cantir-signoff-card${sideDone ? " is-done" : ""}` },
+                        h("div", null,
+                          h("strong", null, `${s.icon} ${s.deptName}独立会签`),
+                          h("div", { className: "cantir-xs cantir-muted" },
+                            `${s.owner} · ${sideDone ? `已完成签署${s.receipt ? `（存证 ${s.receipt}）` : ""}` : "等待本部门独立签署确认（单边或超管代签均不生效）"}`)),
+                        h("div", { className: "cantir-btn-group" },
+                          sideDone
+                            ? h("span", { className: "cantir-status-ok" }, "✓ 已会签")
+                            : canSign
+                              ? h("button", {
+                                type: "button", className: "cantir-btn cantir-btn-primary",
+                                disabled: snap.busyAction === `decision_sign_${s.side}`,
+                                "data-cantir-sign-side": s.side,
+                                onClick: () => store.signDecisionContract(curAdj.adjudication_id, selectedScenarioId, s.side),
+                              }, snap.busyAction === `decision_sign_${s.side}`
+                                ? "签署中…"
+                                : `${s.icon} 确认${s.deptName}会签`)
+                              : h("button", {
+                                type: "button", className: "cantir-btn cantir-btn-secondary",
+                                "data-cantir-switch-sign-side": s.side,
+                                onClick: () => store.selectPersona(switchPersonaId),
+                              }, switchLabel)));
+                    })),
 
-              h("div", { className: "cantir-bridge-row" },
-                h("div", { className: "cantir-metric-box" },
-                  h("span", { className: "cantir-xs cantir-muted" }, "基线退货率（2026-10）"),
-                  h("strong", null, typeof driftBaselineVal === "number" ? `${driftBaselineVal.toFixed(1)}%` : "35.4%")),
-                h("div", { className: `cantir-metric-box${driftBreached ? " is-danger" : ""}` },
-                  h("span", { className: "cantir-xs cantir-muted" }, "观测退货率（2026-11）"),
-                  h("strong", null, typeof driftObservedVal === "number" ? `${driftObservedVal.toFixed(1)}%` : "待巡检")),
-                h("div", { className: "cantir-metric-box" },
-                  h("span", { className: "cantir-xs cantir-muted" }, "熔断告警阈值"),
-                  h("strong", null, `${drift && typeof drift.threshold_pct === "number" ? drift.threshold_pct.toFixed(1) : "35.0"}%`))),
+                  isEnacted ? h("div", { className: "cantir-published-box" },
+                    h("div", { className: "cantir-published-title" }, "✅ 已生效执行契约 · 财务部与电商部双边独立存证已锁定"),
+                    h("span", { className: "cantir-xs cantir-muted" },
+                      `执行方案：${boundScenarioObj ? scenarioTitleZh(boundScenarioObj) : boundScenarioId}${curAdj.contract_id ? ` · 契约号 ${curAdj.contract_id}` : ""}`)) : null),
 
-              driftBreached ? h("div", { className: "cantir-drift-alert", role: "alert" },
-                h("div", { className: "cantir-drift-alert-title" },
-                  `🔴 触发高危漂移熔断 · 冻结 ¥${drift.freeze_budget_wan || 60}万 预算并重开会签`),
-                h("p", { className: "cantir-xs" },
-                  drift.recommended_action || drift.recommended_action_zh || `观测到双十一退货率飙升至 ${driftObservedVal}%（超过 ${drift.threshold_pct}% 熔断红线），系统已自动冻结 ¥${drift.freeze_budget_wan || 60}万 高风险投放预算并重开双部门会签。`),
-                h("button", {
-                  type: "button", className: "cantir-btn cantir-btn-ai",
-                  onClick: () => store.askAiFromSidecar(
-                    `双十一退货率漂移守卫已触发高危熔断（观测退货率 ${driftObservedVal}%，基线 ${driftBaselineVal ?? 35.4}%，阈值 ${drift.threshold_pct}%），系统已建议冻结 ${drift.freeze_budget_wan || 60} 万预算并重开会签。请结合各渠道退货率与 V5/V6 VIP 豁免规则，制定调整后的预算保护应对方案。`
-                  ),
-                }, "💬 让 AI 制定熔断应对方案")) : h("div", { className: "cantir-hint-bar" }, "点击右上角按钮可演练双十一 49.5% 退货率冲击下的自动预算冻结与会签重开闭环。"),
-              renderEvidenceChip(drift && drift.evidence_ref))));
+                // ===== Section 4: 双十一退货率漂移守卫（Drift Guard） =====
+                h("section", {
+                  className: `cantir-card${driftBreached ? " is-drift-breach" : ""}${focusSec === "drift" ? " is-ai-focus" : ""}`,
+                  "data-cantir-decision-section": "drift",
+                },
+                  h("div", { className: "cantir-card-head" },
+                    h("div", { className: "cantir-inline-badges" },
+                      h("strong", null, "4. 双十一退货率漂移守卫（Drift Guard）"),
+                      h("span", { className: `cantir-cell-pill ${driftBreached ? "is-locked" : "is-owner"}` },
+                        driftBreached ? "🔴 高危漂移熔断" : (driftResolvedByResign ? "✅ 熔断已重签解除" : "🟢 处于安全阈值"))),
+                    h("button", {
+                      type: "button", className: "cantir-btn cantir-btn-secondary",
+                      disabled: snap.busyAction === "drift_check",
+                      "data-cantir-drift-trigger": "true",
+                      onClick: () => store.runDriftCheck({ observed_month: "2026-11", threshold_pct: 35.0, observed_override_pct: 49.5 }),
+                    }, snap.busyAction === "drift_check" ? "漂移检测中…" : "⚡ 模拟双十一 49.5% 退货率冲击")),
+
+                  h("div", { className: "cantir-bridge-row" },
+                    h("div", { className: "cantir-metric-box" },
+                      h("span", { className: "cantir-xs cantir-muted" }, "基线退货率（2026-10）"),
+                      h("strong", null, typeof driftBaselineVal === "number" ? `${driftBaselineVal.toFixed(1)}%` : "—")),
+                    h("div", { className: `cantir-metric-box${driftBreached ? " is-danger" : ""}` },
+                      h("span", { className: "cantir-xs cantir-muted" }, "观测退货率（2026-11）"),
+                      h("strong", null, typeof driftObservedVal === "number" ? `${driftObservedVal.toFixed(1)}%` : "待巡检")),
+                    h("div", { className: "cantir-metric-box" },
+                      h("span", { className: "cantir-xs cantir-muted" }, "熔断告警阈值"),
+                      h("strong", null, `${drift && typeof drift.threshold_pct === "number" ? drift.threshold_pct.toFixed(1) : "35.0"}%`))),
+
+                  driftBreached ? h("div", { className: "cantir-drift-alert", role: "alert" },
+                    h("div", { className: "cantir-drift-alert-title" },
+                      `🔴 触发高危漂移熔断 · 冻结 ¥${drift.freeze_budget_wan || 60}万 预算并重开会签`),
+                    h("p", { className: "cantir-xs" },
+                      drift.recommended_action || drift.recommended_action_zh || `观测到双十一退货率飙升至 ${driftObservedVal}%（超过 ${drift.threshold_pct}% 熔断红线），系统已自动冻结 ¥${drift.freeze_budget_wan || 60}万 高风险投放预算并重开双部门会签。`),
+                    h("button", {
+                      type: "button", className: "cantir-btn cantir-btn-ai",
+                      onClick: () => store.askAiFromSidecar(
+                        `双十一退货率漂移守卫已触发高危熔断（观测退货率 ${driftObservedVal}%，基线 ${driftBaselineVal ?? "—"}%，阈值 ${drift.threshold_pct}%），系统已建议冻结 ${drift.freeze_budget_wan || 60} 万预算并重开会签。请结合各渠道退货率与 V5/V6 VIP 豁免规则，制定调整后的预算保护应对方案。`
+                      ),
+                    }, "💬 让 AI 制定熔断应对方案"))
+                    : h("div", { className: "cantir-hint-bar" },
+                      driftResolvedByResign
+                        ? "上次高危漂移熔断已通过双部门重新独立会签解除，新执行契约已生效；可随时再次演练双十一退货率漂移冲击。"
+                        : "点击右上角按钮可演练双十一 49.5% 退货率冲击下的自动预算冻结与会签重开闭环。"),
+                  renderEvidenceChip(drift && drift.evidence_ref))));
     }
 
     // =========================================================================
@@ -5451,11 +5601,23 @@ window.__ModuleLoader__.load({
           trailing: (s) => {
             const ov = s.decisionsOverview;
             if (!ov) return null;
-            if (ov.drift_guard && (ov.drift_guard.status === "DRIFT_BREACH_HIGH" || ov.drift_guard.breached)) {
+            if (ov.silver_ready === false) return { text: "待编译" };
+            const adj = Array.isArray(ov.adjudications) ? ov.adjudications[0] : null;
+            const adjStatusUpper = String((adj && adj.status) || "").toUpperCase();
+            const isBound =
+              adjStatusUpper === "BOUND_CONTRACT" ||
+              adjStatusUpper === "ENACTED" ||
+              adjStatusUpper === "APPROVED" ||
+              adjStatusUpper === "ACTIVE";
+            const rawDriftBreached = Boolean(ov.drift_guard && (ov.drift_guard.status === "DRIFT_BREACH_HIGH" || ov.drift_guard.status === "BREACHED" || ov.drift_guard.breached === true));
+            const isActiveDriftReopen =
+              adjStatusUpper === "REOPENED_DRIFT" ||
+              adjStatusUpper === "REOPENED" ||
+              (rawDriftBreached && !isBound);
+            if (isActiveDriftReopen) {
               return { text: "漂移", danger: true };
             }
-            const adj = Array.isArray(ov.adjudications) ? ov.adjudications[0] : null;
-            if (adj && (adj.status === "enacted" || adj.status === "approved" || (adj.fin_signed && adj.ecom_signed))) {
+            if (isBound || (adj && adj.fin_signed && adj.ecom_signed)) {
               return { text: "已签" };
             }
             return { text: "待签" };

@@ -2760,12 +2760,20 @@ def create_app(
             k_min=k_min,
             audit_receipt_id=audit_receipt_id,
         )
+        raw_protect_channels = sim_params.get("protect_channels")
+        raw_protect_vip_tiers = sim_params.get("protect_vip_tiers")
+        protect_channels_arg = (
+            ("CH4",) if raw_protect_channels is None else tuple(raw_protect_channels)
+        )
+        protect_vip_tiers_arg = (
+            ("V5", "V6") if raw_protect_vip_tiers is None else tuple(raw_protect_vip_tiers)
+        )
         sim_raw = ds_simulate_budget_scenarios(
             analytics_db,
             target_cut_pct=float(sim_params.get("target_cut_pct", 0.20)),
             fiscal_month=fiscal_month,
-            protect_channels=tuple(sim_params.get("protect_channels") or ("CH4",)),
-            protect_vip_tiers=tuple(sim_params.get("protect_vip_tiers") or ("V5", "V6")),
+            protect_channels=protect_channels_arg,
+            protect_vip_tiers=protect_vip_tiers_arg,
             max_single_channel_cut_pct=float(sim_params.get("max_single_channel_cut_pct", 0.45)),
             k_min=k_min,
             audit_receipt_id=audit_receipt_id,
@@ -2778,6 +2786,18 @@ def create_app(
                 decision_analytics_cache[cache_key] = pair
         return pair
 
+    _ALLOWED_DECISION_ACTOR_ROLES = frozenset(
+        {
+            "super_admin",
+            "federation_mediator",
+            "bu_analyst",
+            "kb_admin",
+            "fin_bu_owner",
+            "ecom_bu_owner",
+            "org_admin",
+        }
+    )
+
     @app.get(
         "/api/workspaces/{ws_id}/decisions/overview",
         response_model=DecisionOverviewResponse,
@@ -2788,9 +2808,35 @@ def create_app(
         ws_id: str,
         request: Request,
         response: Response,
+        actor_bu: BuId = Query(default="federation_mediator"),
+        actor_role: str = Query(default="bu_analyst", min_length=1, max_length=80),
     ) -> Any:
         rev = _combined_workspace_revision(ws_id)
-        etag = _make_workspace_etag(rev)
+        eff_bu: BuId = actor_bu
+        eff_role = actor_role.strip()
+        if not eff_role or eff_role not in _ALLOWED_DECISION_ACTOR_ROLES:
+            deny_receipt = store.append_policy_audit_receipt(
+                workspace_id=ws_id,
+                bu_id=eff_bu,
+                actor_role=eff_role or "unknown",
+                tool_name="decisions_overview",
+                target_resource=f"decisions_overview:{ws_id}",
+                requested_tier="BOUNDARY_AGGREGATE",
+                decision="deny",
+                reason_code="invalid_actor_role",
+                detail=(
+                    f"权限网关拒绝读取跨部门决策总览：未授权角色 {eff_role!r} "
+                    f"（作用域 {eff_bu}）。"
+                ),
+            )
+            return _error_json(
+                403,
+                "invalid_actor_role",
+                f"未识别或无权限的角色 {eff_role!r}，无法访问跨部门决策总览。",
+                detail={"audit_receipt_id": deny_receipt.receipt_id},
+            )
+
+        etag = _make_workspace_etag(rev, "decisions_overview", eff_bu, eff_role)
         if _if_none_match_hit(request, etag):
             return _not_modified_response(etag, rev)
 
@@ -2799,12 +2845,33 @@ def create_app(
         _dec_rev, adjudications, pending_grants_all, drift_guard, sim_params = decision_store.get_snapshot(ws_id)
         pending_grants = [g for g in pending_grants_all if g.status == "pending"]
 
+        # Record immutable PEP audit receipt on fresh 200 reads ONLY (not 304) and WITHOUT
+        # emitting an SSE `policy_audit_receipt` event so passive overview refreshes never trigger
+        # recursive SSE / GET /audit-receipts storms.
+        overview_receipt = store.append_policy_audit_receipt(
+            workspace_id=ws_id,
+            bu_id=eff_bu,
+            actor_role=eff_role,
+            tool_name="decisions_overview",
+            target_resource=f"decisions_overview:{ws_id}",
+            requested_tier="BOUNDARY_AGGREGATE",
+            decision="allow",
+            reason_code="decisions_overview_allowed",
+            detail=(
+                f"读取跨部门决策总览（actor={eff_bu}/{eff_role}，silver_ready={silver_ready}，"
+                "仅返回满足 k>=10 的聚合指标与会签状态，零原始行泄露）。"
+            ),
+        )
+
         waterfall: DecisionWaterfallPayload | None = None
         scenarios: DecisionScenariosPayload | None = None
         if silver_ready:
             try:
                 waterfall, scenarios = _compute_decision_analytics(
-                    ws_id, sim_params=sim_params, force_refresh=False
+                    ws_id,
+                    sim_params=sim_params,
+                    force_refresh=False,
+                    audit_receipt_id=overview_receipt.receipt_id,
                 )
             except AnalyticsError:
                 silver_ready = False
@@ -2845,6 +2912,13 @@ def create_app(
                 "请先完成电商部与财务部只读清洗标准表编译，再运行跨部门预算约束仿真。",
             )
 
+        eff_protect_channels = (
+            ["CH4"] if req.protect_channels is None else list(req.protect_channels)
+        )
+        eff_protect_vip_tiers = (
+            ["V5", "V6"] if req.protect_vip_tiers is None else list(req.protect_vip_tiers)
+        )
+
         receipt = store.append_policy_audit_receipt(
             workspace_id=ws_id,
             bu_id=actor_bu,
@@ -2856,7 +2930,7 @@ def create_app(
             reason_code="decision_simulation_allowed",
             detail=(
                 f"执行跨部门预算削减约束仿真（目标削减 {round(req.target_cut_pct * 100)}%，"
-                f"保护渠道 {','.join(req.protect_channels) or '无'}，保护会员 {','.join(req.protect_vip_tiers) or '无'}，"
+                f"保护渠道 {','.join(eff_protect_channels) or '无'}，保护会员 {','.join(eff_protect_vip_tiers) or '无'}，"
                 f"k>={req.k_min}）。"
             ),
         )
@@ -2865,8 +2939,8 @@ def create_app(
         sim_params = {
             "target_cut_pct": req.target_cut_pct,
             "fiscal_month": req.fiscal_month,
-            "protect_channels": list(req.protect_channels),
-            "protect_vip_tiers": list(req.protect_vip_tiers),
+            "protect_channels": eff_protect_channels,
+            "protect_vip_tiers": eff_protect_vip_tiers,
             "max_single_channel_cut_pct": req.max_single_channel_cut_pct,
             "k_min": req.k_min,
         }
@@ -2921,17 +2995,27 @@ def create_app(
     ) -> Any:
         store.get_workspace(ws_id)
         eff_role = (payload.actor_role or actor_role or "").strip() or "bu_analyst"
+        actor_bu_conflict = (
+            payload.actor_bu is not None
+            and actor_bu is not None
+            and payload.actor_bu != actor_bu
+        )
         if payload.actor_bu is not None:
             eff_bu: BuId = payload.actor_bu
         elif actor_bu is not None:
             eff_bu = actor_bu
-        elif eff_role in ("super_admin", "federation_mediator"):
-            eff_bu = "federation_mediator"
         else:
-            eff_bu = payload.side
+            # Fail closed: never infer eff_bu = payload.side when actor_bu is omitted.
+            eff_bu = "federation_mediator"
 
+        # Strict Dual-BU separation: EVERY role (including super_admin) must satisfy eff_bu == payload.side,
+        # and super_admin can NEVER proxy-sign either BU side so a single identity cannot bind both sides.
         is_super_admin = eff_role == "super_admin"
-        authorized = is_super_admin or (eff_bu == payload.side)
+        authorized = (
+            not actor_bu_conflict
+            and not is_super_admin
+            and eff_bu == payload.side
+        )
         if not authorized:
             deny_receipt = store.append_policy_audit_receipt(
                 workspace_id=ws_id,
@@ -2944,37 +3028,42 @@ def create_app(
                 reason_code="decision_sign_bu_mismatch",
                 detail=(
                     f"权限网关拒绝签字：当前身份（{eff_bu}/{eff_role}）无权代表 {payload.side} 签收 "
-                    f"{payload.adjudication_id}（每个部门仅可签收本部门一侧）。"
+                    f"{payload.adjudication_id}（双部门会签禁止跨部门或超管代签，仅允许本部门独立身份签收本侧）。"
                 ),
             )
             policy._emit_receipt(deny_receipt)
             return _error_json(
                 403,
                 "decision_sign_bu_mismatch",
-                f"当前身份无权代表 {'财务部' if payload.side == 'fin_bu' else '电商部'} 签字，请切换至对应部门身份。",
+                (
+                    f"当前身份（{eff_bu}/{eff_role}）无权代表"
+                    f"{'财务部' if payload.side == 'fin_bu' else '电商部'}签字；"
+                    "双部门会签禁止单一身份或超管代签，请切换至对应部门身份后独立签收。"
+                ),
                 detail={"audit_receipt_id": deny_receipt.receipt_id},
             )
 
         side_zh = "财务部" if payload.side == "fin_bu" else "电商部"
-        signer_label = (
-            (payload.signer_name or "").strip()
-            or (f"陈明（超管代签·{side_zh}单侧）" if is_super_admin else f"{side_zh}负责人")
-        )
-        allow_receipt = store.append_policy_audit_receipt(
-            workspace_id=ws_id,
-            bu_id=payload.side,
-            actor_role=eff_role,
-            tool_name="decision_sign",
-            target_resource=f"decision:{payload.adjudication_id}:{payload.side}",
-            requested_tier="SHARED_CONTRACT",
-            decision="allow",
-            reason_code="decision_side_signed",
-            detail=(
-                f"{signer_label} 已完成 {payload.adjudication_id} 的【{side_zh}】单侧会签"
-                f"（方案 {payload.scenario_id or '当前推荐方案'}）。"
-            ),
-        )
-        policy._emit_receipt(allow_receipt)
+        signer_label = (payload.signer_name or "").strip() or f"{side_zh}负责人"
+        issued_receipts: list[PolicyAuditReceipt] = []
+
+        def _issue_sign_receipt(resolved_scenario: str) -> str:
+            rcpt = store.append_policy_audit_receipt(
+                workspace_id=ws_id,
+                bu_id=payload.side,
+                actor_role=eff_role,
+                tool_name="decision_sign",
+                target_resource=f"decision:{payload.adjudication_id}:{payload.side}",
+                requested_tier="SHARED_CONTRACT",
+                decision="allow",
+                reason_code="decision_side_signed",
+                detail=(
+                    f"{signer_label} 已完成 {payload.adjudication_id} 的【{side_zh}】单侧会签"
+                    f"（方案 {resolved_scenario}）。"
+                ),
+            )
+            issued_receipts.append(rcpt)
+            return rcpt.receipt_id
 
         adj = decision_store.sign_adjudication(
             ws_id,
@@ -2983,8 +3072,10 @@ def create_app(
             scenario_id=payload.scenario_id,
             signer_label=signer_label,
             comment_zh=payload.comment_zh,
-            receipt_id=allow_receipt.receipt_id,
+            receipt_factory=_issue_sign_receipt,
         )
+        allow_receipt = issued_receipts[-1]
+        policy._emit_receipt(allow_receipt)
         events.publish(
             workspace_id=ws_id,
             bu_id=payload.side,

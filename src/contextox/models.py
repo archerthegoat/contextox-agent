@@ -1865,8 +1865,8 @@ class DecisionSimulateRequest(BaseModel):
 
     target_cut_pct: float = Field(default=0.20, gt=0.0, le=0.60)
     fiscal_month: str = Field(default="2026-10", min_length=7, max_length=7)
-    protect_channels: list[str] = Field(default_factory=lambda: ["CH4"], max_length=4)
-    protect_vip_tiers: list[str] = Field(default_factory=lambda: ["V5", "V6"], max_length=6)
+    protect_channels: list[str] | None = Field(default=None, max_length=4)
+    protect_vip_tiers: list[str] | None = Field(default=None, max_length=6)
     max_single_channel_cut_pct: float = Field(default=0.45, gt=0.0, le=0.90)
     k_min: int = Field(default=10, ge=10, le=100_000)
 

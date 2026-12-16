@@ -1117,7 +1117,8 @@ class DecisionStateStore:
         scenario_id: ScenarioId | None,
         signer_label: str,
         comment_zh: str,
-        receipt_id: str,
+        receipt_id: str = "",
+        receipt_factory: Callable[[ScenarioId], str] | None = None,
     ) -> DecisionAdjudicationRecord:
         with self._lock:
             data = self._read_raw_locked(workspace_id)
@@ -1135,17 +1136,48 @@ class DecisionStateStore:
             adj = DecisionAdjudicationRecord.model_validate(data["adjudications"][target_idx])
             now = utc_now_rfc3339()
 
+            if adj.status == "BOUND_CONTRACT":
+                raise StoreConflictError(
+                    "decision_already_bound",
+                    (
+                        f"跨部门决策契约 {adj.contract_id or adj.adjudication_id} 已双边签生效（BOUND_CONTRACT），"
+                        "不可重复签字或单侧改绑方案；仅当漂移守卫触发熔断重开（REOPENED_DRIFT）后方可重新会签。"
+                    ),
+                )
+
             if scenario_id is not None and scenario_id != adj.selected_scenario_id:
-                other_signed = adj.ecom_signed if side == "fin_bu" else adj.fin_signed
-                if other_signed and adj.status != "BOUND_CONTRACT":
-                    raise StoreConflictError(
-                        "decision_scenario_mismatch",
-                        (
-                            f"对侧部门已就方案 `{adj.selected_scenario_id}` 签字，"
-                            f"无法直接签收不同方案 `{scenario_id}`，请先达成一致方案。"
-                        ),
+                # In any non-bound state, switching scenario_id clears the OTHER side's prior signature
+                # so both BUs MUST explicitly sign the exact same scenario_id before binding a contract.
+                clear_updates: dict[str, Any] = {
+                    "selected_scenario_id": scenario_id,
+                    "contract_id": None,
+                    "contract_bound_at": None,
+                }
+                if side == "fin_bu":
+                    clear_updates.update(
+                        {
+                            "ecom_signed": False,
+                            "ecom_signed_by": None,
+                            "ecom_signed_at": None,
+                            "ecom_comment_zh": "",
+                            "ecom_receipt_id": None,
+                        }
                     )
-                adj = adj.model_copy(update={"selected_scenario_id": scenario_id})
+                else:
+                    clear_updates.update(
+                        {
+                            "fin_signed": False,
+                            "fin_signed_by": None,
+                            "fin_signed_at": None,
+                            "fin_comment_zh": "",
+                            "fin_receipt_id": None,
+                        }
+                    )
+                adj = adj.model_copy(update=clear_updates)
+
+            resolved_receipt_id = receipt_id
+            if not resolved_receipt_id and receipt_factory is not None:
+                resolved_receipt_id = receipt_factory(adj.selected_scenario_id)
 
             updates: dict[str, Any] = {"updated_at": now}
             if side == "fin_bu":
@@ -1155,7 +1187,7 @@ class DecisionStateStore:
                         "fin_signed_by": signer_label,
                         "fin_signed_at": now,
                         "fin_comment_zh": comment_zh.strip(),
-                        "fin_receipt_id": receipt_id,
+                        "fin_receipt_id": resolved_receipt_id,
                     }
                 )
             else:
@@ -1165,7 +1197,7 @@ class DecisionStateStore:
                         "ecom_signed_by": signer_label,
                         "ecom_signed_at": now,
                         "ecom_comment_zh": comment_zh.strip(),
-                        "ecom_receipt_id": receipt_id,
+                        "ecom_receipt_id": resolved_receipt_id,
                     }
                 )
 
