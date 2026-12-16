@@ -132,7 +132,7 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
                 depts = {d["dept_id"]: d for d in ov["departments"]}
                 self.assertEqual(set(depts.keys()), {"federation_mediator", "fin_bu", "ecom_bu"})
                 self.assertEqual(depts["federation_mediator"]["slug"], "federation")
-                self.assertEqual(depts["federation_mediator"]["name_zh"], "跨部门总控")
+                self.assertEqual(depts["federation_mediator"]["name_zh"], "跨部门协同")
                 self.assertEqual(depts["federation_mediator"]["owner_name"], "林岚")
                 self.assertEqual(depts["federation_mediator"]["accent_color"], "#818CF8")
                 self.assertTrue(depts["federation_mediator"]["is_builtin"])

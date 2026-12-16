@@ -193,8 +193,27 @@ class DataSeedAndCleansingTests(unittest.TestCase):
             "vendor_rebate_cny",
             "cost_center_secret_code",
         }
+        # Verify all 12 Silver objects are materialized BASE TABLEs (never unmaterialized VIEWs)
         ro_con = duckdb.connect(str(self.db_path), read_only=True)
         try:
+            tbl_types = {
+                (str(r[0]), str(r[1])): str(r[2])
+                for r in ro_con.execute(
+                    """
+                    SELECT table_schema, table_name, table_type
+                    FROM information_schema.tables
+                    WHERE table_schema IN ('silver_ecom', 'silver_fin')
+                    """
+                ).fetchall()
+            }
+            for schema_name in ("silver_ecom", "silver_fin"):
+                for prim in expected_primitives:
+                    self.assertEqual(
+                        tbl_types.get((schema_name, prim)),
+                        "BASE TABLE",
+                        msg=f"{schema_name}.{prim} must be materialized as BASE TABLE",
+                    )
+
             all_silver_cols = {
                 str(r[0])
                 for r in ro_con.execute(
@@ -312,6 +331,25 @@ class DataSeedAndCleansingTests(unittest.TestCase):
             for tbl in self.manifest.tables
         }
         self.assertEqual(after_hashes, self.initial_hashes)
+
+        # Verify upgrading an older DuckDB containing legacy VIEWs replaces them cleanly with BASE TABLEs
+        with tempfile.TemporaryDirectory(prefix="contextox_legacy_view_") as legacy_tmp:
+            legacy_db = Path(legacy_tmp) / "legacy.duckdb"
+            wcon = duckdb.connect(str(legacy_db))
+            wcon.execute("CREATE SCHEMA silver_fin")
+            wcon.execute("CREATE VIEW silver_fin.entity AS SELECT 1 AS dummy")
+            wcon.close()
+            upgraded = compile_silver_views(self.data_dir, "fin_bu", fin_plan, legacy_db)
+            self.assertEqual(len(upgraded.created_views), 6)
+            check_con = duckdb.connect(str(legacy_db), read_only=True)
+            try:
+                t_type = check_con.execute(
+                    "SELECT table_type FROM information_schema.tables "
+                    "WHERE table_schema = 'silver_fin' AND table_name = 'entity'"
+                ).fetchone()[0]
+                self.assertEqual(str(t_type), "BASE TABLE")
+            finally:
+                check_con.close()
 
     def test_04_duckdb_local_adapter_isolation_redaction_and_readonly_guards(self) -> None:
         adapter = DuckDbLocalAdapter.from_manifest(workspace_id="ws-demo-1", data_dir=self.data_dir)

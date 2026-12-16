@@ -1392,6 +1392,158 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                 )
                 self.assertEqual(focus_by_tool["kb_propose_json_schema"]["step"], 4)
 
+    def test_08_uploaded_xlsx_json_fed_csv_registration_field_aliases_and_ro_duckdb_pool(self) -> None:
+        from contextox.cleansing import compile_silver_views, propose_cleansing_plan
+        from contextox.data_seed import seed_finance_ecom_v2
+        from contextox.models import KbSchemaField
+        from contextox.store import GovernanceStore, StoreConflictError
+
+        with tempfile.TemporaryDirectory(prefix="cantir_kb_alias_pool_") as td:
+            store = GovernanceStore(Path(td))
+            try:
+                ws = store.create_workspace(name="Upload & Alias Test")
+                ws_id = ws.workspace_id
+                ds_dir = store.workspace_dataset_dir(ws_id)
+                manifest = seed_finance_ecom_v2(ds_dir, seed=42)
+                store.register_seed_manifest(ws_id, ds_dir, manifest)
+
+                # 1. Uploaded .xlsx, .json, and federation_mediator .csv auto-register in source_tables + Graph + Lineage!
+                up_xlsx = store.save_uploaded_file(
+                    workspace_id=ws_id,
+                    filename="q4_targets.xlsx",
+                    raw_bytes=_make_minimal_xlsx_bytes(),
+                    bu_id="fin_bu",
+                    kind="xlsx",
+                    access_tier="SHARED_CONTRACT",
+                )
+                up_json = store.save_uploaded_file(
+                    workspace_id=ws_id,
+                    filename="channel_caps.json",
+                    raw_bytes=json.dumps(
+                        [{"channel_id": "CH1", "cap_wan": 300}, {"channel_id": "CH4", "cap_wan": 140}]
+                    ).encode("utf-8"),
+                    bu_id="ecom_bu",
+                    kind="json",
+                    access_tier="SHARED_CONTRACT",
+                )
+                up_fed_csv = store.save_uploaded_file(
+                    workspace_id=ws_id,
+                    filename="fed_shared_budget.csv",
+                    raw_bytes=b"channel_id,limit_wan\nCH1,280\nCH2,220\nCH3,210\n",
+                    bu_id="federation_mediator",
+                    kind="csv",
+                    access_tier="SHARED_CONTRACT",
+                )
+                src_by_name = {s["table_name"]: s for s in store.list_source_tables_raw(ws_id)}
+                for rec, expected_rows in ((up_xlsx, 2), (up_json, 2), (up_fed_csv, 3)):
+                    self.assertIn(rec.table_name, src_by_name)
+                    self.assertEqual(src_by_name[rec.table_name]["row_count"], expected_rows)
+
+                # Annotated /sources & Knowledge Graph include all 3 uploaded tables with accurate row_count!
+                annotated = {s.table_name: s for s in store.annotate_sources_for_bu(ws_id, "federation_mediator")}
+                self.assertIn(up_xlsx.table_name, annotated)
+                self.assertIn(up_json.table_name, annotated)
+                self.assertIn(up_fed_csv.table_name, annotated)
+                self.assertEqual(annotated[up_fed_csv.table_name].row_count, 3)
+
+                graph = store.build_kb_graph(ws_id, actor_bu="federation_mediator")
+                graph_node_ids = {n.id for n in graph.nodes}
+                self.assertIn(f"table:{up_xlsx.table_name}", graph_node_ids)
+                self.assertIn(f"table:{up_json.table_name}", graph_node_ids)
+                self.assertIn(f"table:{up_fed_csv.table_name}", graph_node_ids)
+
+                # 2. Publishing custom draft with ALL incompatible field-key aliases preserves EVERY column (zero dropped)!
+                alias_fields = [
+                    KbSchemaField(key="channel_id", label_zh="渠道编码", json_type="string", source_mapping="m", formula_zh="f", access_tier="SHARED_CONTRACT", selected=True),
+                    KbSchemaField(key="fiscal_month", label_zh="月份", json_type="string", source_mapping="m", formula_zh="f", access_tier="SHARED_CONTRACT", selected=True),
+                    KbSchemaField(key="ecom_gmv_wan", label_zh="电商GMV", json_type="number", source_mapping="m", formula_zh="f", access_tier="BOUNDARY_AGGREGATE", selected=True),
+                    KbSchemaField(key="ecom_valid_sales_wan", label_zh="有效成交", json_type="number", source_mapping="m", formula_zh="f", access_tier="BOUNDARY_AGGREGATE", selected=True),
+                    KbSchemaField(key="total_returns_t21_wan", label_zh="T+21退货", json_type="number", source_mapping="m", formula_zh="f", access_tier="BOUNDARY_AGGREGATE", selected=True),
+                    KbSchemaField(key="fin_net_recognized_rev_wan", label_zh="财务净确收", json_type="number", source_mapping="m", formula_zh="f", access_tier="BOUNDARY_AGGREGATE", selected=True),
+                    KbSchemaField(key="direct_ad_spend_wan", label_zh="直投广告", json_type="number", source_mapping="m", formula_zh="f", access_tier="BOUNDARY_AGGREGATE", selected=True),
+                    KbSchemaField(key="fin_total_accrued_mktg_wan", label_zh="权责营销总计", json_type="number", source_mapping="m", formula_zh="f", access_tier="BOUNDARY_AGGREGATE", selected=True),
+                    KbSchemaField(key="accrued_mktg_wan", label_zh="权责营销别名", json_type="number", source_mapping="m", formula_zh="f", access_tier="BOUNDARY_AGGREGATE", selected=True),
+                    KbSchemaField(key="net_roi_ratio", label_zh="净口径ROI", json_type="number", source_mapping="m", formula_zh="f", access_tier="SHARED_CONTRACT", selected=True),
+                    KbSchemaField(key="cm2_margin_wan", label_zh="二级毛利CM2", json_type="number", source_mapping="m", formula_zh="f", access_tier="BOUNDARY_AGGREGATE", selected=True),
+                ]
+                draft = store.update_kb_schema_draft(
+                    workspace_id=ws_id,
+                    entity_name_zh="自定义全口径经营分析模型",
+                    fields=alias_fields,
+                )
+                draft = store.push_kb_schema_for_review(
+                    workspace_id=ws_id, schema_sha256=draft.schema_sha256, note="alias check"
+                )
+                store.super_admin_quick_confirm_kb(
+                    workspace_id=ws_id,
+                    version=draft.version,
+                    schema_sha256=draft.schema_sha256,
+                    approver_name="陈明",
+                )
+                merged = store.final_approve_kb_merge(
+                    workspace_id=ws_id,
+                    actor_role="kb_admin",
+                    approver_name="陈明",
+                    version=draft.version,
+                    schema_sha256=draft.schema_sha256,
+                )
+                expected_keys = {f.key for f in alias_fields}
+
+                # Check BEFORE Silver compile (fast explicit-CSV fallback path)
+                _, cols_pre, rows_pre, _, _ = store.build_kb_entry_view_data(
+                    ws_id, merged.entry.entry_id, actor_bu="federation_mediator", limit=20
+                )
+                self.assertEqual({c.key for c in cols_pre}, expected_keys)
+                oct_pre = [r for r in rows_pre if r["fiscal_month"] == "2026-10"]
+                self.assertEqual(len(oct_pre), 4)
+                self.assertAlmostEqual(sum(r["ecom_gmv_wan"] for r in oct_pre), 3200.0, delta=0.05)
+                self.assertAlmostEqual(sum(r["fin_net_recognized_rev_wan"] for r in oct_pre), 2190.0, delta=0.05)
+                self.assertAlmostEqual(sum(r["direct_ad_spend_wan"] for r in oct_pre), 1000.0, delta=0.05)
+                self.assertAlmostEqual(sum(r["fin_total_accrued_mktg_wan"] for r in oct_pre), 1140.0, delta=0.05)
+                self.assertAlmostEqual(sum(r["accrued_mktg_wan"] for r in oct_pre), 1140.0, delta=0.05)
+
+                # 3. Compile Silver views, verify pooled RO DuckDB conn, revision fail-closed, & post-Silver alias match!
+                db_path = store.get_analytics_db_path(ws_id)
+                for bu in ("ecom_bu", "fin_bu"):
+                    spec = propose_cleansing_plan(ds_dir, bu)
+                    rec = store.save_cleansing_plan(ws_id, spec)
+                    store.mark_cleansing_plan_compiled(
+                        workspace_id=ws_id,
+                        plan_id=rec.plan_id,
+                        bu_id=bu,
+                        plan_sha256=rec.plan_sha256,
+                        approved_by="test",
+                        expected_version=rec.version,
+                        compile_fn=lambda s, _b=bu: compile_silver_views(ds_dir, _b, s, db_path),
+                    )
+
+                with self.assertRaises(StoreConflictError):
+                    store.get_ro_duckdb_conn(ws_id, expected_revision="bogus_stale_revision")
+
+                ro_cur = store.get_ro_duckdb_conn(ws_id)
+                try:
+                    cnt = int(ro_cur.execute("SELECT COUNT(*) FROM silver_ecom.ledger_entry").fetchone()[0])
+                    self.assertGreater(cnt, 0)
+                finally:
+                    ro_cur.close()
+
+                # Re-compiling directly while RO pool is warm MUST succeed cleanly via pre-compile invalidation hook!
+                fin_spec = propose_cleansing_plan(ds_dir, "fin_bu")
+                compile_silver_views(ds_dir, "fin_bu", fin_spec, db_path)
+
+                _, cols_post, rows_post, _, _ = store.build_kb_entry_view_data(
+                    ws_id, merged.entry.entry_id, actor_bu="federation_mediator", limit=20
+                )
+                self.assertEqual({c.key for c in cols_post}, expected_keys)
+                oct_post = [r for r in rows_post if r["fiscal_month"] == "2026-10"]
+                self.assertEqual(len(oct_post), 4)
+                self.assertAlmostEqual(sum(r["ecom_gmv_wan"] for r in oct_post), 3200.0, delta=0.05)
+                self.assertAlmostEqual(sum(r["fin_net_recognized_rev_wan"] for r in oct_post), 2190.0, delta=0.05)
+                self.assertAlmostEqual(sum(r["fin_total_accrued_mktg_wan"] for r in oct_post), 1140.0, delta=0.05)
+                self.assertAlmostEqual(sum(r["cm2_margin_wan"] for r in oct_post), 95.0, delta=0.05)
+            finally:
+                store.close()
+
 
 if __name__ == "__main__":
     unittest.main()

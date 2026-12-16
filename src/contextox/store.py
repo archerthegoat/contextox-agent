@@ -24,8 +24,9 @@ import secrets
 import sqlite3
 import struct
 import threading
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, get_args
 from uuid import uuid4
+import weakref
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -38,6 +39,9 @@ from contextox.cleansing import (
     CompiledSilverResult,
     CrossBuDeConflictReport,
     DualBuAdjudicationProposal,
+    build_csv_read_expr,
+    register_pre_compile_hook,
+    unregister_pre_compile_hook,
 )
 from contextox.data_seed import SeedManifest
 from contextox.models import (
@@ -144,6 +148,10 @@ class StoreValidationError(StoreError):
     """Raised on malformed scope identifiers or invariant violations."""
 
 
+class StorePermissionError(StoreError):
+    """Raised when PEP denies access to a scoped object (HTTP 403)."""
+
+
 class WorkspaceStoreBusyError(StoreError):
     """Compatibility exception raised when credentials cannot mutate during active runs."""
 
@@ -163,6 +171,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
     manifest_sha256 TEXT,
     total_rows INTEGER NOT NULL DEFAULT 0,
     table_count INTEGER NOT NULL DEFAULT 0,
+    revision INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -644,6 +653,37 @@ CREATE INDEX IF NOT EXISTS idx_kb_saved_views_ws_entry
 """
 
 
+def _cleanup_store_resources(
+    hook_cb: Callable[[Path], None],
+    ro_conns: list[sqlite3.Connection],
+    ro_duckdb_pool: dict[str, tuple[tuple[int, int, str], duckdb.DuckDBPyConnection]],
+    mem_duckdb_holder: list[duckdb.DuckDBPyConnection | None],
+) -> None:
+    """Weakref finalizer closing any lingering RO SQLite/DuckDB connections on GC."""
+    try:
+        unregister_pre_compile_hook(hook_cb)
+    except Exception:
+        pass
+    for _, dcon in list(ro_duckdb_pool.values()):
+        try:
+            dcon.close()
+        except Exception:
+            pass
+    ro_duckdb_pool.clear()
+    try:
+        if mem_duckdb_holder and mem_duckdb_holder[0] is not None:
+            mem_duckdb_holder[0].close()
+            mem_duckdb_holder[0] = None
+    except Exception:
+        pass
+    for scon in list(ro_conns):
+        try:
+            scon.close()
+        except Exception:
+            pass
+    ro_conns.clear()
+
+
 def _validate_id(value: str, label: str = "id") -> str:
     if not isinstance(value, str) or not _SAFE_ID_RE.fullmatch(value):
         raise StoreValidationError(f"invalid_{label}", f"Invalid {label}: {value!r}")
@@ -675,7 +715,34 @@ class GovernanceStore:
         self.db_path = self.data_dir / "cantir_v2.db"
         self._lock = threading.RLock()
         self._receipt_hmac_key = receipt_hmac_key or secrets.token_bytes(32)
+        self._ro_local = threading.local()
+        self._ro_conns_lock = threading.Lock()
+        self._ro_conns: list[sqlite3.Connection] = []
+        self._bootstrapped_ws: dict[str, bool] = {}
+        self._duckdb_lock = threading.RLock()
+        self._ro_duckdb_pool: dict[str, tuple[tuple[int, int, str], duckdb.DuckDBPyConnection]] = {}
+        self._mem_duckdb_holder: list[duckdb.DuckDBPyConnection | None] = [None]
+        self._silver_preview_count_cache: dict[tuple[str, str, str], int] = {}
+        self._silver_view_cache: dict[tuple[str, str, str], list[tuple[Any, ...]]] = {}
+        self._raw_view_cache: dict[tuple[str, str], list[tuple[Any, ...]]] = {}
         self._init_schema()
+        store_ref = weakref.ref(self)
+
+        def _pre_compile_hook(resolved_db: Path) -> None:
+            inst = store_ref()
+            if inst is not None:
+                inst._on_pre_compile_duckdb(resolved_db)
+
+        self._pre_compile_hook_cb = _pre_compile_hook
+        register_pre_compile_hook(self._pre_compile_hook_cb)
+        self._finalizer = weakref.finalize(
+            self,
+            _cleanup_store_resources,
+            self._pre_compile_hook_cb,
+            self._ro_conns,
+            self._ro_duckdb_pool,
+            self._mem_duckdb_holder,
+        )
 
     def _connect(self) -> sqlite3.Connection:
         con = sqlite3.connect(str(self.db_path), timeout=10.0, isolation_level=None)
@@ -685,6 +752,244 @@ class GovernanceStore:
         con.execute("PRAGMA foreign_keys = ON")
         con.execute("PRAGMA busy_timeout = 5000")
         return con
+
+    def _ro_connect(self) -> sqlite3.Connection:
+        """Return a persistent thread-local read-only SQLite connection (`PRAGMA query_only=ON`)."""
+        con: sqlite3.Connection | None = getattr(self._ro_local, "con", None)
+        if con is not None:
+            return con
+        con = sqlite3.connect(str(self.db_path), timeout=10.0, isolation_level=None)
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA query_only = ON")
+        con.execute("PRAGMA busy_timeout = 5000")
+        self._ro_local.con = con
+        with self._ro_conns_lock:
+            self._ro_conns.append(con)
+        return con
+
+    def _bump_workspace_revision_in_tx(
+        self,
+        con: sqlite3.Connection,
+        ws_id: str,
+        now: str | None = None,
+    ) -> None:
+        ts = now or utc_now_rfc3339()
+        con.execute(
+            "UPDATE workspaces SET revision = COALESCE(revision, 1) + 1, updated_at = ? WHERE workspace_id = ?",
+            (ts, ws_id),
+        )
+
+    def get_workspace_revision(self, workspace_id: str) -> int:
+        """Return monotonic workspace mutation counter for ETag / 304 caching (pure RO SELECT)."""
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        con = self._ro_connect()
+        row = con.execute(
+            "SELECT revision FROM workspaces WHERE workspace_id = ?",
+            (ws_id,),
+        ).fetchone()
+        if row is None:
+            raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
+        return int(row["revision"] or 1)
+
+    def _on_pre_compile_duckdb(self, resolved_db: Path) -> None:
+        """Close any pooled RO DuckDB connection targeting `resolved_db` before RW compile opens it."""
+        with self._duckdb_lock:
+            to_evict = [
+                ws_id
+                for ws_id in list(self._ro_duckdb_pool.keys())
+                if self.workspace_analytics_db(ws_id) == resolved_db
+            ]
+            for ws_id in to_evict:
+                _, dcon = self._ro_duckdb_pool.pop(ws_id)
+                try:
+                    dcon.close()
+                except Exception:
+                    pass
+                for key in [k for k in self._silver_preview_count_cache if k[0] == ws_id]:
+                    self._silver_preview_count_cache.pop(key, None)
+                for key in [k for k in self._silver_view_cache if k[0] == ws_id]:
+                    self._silver_view_cache.pop(key, None)
+
+    def invalidate_ro_duckdb_conn(self, workspace_id: str) -> None:
+        """Explicitly close & evict any cached RO DuckDB connection for `workspace_id`."""
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        with self._duckdb_lock:
+            entry = self._ro_duckdb_pool.pop(ws_id, None)
+            if entry is not None:
+                try:
+                    entry[1].close()
+                except Exception:
+                    pass
+            for key in [k for k in self._silver_preview_count_cache if k[0] == ws_id]:
+                self._silver_preview_count_cache.pop(key, None)
+            for key in [k for k in self._silver_view_cache if k[0] == ws_id]:
+                self._silver_view_cache.pop(key, None)
+
+    def _get_memory_duckdb_cursor(self) -> duckdb.DuckDBPyConnection:
+        """Return a fresh cursor on a reusable `:memory:` DuckDB instance (avoids 11ms per-call init)."""
+        with self._duckdb_lock:
+            if self._mem_duckdb_holder[0] is None:
+                mcon = duckdb.connect(":memory:")
+                mcon.execute("SET threads = 1")
+                self._mem_duckdb_holder[0] = mcon
+            return self._mem_duckdb_holder[0].cursor()
+
+    def get_analytics_db_path(self, workspace_id: str) -> Path:
+        """Return workspace-scoped analytics DuckDB path (`analytics/<ws_id>.duckdb`)."""
+        return self.workspace_analytics_db(workspace_id)
+
+    def get_silver_compile_revision(self, workspace_id: str) -> str:
+        """Return deterministic compile revision token for `silver_ecom` + `silver_fin`."""
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        con = self._ro_connect()
+        rows = con.execute(
+            """
+            SELECT bu_id, silver_compiled, silver_plan_sha256, silver_compiled_at
+            FROM business_units
+            WHERE workspace_id = ? AND bu_id IN ('ecom_bu', 'fin_bu')
+            ORDER BY bu_id ASC
+            """,
+            (ws_id,),
+        ).fetchall()
+        if not rows:
+            return "uncompiled"
+        parts = [
+            f"{r['bu_id']}:{int(bool(r['silver_compiled']))}:{r['silver_plan_sha256'] or ''}:{r['silver_compiled_at'] or ''}"
+            for r in rows
+        ]
+        return "|".join(parts)
+
+    def get_ro_duckdb_conn(
+        self,
+        workspace_id: str,
+        *,
+        expected_revision: str | None = None,
+    ) -> duckdb.DuckDBPyConnection:
+        """Return a thread-safe cursor on a pooled read-only DuckDB connection to `analytics/<ws>.duckdb`.
+
+        Fails closed if the DuckDB file is missing or `expected_revision` mismatches current compile state.
+        Callers should close the returned cursor in a `finally:` block; closing a cursor leaves the
+        underlying pooled read-only DuckDB database handle warm and open until invalidated or closed.
+        """
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        db_path = self.workspace_analytics_db(ws_id)
+        if not db_path.is_file():
+            raise StoreConflictError(
+                "silver_views_not_compiled",
+                "清洗标准视图尚未编译，请先执行物理清洗并编译只读视图。",
+            )
+        silver_rev = self.get_silver_compile_revision(ws_id)
+        if expected_revision is not None and expected_revision != silver_rev:
+            raise StoreConflictError(
+                "silver_revision_mismatch",
+                f"清洗视图版本已变更或未知（expected={expected_revision!r}, actual={silver_rev!r}）。",
+            )
+        with self._duckdb_lock:
+            st = db_path.stat()
+            fingerprint = (int(st.st_mtime_ns), int(st.st_size), silver_rev)
+            cached = self._ro_duckdb_pool.get(ws_id)
+            if cached is not None and cached[0] == fingerprint:
+                return cached[1].cursor()
+            if cached is not None:
+                try:
+                    cached[1].close()
+                except Exception:
+                    pass
+                self._ro_duckdb_pool.pop(ws_id, None)
+                for key in [k for k in self._silver_preview_count_cache if k[0] == ws_id]:
+                    self._silver_preview_count_cache.pop(key, None)
+            base_con = duckdb.connect(str(db_path), read_only=True)
+            base_con.execute("SET threads = 1")
+            self._ro_duckdb_pool[ws_id] = (fingerprint, base_con)
+            return base_con.cursor()
+
+    def _ensure_workspace_bootstrapped(self, ws_id: str, *, seeded: bool) -> None:
+        """Guarantee baseline rows exist for `ws_id` with ZERO SQLite write locks on steady-state reads."""
+        if self._bootstrapped_ws.get(ws_id) == seeded:
+            return
+        con = self._ro_connect()
+        dept_cnt = int(
+            con.execute(
+                "SELECT COUNT(*) FROM org_departments WHERE workspace_id = ? AND is_builtin = 1",
+                (ws_id,),
+            ).fetchone()[0]
+        )
+        persona_cnt = int(
+            con.execute(
+                "SELECT COUNT(*) FROM org_personas WHERE workspace_id = ? AND is_builtin = 1",
+                (ws_id,),
+            ).fetchone()[0]
+        )
+        draft_exists = (
+            con.execute(
+                "SELECT 1 FROM kb_schema_drafts WHERE workspace_id = ? LIMIT 1",
+                (ws_id,),
+            ).fetchone()
+            is not None
+        )
+        asset_cnt = int(
+            con.execute(
+                "SELECT COUNT(*) FROM kb_assets WHERE workspace_id = ? AND lifecycle = 'active_kb'",
+                (ws_id,),
+            ).fetchone()[0]
+        )
+        needs_write = (dept_cnt < 3) or (persona_cnt < 4) or (not draft_exists) or (asset_cnt < 6)
+        if not needs_write and seeded:
+            canvas_exists = (
+                con.execute(
+                    "SELECT 1 FROM kb_workspace_canvas WHERE workspace_id = ? LIMIT 1",
+                    (ws_id,),
+                ).fetchone()
+                is not None
+            )
+            entry_cnt = int(
+                con.execute(
+                    "SELECT COUNT(*) FROM knowledge_base_entries WHERE workspace_id = ?",
+                    (ws_id,),
+                ).fetchone()[0]
+            )
+            active_entry_cnt = int(
+                con.execute(
+                    "SELECT COUNT(*) FROM knowledge_base_entries WHERE workspace_id = ? AND status = 'active'",
+                    (ws_id,),
+                ).fetchone()[0]
+            )
+            fts_cnt = int(
+                con.execute(
+                    "SELECT COUNT(*) FROM kb_assets_fts WHERE workspace_id = ?",
+                    (ws_id,),
+                ).fetchone()[0]
+            )
+            if (not canvas_exists) or (entry_cnt < 2) or (fts_cnt != asset_cnt + active_entry_cnt):
+                needs_write = True
+        elif not needs_write:
+            active_entry_cnt = int(
+                con.execute(
+                    "SELECT COUNT(*) FROM knowledge_base_entries WHERE workspace_id = ? AND status = 'active'",
+                    (ws_id,),
+                ).fetchone()[0]
+            )
+            fts_cnt = int(
+                con.execute(
+                    "SELECT COUNT(*) FROM kb_assets_fts WHERE workspace_id = ?",
+                    (ws_id,),
+                ).fetchone()[0]
+            )
+            if fts_cnt != asset_cnt + active_entry_cnt:
+                needs_write = True
+
+        if needs_write:
+            with self._tx(immediate=True) as wcon:
+                self._ensure_org_baseline_in_tx(wcon, ws_id)
+                self._ensure_draft_row_in_tx(wcon, ws_id)
+                self._ensure_baseline_kb_assets_in_tx(wcon, ws_id)
+                if seeded:
+                    self._ensure_seeded_canvas_in_tx(wcon, ws_id)
+                    self._ensure_baseline_kb_entries_in_tx(wcon, ws_id)
+                else:
+                    self._ensure_single_active_kb_versions_in_tx(wcon, ws_id)
+                self._ensure_fts_index_synced_in_tx(wcon, ws_id)
+        self._bootstrapped_ws[ws_id] = seeded
 
     @contextmanager
     def _tx(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
@@ -709,6 +1014,14 @@ class GovernanceStore:
             try:
                 con.executescript(_SCHEMA_SQL)
                 # Backward-compatible SQLite column migrations for pre-existing DB files
+                ws_cols = {
+                    str(r["name"])
+                    for r in con.execute("PRAGMA table_info(workspaces)").fetchall()
+                }
+                if "revision" not in ws_cols:
+                    con.execute(
+                        "ALTER TABLE workspaces ADD COLUMN revision INTEGER NOT NULL DEFAULT 1"
+                    )
                 kb_cols = {
                     str(r["name"])
                     for r in con.execute("PRAGMA table_info(knowledge_base_entries)").fetchall()
@@ -776,7 +1089,43 @@ class GovernanceStore:
                 con.close()
 
     def close(self) -> None:
-        """No persistent connections held open; exists for clean lifecycle parity."""
+        """Close pooled read-only SQLite and DuckDB connections cleanly."""
+        hook = getattr(self, "_pre_compile_hook_cb", None)
+        if hook is not None:
+            unregister_pre_compile_hook(hook)
+        with self._duckdb_lock:
+            for _, dcon in self._ro_duckdb_pool.values():
+                try:
+                    dcon.close()
+                except Exception:
+                    pass
+            self._ro_duckdb_pool.clear()
+            self._silver_preview_count_cache.clear()
+            self._silver_view_cache.clear()
+            self._raw_view_cache.clear()
+            if self._mem_duckdb_holder[0] is not None:
+                try:
+                    self._mem_duckdb_holder[0].close()
+                except Exception:
+                    pass
+                self._mem_duckdb_holder[0] = None
+        with self._ro_conns_lock:
+            for scon in self._ro_conns:
+                try:
+                    scon.close()
+                except Exception:
+                    pass
+            self._ro_conns.clear()
+        self._ro_local = threading.local()
+        fin = getattr(self, "_finalizer", None)
+        if fin is not None and fin.alive:
+            fin.detach()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
 
     # -----------------------------------------------------------------------
     # Path Helpers (strictly bounded under data_dir)
@@ -810,26 +1159,22 @@ class GovernanceStore:
     # -----------------------------------------------------------------------
 
     def get_model_settings_raw(self) -> dict[str, Any]:
-        with self._lock:
-            con = self._connect()
-            try:
-                row = con.execute(
-                    """
-                    SELECT provider, model, base_url, default_execution_mode, updated_at
-                    FROM local_model_settings
-                    WHERE singleton_id = 1
-                    """
-                ).fetchone()
-                if row is None:
-                    return {
-                        "provider": "deepseek-official",
-                        "model": "deepseek-chat",
-                        "base_url": None,
-                        "default_execution_mode": "deterministic_local",
-                    }
-                return dict(row)
-            finally:
-                con.close()
+        con = self._ro_connect()
+        row = con.execute(
+            """
+            SELECT provider, model, base_url, default_execution_mode, updated_at
+            FROM local_model_settings
+            WHERE singleton_id = 1
+            """
+        ).fetchone()
+        if row is None:
+            return {
+                "provider": "deepseek-official",
+                "model": "deepseek-chat",
+                "base_url": None,
+                "default_execution_mode": "deterministic_local",
+            }
+        return dict(row)
 
     def update_model_settings_raw(
         self,
@@ -951,32 +1296,29 @@ class GovernanceStore:
                     ),
                 )
             self._ensure_org_baseline_in_tx(con, ws_id)
+            self._ensure_draft_row_in_tx(con, ws_id)
+            self._ensure_baseline_kb_assets_in_tx(con, ws_id)
+            self._ensure_fts_index_synced_in_tx(con, ws_id)
             row = con.execute("SELECT * FROM workspaces WHERE workspace_id = ?", (ws_id,)).fetchone()
             assert row is not None
-            return self._hydrate_workspace(con, row)
+            ws = self._hydrate_workspace(con, row)
+        self._bootstrapped_ws[ws_id] = False
+        return ws
 
     def list_workspaces(self) -> list[Workspace]:
-        with self._lock:
-            con = self._connect()
-            try:
-                rows = con.execute(
-                    "SELECT * FROM workspaces ORDER BY created_at DESC, workspace_id ASC"
-                ).fetchall()
-                return [self._hydrate_workspace(con, r) for r in rows]
-            finally:
-                con.close()
+        con = self._ro_connect()
+        rows = con.execute(
+            "SELECT * FROM workspaces ORDER BY created_at DESC, workspace_id ASC"
+        ).fetchall()
+        return [self._hydrate_workspace(con, r) for r in rows]
 
     def get_workspace(self, workspace_id: str) -> Workspace:
         ws_id = _validate_id(workspace_id, "workspace_id")
-        with self._lock:
-            con = self._connect()
-            try:
-                row = con.execute("SELECT * FROM workspaces WHERE workspace_id = ?", (ws_id,)).fetchone()
-                if row is None:
-                    raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
-                return self._hydrate_workspace(con, row)
-            finally:
-                con.close()
+        con = self._ro_connect()
+        row = con.execute("SELECT * FROM workspaces WHERE workspace_id = ?", (ws_id,)).fetchone()
+        if row is None:
+            raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
+        return self._hydrate_workspace(con, row)
 
     def register_seed_manifest(
         self,
@@ -1001,6 +1343,7 @@ class GovernanceStore:
                     manifest_sha256 = ?,
                     total_rows = ?,
                     table_count = ?,
+                    revision = COALESCE(revision, 1) + 1,
                     updated_at = ?
                 WHERE workspace_id = ?
                 """,
@@ -1051,7 +1394,9 @@ class GovernanceStore:
             self._ensure_fts_index_synced_in_tx(con, ws_id)
             row = con.execute("SELECT * FROM workspaces WHERE workspace_id = ?", (ws_id,)).fetchone()
             assert row is not None
-            return self._hydrate_workspace(con, row)
+            ws = self._hydrate_workspace(con, row)
+        self._bootstrapped_ws[ws_id] = True
+        return ws
 
     # -----------------------------------------------------------------------
     # Source Tables & BU Access Annotation
@@ -1059,85 +1404,79 @@ class GovernanceStore:
 
     def list_source_tables_raw(self, workspace_id: str) -> list[dict[str, Any]]:
         ws_id = _validate_id(workspace_id, "workspace_id")
-        with self._lock:
-            con = self._connect()
-            try:
-                ws = con.execute("SELECT workspace_id FROM workspaces WHERE workspace_id = ?", (ws_id,)).fetchone()
-                if ws is None:
-                    raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
-                rows = con.execute(
-                    """
-                    SELECT s.*, b.silver_compiled
-                    FROM source_tables s
-                    LEFT JOIN business_units b
-                      ON b.workspace_id = s.workspace_id AND b.bu_id = s.bu_id
-                    WHERE s.workspace_id = ?
-                    ORDER BY s.bu_id ASC, s.table_name ASC
-                    """,
-                    (ws_id,),
-                ).fetchall()
-                result: list[dict[str, Any]] = []
-                for r in rows:
-                    item = dict(r)
-                    item["pii_columns"] = json.loads(item.pop("pii_columns_json", "[]"))
-                    item["silver_compiled"] = bool(item.get("silver_compiled", 0))
-                    result.append(item)
-                return result
-            finally:
-                con.close()
+        con = self._ro_connect()
+        ws = con.execute("SELECT workspace_id FROM workspaces WHERE workspace_id = ?", (ws_id,)).fetchone()
+        if ws is None:
+            raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
+        rows = con.execute(
+            """
+            SELECT s.*, b.silver_compiled
+            FROM source_tables s
+            LEFT JOIN business_units b
+              ON b.workspace_id = s.workspace_id AND b.bu_id = s.bu_id
+            WHERE s.workspace_id = ?
+            ORDER BY s.bu_id ASC, s.table_name ASC
+            """,
+            (ws_id,),
+        ).fetchall()
+        result: list[dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            item["pii_columns"] = json.loads(item.pop("pii_columns_json", "[]"))
+            item["silver_compiled"] = bool(item.get("silver_compiled", 0))
+            result.append(item)
+        return result
 
     def get_source_table(self, workspace_id: str, table_name: str) -> dict[str, Any] | None:
         ws_id = _validate_id(workspace_id, "workspace_id")
-        with self._lock:
-            con = self._connect()
-            try:
-                row = con.execute(
-                    """
-                    SELECT s.*, b.silver_compiled
-                    FROM source_tables s
-                    LEFT JOIN business_units b
-                      ON b.workspace_id = s.workspace_id AND b.bu_id = s.bu_id
-                    WHERE s.workspace_id = ? AND s.table_name = ?
-                    """,
-                    (ws_id, table_name),
-                ).fetchone()
-                if row is not None:
-                    item = dict(row)
-                    item["pii_columns"] = json.loads(item.pop("pii_columns_json", "[]"))
-                    item["silver_compiled"] = bool(item.get("silver_compiled", 0))
-                    return item
+        con = self._ro_connect()
+        row = con.execute(
+            """
+            SELECT s.*, b.silver_compiled
+            FROM source_tables s
+            LEFT JOIN business_units b
+              ON b.workspace_id = s.workspace_id AND b.bu_id = s.bu_id
+            WHERE s.workspace_id = ? AND s.table_name = ?
+            """,
+            (ws_id, table_name),
+        ).fetchone()
+        if row is not None:
+            item = dict(row)
+            item["pii_columns"] = json.loads(item.pop("pii_columns_json", "[]"))
+            item["silver_compiled"] = bool(item.get("silver_compiled", 0))
+            if str(item.get("source_id", "")).startswith("upl_"):
+                item["is_upload"] = True
+            return item
 
-                # Fallback: check workspace-scoped uploaded knowledge files so PolicyEngine
-                # resolves their access_tier & owner_bu authoritatively without bypassing PEP.
-                upl = con.execute(
-                    """
-                    SELECT * FROM uploaded_files
-                    WHERE workspace_id = ? AND (table_name = ? OR upload_id = ? OR filename = ?)
-                    LIMIT 1
-                    """,
-                    (ws_id, table_name, table_name, table_name),
-                ).fetchone()
-                if upl is None:
-                    return None
-                return {
-                    "source_id": f"upl_{upl['upload_id']}",
-                    "workspace_id": upl["workspace_id"],
-                    "bu_id": upl["bu_id"] if upl["bu_id"] in ("fin_bu", "ecom_bu") else None,
-                    "table_name": upl["table_name"],
-                    "relative_path": upl["relative_path"],
-                    "format": upl["kind"],
-                    "access_tier": upl["access_tier"],
-                    "post_silver_tier": upl["access_tier"],
-                    "row_count": int(upl["row_count"]),
-                    "byte_size": int(upl["byte_size"]),
-                    "sha256": upl["sha256"],
-                    "pii_columns": [],
-                    "description": upl["description"],
-                    "silver_compiled": False,
-                    "is_upload": True,
-                }
-            finally:
-                con.close()
+        # Fallback: check workspace-scoped uploaded knowledge files so PolicyEngine
+        # resolves their access_tier & owner_bu authoritatively without bypassing PEP.
+        upl = con.execute(
+            """
+            SELECT * FROM uploaded_files
+            WHERE workspace_id = ? AND (table_name = ? OR upload_id = ? OR filename = ?)
+            LIMIT 1
+            """,
+            (ws_id, table_name, table_name, table_name),
+        ).fetchone()
+        if upl is None:
+            return None
+        return {
+            "source_id": f"upl_{upl['upload_id']}",
+            "workspace_id": upl["workspace_id"],
+            "bu_id": upl["bu_id"] if upl["bu_id"] in ("fin_bu", "ecom_bu") else None,
+            "table_name": upl["table_name"],
+            "relative_path": upl["relative_path"],
+            "format": upl["kind"],
+            "access_tier": upl["access_tier"],
+            "post_silver_tier": upl["access_tier"],
+            "row_count": int(upl["row_count"]),
+            "byte_size": int(upl["byte_size"]),
+            "sha256": upl["sha256"],
+            "pii_columns": [],
+            "description": upl["description"],
+            "silver_compiled": False,
+            "is_upload": True,
+        }
 
     def annotate_sources_for_bu(
         self,
@@ -1152,9 +1491,14 @@ class GovernanceStore:
         grants = active_grant_resources or set()
         org_grants = active_org_grant_resources or set()
         is_super_admin = actor_role == "super_admin"
+        allowed_ds_bus = set(get_args(DataSourceRecord.model_fields["bu_id"].annotation))
+        allowed_ds_fmts = set(get_args(DataSourceRecord.model_fields["format"].annotation))
         records: list[DataSourceRecord] = []
         for src in raw_sources:
-            owner_bu: OperatingBuId = src["bu_id"]
+            raw_owner = str(src["bu_id"])
+            record_bu = raw_owner if (not allowed_ds_bus or raw_owner in allowed_ds_bus) else "ecom_bu"
+            raw_fmt = str(src["format"])
+            record_fmt = raw_fmt if (not allowed_ds_fmts or raw_fmt in allowed_ds_fmts) else "csv"
             tier: AccessTier = src["access_tier"]
             post_tier: AccessTier = src["post_silver_tier"]
             silver_compiled = bool(src["silver_compiled"])
@@ -1163,9 +1507,9 @@ class GovernanceStore:
             status: SourceAccessStatus
             reason: str
             elevated_preview = False
-            if actor_bu == owner_bu:
+            if actor_bu == raw_owner:
                 status = "ALLOWED_RAW"
-                reason = f"Owner BU ({owner_bu}) has local read-only Zone 0 access."
+                reason = f"Owner BU ({raw_owner}) has local read-only Zone 0 access."
             elif tier == "SHARED_CONTRACT":
                 status = "ALLOWED_RAW"
                 reason = "SHARED_CONTRACT reference dimension visible across BUs."
@@ -1178,7 +1522,7 @@ class GovernanceStore:
                     reason = "Zone 0 raw table DENIED (PRIVATE_NEVER_CROSS); post-Silver aggregate summary only."
                 else:
                     status = "DENIED"
-                    reason = f"PRIVATE_NEVER_CROSS owned by {owner_bu}; hard-blocked for {actor_bu}."
+                    reason = f"PRIVATE_NEVER_CROSS owned by {raw_owner}; hard-blocked for {actor_bu}."
             elif tier == "ELEVATION_GATED":
                 if table_name in org_grants:
                     status = "AGGREGATE_ONLY"
@@ -1192,7 +1536,7 @@ class GovernanceStore:
                     reason = f"Active CrossBuGrant authorizes bucketed ratios (k>=10) on {table_name}; raw rows remain blocked."
                 else:
                     status = "GATED"
-                    reason = f"ELEVATION_GATED owned by {owner_bu}; requires unexpired CrossBuGrant."
+                    reason = f"ELEVATION_GATED owned by {raw_owner}; requires unexpired CrossBuGrant."
             elif tier == "BOUNDARY_AGGREGATE":
                 status = "AGGREGATE_ONLY"
                 reason = "BOUNDARY_AGGREGATE: k-anonymous (HAVING COUNT(*) >= 10) aggregates only across BU boundary."
@@ -1204,10 +1548,10 @@ class GovernanceStore:
                 DataSourceRecord(
                     source_id=src["source_id"],
                     workspace_id=src["workspace_id"],
-                    bu_id=owner_bu,
+                    bu_id=record_bu,  # type: ignore[arg-type]
                     table_name=table_name,
                     relative_path=src["relative_path"],
-                    format=src["format"],
+                    format=record_fmt,  # type: ignore[arg-type]
                     access_tier=tier,
                     post_silver_tier=post_tier,
                     row_count=int(src["row_count"]),
@@ -1300,45 +1644,38 @@ class GovernanceStore:
                     now,
                 ),
             )
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             row = con.execute("SELECT * FROM cleansing_plans WHERE plan_id = ?", (plan_id,)).fetchone()
             assert row is not None
             return self._row_to_plan(row)
 
     def get_cleansing_plan(self, workspace_id: str, plan_id: str) -> CleansingPlanRecord:
         ws_id = _validate_id(workspace_id, "workspace_id")
-        with self._lock:
-            con = self._connect()
-            try:
-                row = con.execute(
-                    "SELECT * FROM cleansing_plans WHERE workspace_id = ? AND plan_id = ?",
-                    (ws_id, plan_id),
-                ).fetchone()
-                if row is None:
-                    raise StoreNotFoundError("cleansing_plan_not_found", f"Plan {plan_id!r} not found.")
-                return self._row_to_plan(row)
-            finally:
-                con.close()
+        con = self._ro_connect()
+        row = con.execute(
+            "SELECT * FROM cleansing_plans WHERE workspace_id = ? AND plan_id = ?",
+            (ws_id, plan_id),
+        ).fetchone()
+        if row is None:
+            raise StoreNotFoundError("cleansing_plan_not_found", f"Plan {plan_id!r} not found.")
+        return self._row_to_plan(row)
 
     def list_cleansing_plans(
         self, workspace_id: str, bu_id: OperatingBuId | None = None
     ) -> list[CleansingPlanRecord]:
         ws_id = _validate_id(workspace_id, "workspace_id")
-        with self._lock:
-            con = self._connect()
-            try:
-                if bu_id:
-                    rows = con.execute(
-                        "SELECT * FROM cleansing_plans WHERE workspace_id = ? AND bu_id = ? ORDER BY version DESC",
-                        (ws_id, bu_id),
-                    ).fetchall()
-                else:
-                    rows = con.execute(
-                        "SELECT * FROM cleansing_plans WHERE workspace_id = ? ORDER BY bu_id ASC, version DESC",
-                        (ws_id,),
-                    ).fetchall()
-                return [self._row_to_plan(r) for r in rows]
-            finally:
-                con.close()
+        con = self._ro_connect()
+        if bu_id:
+            rows = con.execute(
+                "SELECT * FROM cleansing_plans WHERE workspace_id = ? AND bu_id = ? ORDER BY version DESC",
+                (ws_id, bu_id),
+            ).fetchall()
+        else:
+            rows = con.execute(
+                "SELECT * FROM cleansing_plans WHERE workspace_id = ? ORDER BY bu_id ASC, version DESC",
+                (ws_id,),
+            ).fetchall()
+        return [self._row_to_plan(r) for r in rows]
 
     def mark_cleansing_plan_compiled(
         self,
@@ -1393,6 +1730,8 @@ class GovernanceStore:
                     f"Plan {plan_id!r} was already compiled by {plan.approved_by!r}.",
                 )
 
+            # Single-writer safety: close any pooled RO DuckDB handle before compiling RW!
+            self.invalidate_ro_duckdb_conn(ws_id)
             compiled = compile_fn(plan.spec)
             now = compiled.compiled_at
             con.execute(
@@ -1425,10 +1764,7 @@ class GovernanceStore:
                 """,
                 (plan_id, plan.plan_sha256, now, ws_id, bu_id),
             )
-            con.execute(
-                "UPDATE workspaces SET updated_at = ? WHERE workspace_id = ?",
-                (now, ws_id),
-            )
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             updated_row = con.execute(
                 "SELECT * FROM cleansing_plans WHERE workspace_id = ? AND plan_id = ?",
                 (ws_id, plan_id),
@@ -1620,6 +1956,7 @@ class GovernanceStore:
             for idx, prop in enumerate(conflict_report.adjudication_proposals, start=1):
                 self._insert_adjudication_proposal(con, ws_id, mission_id, prop, idx, now)
 
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             row = con.execute("SELECT * FROM missions WHERE mission_id = ?", (mission_id,)).fetchone()
             assert row is not None
             return self._hydrate_mission(con, row)
@@ -1696,6 +2033,7 @@ class GovernanceStore:
             ).fetchone()
             ordinal = int(cnt_row["c"]) + 1 if cnt_row else 1
             ticket_id = self._insert_adjudication_proposal(con, ws_id, mission_id, proposal, ordinal, now)
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             row = con.execute(
                 "SELECT * FROM dual_bu_adjudications WHERE workspace_id = ? AND ticket_id = ?",
                 (ws_id, ticket_id),
@@ -1705,34 +2043,26 @@ class GovernanceStore:
 
     def list_missions(self, workspace_id: str) -> list[DeMissionRecord]:
         ws_id = _validate_id(workspace_id, "workspace_id")
-        with self._lock:
-            con = self._connect()
-            try:
-                ws = con.execute("SELECT workspace_id FROM workspaces WHERE workspace_id = ?", (ws_id,)).fetchone()
-                if ws is None:
-                    raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
-                rows = con.execute(
-                    "SELECT * FROM missions WHERE workspace_id = ? ORDER BY created_at DESC, mission_id DESC",
-                    (ws_id,),
-                ).fetchall()
-                return [self._hydrate_mission(con, r) for r in rows]
-            finally:
-                con.close()
+        con = self._ro_connect()
+        ws = con.execute("SELECT workspace_id FROM workspaces WHERE workspace_id = ?", (ws_id,)).fetchone()
+        if ws is None:
+            raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
+        rows = con.execute(
+            "SELECT * FROM missions WHERE workspace_id = ? ORDER BY created_at DESC, mission_id DESC",
+            (ws_id,),
+        ).fetchall()
+        return [self._hydrate_mission(con, r) for r in rows]
 
     def get_mission(self, workspace_id: str, mission_id: str) -> DeMissionRecord:
         ws_id = _validate_id(workspace_id, "workspace_id")
-        with self._lock:
-            con = self._connect()
-            try:
-                row = con.execute(
-                    "SELECT * FROM missions WHERE workspace_id = ? AND mission_id = ?",
-                    (ws_id, mission_id),
-                ).fetchone()
-                if row is None:
-                    raise StoreNotFoundError("mission_not_found", f"Mission {mission_id!r} not found.")
-                return self._hydrate_mission(con, row)
-            finally:
-                con.close()
+        con = self._ro_connect()
+        row = con.execute(
+            "SELECT * FROM missions WHERE workspace_id = ? AND mission_id = ?",
+            (ws_id, mission_id),
+        ).fetchone()
+        if row is None:
+            raise StoreNotFoundError("mission_not_found", f"Mission {mission_id!r} not found.")
+        return self._hydrate_mission(con, row)
 
     def sign_adjudication(
         self,
@@ -1966,6 +2296,7 @@ class GovernanceStore:
                     )
                     mission_status = "waiting_for_human"
 
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             updated_adj_row = con.execute(
                 "SELECT * FROM dual_bu_adjudications WHERE workspace_id = ? AND ticket_id = ?",
                 (ws_id, ticket_id),
@@ -2010,28 +2341,24 @@ class GovernanceStore:
 
     def list_contracts(self, workspace_id: str) -> list[SemanticContractVersion]:
         ws_id = _validate_id(workspace_id, "workspace_id")
-        with self._lock:
-            con = self._connect()
-            try:
-                ws = con.execute("SELECT workspace_id FROM workspaces WHERE workspace_id = ?", (ws_id,)).fetchone()
-                if ws is None:
-                    raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
-                rows = con.execute(
-                    """
-                    SELECT contract_id FROM semantic_contracts
-                    WHERE workspace_id = ?
-                    ORDER BY published_at DESC, contract_id DESC
-                    """,
-                    (ws_id,),
-                ).fetchall()
-                contracts: list[SemanticContractVersion] = []
-                for r in rows:
-                    c = self._load_contract_row(con, ws_id, r["contract_id"])
-                    if c is not None:
-                        contracts.append(c)
-                return contracts
-            finally:
-                con.close()
+        con = self._ro_connect()
+        ws = con.execute("SELECT workspace_id FROM workspaces WHERE workspace_id = ?", (ws_id,)).fetchone()
+        if ws is None:
+            raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
+        rows = con.execute(
+            """
+            SELECT contract_id FROM semantic_contracts
+            WHERE workspace_id = ?
+            ORDER BY published_at DESC, contract_id DESC
+            """,
+            (ws_id,),
+        ).fetchall()
+        contracts: list[SemanticContractVersion] = []
+        for r in rows:
+            c = self._load_contract_row(con, ws_id, r["contract_id"])
+            if c is not None:
+                contracts.append(c)
+        return contracts
 
     # -----------------------------------------------------------------------
     # Cross-BU Elevation Grants
@@ -2074,6 +2401,7 @@ class GovernanceStore:
                     now,
                 ),
             )
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             row = con.execute(
                 "SELECT * FROM cross_bu_grants WHERE workspace_id = ? AND grant_id = ?",
                 (ws_id, grant_id),
@@ -2107,27 +2435,23 @@ class GovernanceStore:
     ) -> list[CrossBuGrantRecord]:
         ws_id = _validate_id(workspace_id, "workspace_id")
         now = now_utc or datetime.now(timezone.utc)
-        with self._lock:
-            con = self._connect()
-            try:
-                clauses = ["workspace_id = ?", "revoked = 0"]
-                params: list[Any] = [ws_id]
-                if grantee_bu is not None:
-                    clauses.append("grantee_bu = ?")
-                    params.append(grantee_bu)
-                if target_resource is not None:
-                    clauses.append("target_resource = ?")
-                    params.append(target_resource)
-                sql = f"SELECT * FROM cross_bu_grants WHERE {' AND '.join(clauses)} ORDER BY created_at DESC"
-                rows = con.execute(sql, params).fetchall()
-                active: list[CrossBuGrantRecord] = []
-                for r in rows:
-                    grant = self._row_to_grant(r)
-                    if _parse_iso_utc(grant.expires_at) > now:
-                        active.append(grant)
-                return active
-            finally:
-                con.close()
+        con = self._ro_connect()
+        clauses = ["workspace_id = ?", "revoked = 0"]
+        params: list[Any] = [ws_id]
+        if grantee_bu is not None:
+            clauses.append("grantee_bu = ?")
+            params.append(grantee_bu)
+        if target_resource is not None:
+            clauses.append("target_resource = ?")
+            params.append(target_resource)
+        sql = f"SELECT * FROM cross_bu_grants WHERE {' AND '.join(clauses)} ORDER BY created_at DESC"
+        rows = con.execute(sql, params).fetchall()
+        active: list[CrossBuGrantRecord] = []
+        for r in rows:
+            grant = self._row_to_grant(r)
+            if _parse_iso_utc(grant.expires_at) > now:
+                active.append(grant)
+        return active
 
     def revoke_cross_bu_grant(self, workspace_id: str, grant_id: str) -> None:
         ws_id = _validate_id(workspace_id, "workspace_id")
@@ -2138,6 +2462,7 @@ class GovernanceStore:
             )
             if cur.rowcount == 0:
                 raise StoreNotFoundError("grant_not_found", f"Grant {grant_id!r} not found.")
+            self._bump_workspace_revision_in_tx(con, ws_id)
 
     # -----------------------------------------------------------------------
     # Append-Only Policy Audit Receipts (Immutable)
@@ -2201,37 +2526,33 @@ class GovernanceStore:
     ) -> list[PolicyAuditReceipt]:
         ws_id = _validate_id(workspace_id, "workspace_id")
         bounded = max(1, min(limit, 1000))
-        with self._lock:
-            con = self._connect()
-            try:
-                rows = con.execute(
-                    """
-                    SELECT * FROM policy_audit_receipts
-                    WHERE workspace_id = ?
-                    ORDER BY created_at DESC, rowid DESC
-                    LIMIT ?
-                    """,
-                    (ws_id, bounded),
-                ).fetchall()
-                return [
-                    PolicyAuditReceipt(
-                        receipt_id=r["receipt_id"],
-                        workspace_id=r["workspace_id"],
-                        bu_id=r["bu_id"],
-                        actor_role=r["actor_role"],
-                        tool_name=r["tool_name"],
-                        target_resource=r["target_resource"],
-                        requested_tier=r["requested_tier"],
-                        decision=r["decision"],
-                        reason_code=r["reason_code"],
-                        detail=r["detail"],
-                        dataset_sha256=r["dataset_sha256"],
-                        created_at=r["created_at"],
-                    )
-                    for r in rows
-                ]
-            finally:
-                con.close()
+        con = self._ro_connect()
+        rows = con.execute(
+            """
+            SELECT * FROM policy_audit_receipts
+            WHERE workspace_id = ?
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT ?
+            """,
+            (ws_id, bounded),
+        ).fetchall()
+        return [
+            PolicyAuditReceipt(
+                receipt_id=r["receipt_id"],
+                workspace_id=r["workspace_id"],
+                bu_id=r["bu_id"],
+                actor_role=r["actor_role"],
+                tool_name=r["tool_name"],
+                target_resource=r["target_resource"],
+                requested_tier=r["requested_tier"],
+                decision=r["decision"],
+                reason_code=r["reason_code"],
+                detail=r["detail"],
+                dataset_sha256=r["dataset_sha256"],
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
 
     # -----------------------------------------------------------------------
     # Public Run Events (Ordered SSE Replay Log)
@@ -2296,37 +2617,33 @@ class GovernanceStore:
     ) -> list[RunEventEnvelope]:
         ws_id = _validate_id(workspace_id, "workspace_id")
         bounded = max(1, min(limit, 1000))
-        with self._lock:
-            con = self._connect()
-            try:
-                rows = con.execute(
-                    """
-                    SELECT * FROM public_run_events
-                    WHERE workspace_id = ? AND seq > ?
-                    ORDER BY seq ASC
-                    LIMIT ?
-                    """,
-                    (ws_id, after_seq, bounded),
-                ).fetchall()
-                return [
-                    RunEventEnvelope(
-                        event_id=r["event_id"],
-                        seq=int(r["seq"]),
-                        workspace_id=r["workspace_id"],
-                        mission_id=r["mission_id"],
-                        bu_id=r["bu_id"],
-                        execution_mode=r["execution_mode"],
-                        event_type=r["event_type"],
-                        phase=r["phase"],
-                        title=r["title"],
-                        detail=r["detail"],
-                        payload=json.loads(r["payload_json"]),
-                        created_at=r["created_at"],
-                    )
-                    for r in rows
-                ]
-            finally:
-                con.close()
+        con = self._ro_connect()
+        rows = con.execute(
+            """
+            SELECT * FROM public_run_events
+            WHERE workspace_id = ? AND seq > ?
+            ORDER BY seq ASC
+            LIMIT ?
+            """,
+            (ws_id, after_seq, bounded),
+        ).fetchall()
+        return [
+            RunEventEnvelope(
+                event_id=r["event_id"],
+                seq=int(r["seq"]),
+                workspace_id=r["workspace_id"],
+                mission_id=r["mission_id"],
+                bu_id=r["bu_id"],
+                execution_mode=r["execution_mode"],
+                event_type=r["event_type"],
+                phase=r["phase"],
+                title=r["title"],
+                detail=r["detail"],
+                payload=json.loads(r["payload_json"]),
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
 
     # -----------------------------------------------------------------------
     # 6-Step Knowledge Base Pipeline: Uploads, Connections, Previews & Merge
@@ -2462,16 +2779,17 @@ class GovernanceStore:
                     now,
                 ),
             )
-            # Also register uploaded tabular CSVs owned by an operating BU in source_tables
-            # so `/sources` includes them seamlessly without altering DataSourceRecord schema.
-            if resolved_kind == "csv" and bu_id in ("fin_bu", "ecom_bu"):
+            # Auto-register uploaded tabular files (.csv, .xlsx, .json) across ALL BU scopes
+            # (including federation_mediator) in source_tables with accurate row_count so they
+            # appear seamlessly in the table pool, Lineage, and Knowledge Graph.
+            if resolved_kind in ("csv", "xlsx", "json"):
                 con.execute(
                     """
                     INSERT INTO source_tables
                         (source_id, workspace_id, bu_id, table_name, relative_path, format,
                          access_tier, post_silver_tier, row_count, byte_size, sha256,
                          pii_columns_json, description, registered_at)
-                    VALUES (?, ?, ?, ?, ?, 'csv', ?, ?, ?, ?, ?, '[]', ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)
                     """,
                     (
                         f"upl_{upload_id}",
@@ -2479,16 +2797,18 @@ class GovernanceStore:
                         bu_id,
                         table_name,
                         rel_path,
+                        resolved_kind,
                         effective_tier,
                         effective_tier,
                         row_count,
-                        len(raw_bytes),
+                        len(effective_bytes),
                         file_sha,
-                        description.strip() or f"上传 CSV 文件：{safe_filename}",
+                        description.strip() or f"上传 {resolved_kind.upper()} 文件：{safe_filename}",
                         now,
                     ),
                 )
 
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             row = con.execute(
                 "SELECT * FROM uploaded_files WHERE workspace_id = ? AND upload_id = ?",
                 (ws_id, upload_id),
@@ -2499,37 +2819,29 @@ class GovernanceStore:
     def list_uploaded_files(self, workspace_id: str) -> list[UploadedFileRecord]:
         ws_id = _validate_id(workspace_id, "workspace_id")
         self.get_workspace(ws_id)
-        with self._lock:
-            con = self._connect()
-            try:
-                rows = con.execute(
-                    """
-                    SELECT * FROM uploaded_files
-                    WHERE workspace_id = ?
-                    ORDER BY created_at DESC, upload_id DESC
-                    """,
-                    (ws_id,),
-                ).fetchall()
-                return [self._row_to_uploaded_file(r) for r in rows]
-            finally:
-                con.close()
+        con = self._ro_connect()
+        rows = con.execute(
+            """
+            SELECT * FROM uploaded_files
+            WHERE workspace_id = ?
+            ORDER BY created_at DESC, upload_id DESC
+            """,
+            (ws_id,),
+        ).fetchall()
+        return [self._row_to_uploaded_file(r) for r in rows]
 
     def get_uploaded_file(self, workspace_id: str, identifier: str) -> UploadedFileRecord | None:
         ws_id = _validate_id(workspace_id, "workspace_id")
-        with self._lock:
-            con = self._connect()
-            try:
-                row = con.execute(
-                    """
-                    SELECT * FROM uploaded_files
-                    WHERE workspace_id = ? AND (table_name = ? OR upload_id = ? OR filename = ?)
-                    LIMIT 1
-                    """,
-                    (ws_id, identifier, identifier, identifier),
-                ).fetchone()
-                return self._row_to_uploaded_file(row) if row is not None else None
-            finally:
-                con.close()
+        con = self._ro_connect()
+        row = con.execute(
+            """
+            SELECT * FROM uploaded_files
+            WHERE workspace_id = ? AND (table_name = ? OR upload_id = ? OR filename = ?)
+            LIMIT 1
+            """,
+            (ws_id, identifier, identifier, identifier),
+        ).fetchone()
+        return self._row_to_uploaded_file(row) if row is not None else None
 
     def _row_to_db_connection(self, row: sqlite3.Row) -> DbConnectionRecord:
         return DbConnectionRecord(
@@ -2599,6 +2911,7 @@ class GovernanceStore:
                     now,
                 ),
             )
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             row = con.execute(
                 "SELECT * FROM db_connections WHERE workspace_id = ? AND connection_id = ?",
                 (ws_id, conn_id),
@@ -2609,20 +2922,16 @@ class GovernanceStore:
     def list_db_connections(self, workspace_id: str) -> list[DbConnectionRecord]:
         ws_id = _validate_id(workspace_id, "workspace_id")
         self.get_workspace(ws_id)
-        with self._lock:
-            con = self._connect()
-            try:
-                rows = con.execute(
-                    """
-                    SELECT * FROM db_connections
-                    WHERE workspace_id = ?
-                    ORDER BY created_at DESC, connection_id DESC
-                    """,
-                    (ws_id,),
-                ).fetchall()
-                return [self._row_to_db_connection(r) for r in rows]
-            finally:
-                con.close()
+        con = self._ro_connect()
+        rows = con.execute(
+            """
+            SELECT * FROM db_connections
+            WHERE workspace_id = ?
+            ORDER BY created_at DESC, connection_id DESC
+            """,
+            (ws_id,),
+        ).fetchall()
+        return [self._row_to_db_connection(r) for r in rows]
 
     def _row_to_kb_schema_draft(self, row: sqlite3.Row) -> KbSchemaDraftRecord:
         fields = [KbSchemaField.model_validate(item) for item in json.loads(row["fields_json"])]
@@ -2942,9 +3251,17 @@ class GovernanceStore:
 
     def get_or_create_kb_schema_draft(self, workspace_id: str) -> KbSchemaDraftRecord:
         ws_id = _validate_id(workspace_id, "workspace_id")
-        self.get_workspace(ws_id)
-        with self._tx(immediate=True) as con:
-            row = self._ensure_draft_row_in_tx(con, ws_id)
+        ws = self.get_workspace(ws_id)
+        self._ensure_workspace_bootstrapped(ws_id, seeded=ws.seeded)
+        con = self._ro_connect()
+        row = con.execute(
+            "SELECT * FROM kb_schema_drafts WHERE workspace_id = ?",
+            (ws_id,),
+        ).fetchone()
+        if row is not None:
+            return self._row_to_kb_schema_draft(row)
+        with self._tx(immediate=True) as wcon:
+            row = self._ensure_draft_row_in_tx(wcon, ws_id)
             return self._row_to_kb_schema_draft(row)
 
     def update_kb_schema_draft(
@@ -2996,6 +3313,7 @@ class GovernanceStore:
                     cur["draft_id"],
                 ),
             )
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             updated = con.execute(
                 "SELECT * FROM kb_schema_drafts WHERE workspace_id = ? AND draft_id = ?",
                 (ws_id, cur["draft_id"]),
@@ -3040,6 +3358,7 @@ class GovernanceStore:
                 """,
                 (schema_sha256, note.strip(), now, now, ws_id, cur["draft_id"]),
             )
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             updated = con.execute(
                 "SELECT * FROM kb_schema_drafts WHERE workspace_id = ? AND draft_id = ?",
                 (ws_id, cur["draft_id"]),
@@ -3206,6 +3525,7 @@ class GovernanceStore:
                         (now, ws_id, draft_id),
                     )
 
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             updated_row = con.execute(
                 "SELECT * FROM kb_schema_drafts WHERE workspace_id = ? AND draft_id = ?",
                 (ws_id, draft_id),
@@ -3402,6 +3722,7 @@ class GovernanceStore:
                 ),
             )
 
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             updated_row = con.execute(
                 "SELECT * FROM kb_schema_drafts WHERE workspace_id = ? AND draft_id = ?",
                 (ws_id, draft_id),
@@ -3669,6 +3990,7 @@ class GovernanceStore:
             assert entry_row is not None and updated_draft is not None
             published_entry = self._row_to_kb_entry(entry_row)
             self._upsert_kb_entry_fts_in_tx(con, published_entry)
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             return KbFinalApproveResponse(
                 entry=published_entry,
                 schema_draft=self._row_to_kb_schema_draft(updated_draft),
@@ -3679,26 +4001,30 @@ class GovernanceStore:
     def list_kb_entries(self, workspace_id: str) -> list[KnowledgeBaseEntryRecord]:
         ws_id = _validate_id(workspace_id, "workspace_id")
         ws = self.get_workspace(ws_id)
-        with self._tx(immediate=True) as con:
-            if ws.seeded:
-                self._ensure_baseline_kb_entries_in_tx(con, ws_id)
-            else:
-                self._ensure_single_active_kb_versions_in_tx(con, ws_id)
-            rows = con.execute(
-                """
-                SELECT * FROM knowledge_base_entries
-                WHERE workspace_id = ?
-                ORDER BY merged_at DESC, rowid DESC
-                """,
-                (ws_id,),
-            ).fetchall()
-            return [self._row_to_kb_entry(r) for r in rows]
+        self._ensure_workspace_bootstrapped(ws_id, seeded=ws.seeded)
+        con = self._ro_connect()
+        rows = con.execute(
+            """
+            SELECT * FROM knowledge_base_entries
+            WHERE workspace_id = ?
+            ORDER BY merged_at DESC, rowid DESC
+            """,
+            (ws_id,),
+        ).fetchall()
+        return [self._row_to_kb_entry(r) for r in rows]
 
     def get_workspace_canvas_tables(self, workspace_id: str) -> list[str]:
         ws_id = _validate_id(workspace_id, "workspace_id")
-        self.get_workspace(ws_id)
-        with self._tx(immediate=True) as con:
-            return self._ensure_seeded_canvas_in_tx(con, ws_id)
+        ws = self.get_workspace(ws_id)
+        self._ensure_workspace_bootstrapped(ws_id, seeded=ws.seeded)
+        con = self._ro_connect()
+        row = con.execute(
+            "SELECT tables_json FROM kb_workspace_canvas WHERE workspace_id = ?",
+            (ws_id,),
+        ).fetchone()
+        if row is None:
+            return []
+        return [str(t) for t in json.loads(row["tables_json"] or "[]")]
 
     def update_workspace_canvas_tables(
         self,
@@ -3751,6 +4077,7 @@ class GovernanceStore:
                 """,
                 (ws_id, json.dumps(deduped, ensure_ascii=False), source, now),
             )
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             return KbCanvasTablesResponse(
                 workspace_id=ws_id,
                 tables=deduped,
@@ -3856,6 +4183,7 @@ class GovernanceStore:
             else:
                 canvas_tables = self._ensure_seeded_canvas_in_tx(con, ws_id)
 
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             updated_draft_row = con.execute(
                 "SELECT * FROM kb_schema_drafts WHERE workspace_id = ? AND draft_id = ?",
                 (ws_id, cur["draft_id"]),
@@ -3870,42 +4198,53 @@ class GovernanceStore:
     def get_kb_pipeline_state(self, workspace_id: str) -> KbPipelineResponse:
         ws_id = _validate_id(workspace_id, "workspace_id")
         ws = self.get_workspace(ws_id)
-        with self._tx(immediate=True) as con:
-            if ws.seeded:
-                self._ensure_baseline_kb_entries_in_tx(con, ws_id)
-            else:
-                self._ensure_single_active_kb_versions_in_tx(con, ws_id)
-            selected_tables = self._ensure_seeded_canvas_in_tx(con, ws_id)
-            draft_row = self._ensure_draft_row_in_tx(con, ws_id)
-            draft = self._row_to_kb_schema_draft(draft_row)
-            review_state = self._build_business_review_state_in_tx(con, ws_id, draft_row)
+        self._ensure_workspace_bootstrapped(ws_id, seeded=ws.seeded)
+        con = self._ro_connect()
+        canvas_row = con.execute(
+            "SELECT tables_json FROM kb_workspace_canvas WHERE workspace_id = ?",
+            (ws_id,),
+        ).fetchone()
+        selected_tables = (
+            [str(t) for t in json.loads(canvas_row["tables_json"] or "[]")]
+            if canvas_row is not None
+            else []
+        )
+        draft_row = con.execute(
+            "SELECT * FROM kb_schema_drafts WHERE workspace_id = ?",
+            (ws_id,),
+        ).fetchone()
+        if draft_row is None:
+            with self._tx(immediate=True) as wcon:
+                draft_row = self._ensure_draft_row_in_tx(wcon, ws_id)
+        draft = self._row_to_kb_schema_draft(draft_row)
+        review_state = self._build_business_review_state_in_tx(con, ws_id, draft_row)
 
-            upload_rows = con.execute(
-                "SELECT * FROM uploaded_files WHERE workspace_id = ? ORDER BY created_at DESC",
-                (ws_id,),
-            ).fetchall()
-            uploads = [self._row_to_uploaded_file(r) for r in upload_rows]
+        upload_rows = con.execute(
+            "SELECT * FROM uploaded_files WHERE workspace_id = ? ORDER BY created_at DESC",
+            (ws_id,),
+        ).fetchall()
+        uploads = [self._row_to_uploaded_file(r) for r in upload_rows]
 
-            conn_rows = con.execute(
-                "SELECT * FROM db_connections WHERE workspace_id = ? ORDER BY created_at DESC",
-                (ws_id,),
-            ).fetchall()
-            connections = [self._row_to_db_connection(r) for r in conn_rows]
+        conn_rows = con.execute(
+            "SELECT * FROM db_connections WHERE workspace_id = ? ORDER BY created_at DESC",
+            (ws_id,),
+        ).fetchall()
+        connections = [self._row_to_db_connection(r) for r in conn_rows]
 
-            entry_rows = con.execute(
-                "SELECT * FROM knowledge_base_entries WHERE workspace_id = ? ORDER BY merged_at DESC, rowid DESC",
-                (ws_id,),
-            ).fetchall()
-            entries = [self._row_to_kb_entry(r) for r in entry_rows]
+        entry_rows = con.execute(
+            "SELECT * FROM knowledge_base_entries WHERE workspace_id = ? ORDER BY merged_at DESC, rowid DESC",
+            (ws_id,),
+        ).fetchall()
+        entries = [self._row_to_kb_entry(r) for r in entry_rows]
 
-            preview_cnt_row = con.execute(
-                """
-                SELECT COUNT(*) AS cnt FROM policy_audit_receipts
-                WHERE workspace_id = ? AND tool_name = 'kb_preview_source_sample'
-                """,
-                (ws_id,),
-            ).fetchone()
-            preview_done = bool(preview_cnt_row and int(preview_cnt_row["cnt"]) > 0)
+        preview_cnt_row = con.execute(
+            """
+            SELECT COUNT(*) AS cnt FROM policy_audit_receipts
+            WHERE workspace_id = ? AND tool_name = 'kb_preview_source_sample'
+            """,
+            (ws_id,),
+        ).fetchone()
+        preview_done = bool(preview_cnt_row and int(preview_cnt_row["cnt"]) > 0)
 
         bu_map = {b.bu_id: b for b in ws.business_units}
         ecom_silver = bool(bu_map.get("ecom_bu") and bu_map["ecom_bu"].silver_compiled)
@@ -4189,194 +4528,192 @@ class GovernanceStore:
     ) -> OrgOverviewResponse:
         ws_id = _validate_id(workspace_id, "workspace_id")
         proc_map = process_status_by_bu or {}
-        with self._tx(immediate=True) as con:
-            ws_row = con.execute(
-                "SELECT workspace_id, enterprise_name, seeded FROM workspaces WHERE workspace_id = ?",
-                (ws_id,),
-            ).fetchone()
-            if ws_row is None:
-                raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
-            self._ensure_org_baseline_in_tx(con, ws_id)
-            if bool(ws_row["seeded"]):
-                self._ensure_baseline_kb_entries_in_tx(con, ws_id)
+        con = self._ro_connect()
+        ws_row = con.execute(
+            "SELECT workspace_id, enterprise_name, seeded FROM workspaces WHERE workspace_id = ?",
+            (ws_id,),
+        ).fetchone()
+        if ws_row is None:
+            raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
+        self._ensure_workspace_bootstrapped(ws_id, seeded=bool(ws_row["seeded"]))
 
-            table_counts, kb_counts = self._compute_dept_metrics_in_tx(con, ws_id)
-            dept_rows = con.execute(
-                """
-                SELECT * FROM org_departments
-                WHERE workspace_id = ?
-                ORDER BY
-                    CASE dept_id
-                        WHEN 'federation_mediator' THEN 0
-                        WHEN 'fin_bu' THEN 1
-                        WHEN 'ecom_bu' THEN 2
-                        ELSE 3
-                    END,
-                    created_at ASC
-                """,
-                (ws_id,),
-            ).fetchall()
-            departments: list[OrgDepartmentRecord] = []
-            for d in dept_rows:
-                scope = str(d["dsh_bu_scope"])
-                proc_status, proc_pid = proc_map.get(scope, ("stopped", None))
-                departments.append(
-                    OrgDepartmentRecord(
-                        dept_id=d["dept_id"],
-                        workspace_id=d["workspace_id"],
-                        slug=d["slug"],
-                        name_zh=d["name_zh"],
-                        owner_name=d["owner_name"],
-                        dsh_bu_scope=scope,  # type: ignore[arg-type]
-                        accent_color=d["accent_color"],
-                        description_zh=d["description_zh"],
-                        is_builtin=bool(d["is_builtin"]),
-                        table_count=table_counts.get(scope, 0),
-                        kb_count=kb_counts.get(scope, 0),
-                        process_status=proc_status,
-                        process_pid=proc_pid,
-                        created_at=d["created_at"],
-                    )
+        table_counts, kb_counts = self._compute_dept_metrics_in_tx(con, ws_id)
+        dept_rows = con.execute(
+            """
+            SELECT * FROM org_departments
+            WHERE workspace_id = ?
+            ORDER BY
+                CASE dept_id
+                    WHEN 'federation_mediator' THEN 0
+                    WHEN 'fin_bu' THEN 1
+                    WHEN 'ecom_bu' THEN 2
+                    ELSE 3
+                END,
+                created_at ASC
+            """,
+            (ws_id,),
+        ).fetchall()
+        departments: list[OrgDepartmentRecord] = []
+        for d in dept_rows:
+            scope = str(d["dsh_bu_scope"])
+            proc_status, proc_pid = proc_map.get(scope, ("stopped", None))
+            departments.append(
+                OrgDepartmentRecord(
+                    dept_id=d["dept_id"],
+                    workspace_id=d["workspace_id"],
+                    slug=d["slug"],
+                    name_zh=d["name_zh"],
+                    owner_name=d["owner_name"],
+                    dsh_bu_scope=scope,  # type: ignore[arg-type]
+                    accent_color=d["accent_color"],
+                    description_zh=d["description_zh"],
+                    is_builtin=bool(d["is_builtin"]),
+                    table_count=table_counts.get(scope, 0),
+                    kb_count=kb_counts.get(scope, 0),
+                    process_status=proc_status,
+                    process_pid=proc_pid,
+                    created_at=d["created_at"],
                 )
+            )
 
-            persona_rows = con.execute(
-                """
-                SELECT * FROM org_personas
-                WHERE workspace_id = ?
-                ORDER BY
-                    is_default DESC,
-                    CASE persona_id
-                        WHEN 'persona_super_admin' THEN 0
-                        WHEN 'persona_fed_officer' THEN 1
-                        WHEN 'persona_fin_bp' THEN 2
-                        WHEN 'persona_ecom_ops' THEN 3
-                        ELSE 4
-                    END,
-                    created_at ASC
-                """,
-                (ws_id,),
-            ).fetchall()
-            personas = [self._row_to_org_persona(p) for p in persona_rows]
+        persona_rows = con.execute(
+            """
+            SELECT * FROM org_personas
+            WHERE workspace_id = ?
+            ORDER BY
+                is_default DESC,
+                CASE persona_id
+                    WHEN 'persona_super_admin' THEN 0
+                    WHEN 'persona_fed_officer' THEN 1
+                    WHEN 'persona_fin_bp' THEN 2
+                    WHEN 'persona_ecom_ops' THEN 3
+                    ELSE 4
+                END,
+                created_at ASC
+            """,
+            (ws_id,),
+        ).fetchall()
+        personas = [self._row_to_org_persona(p) for p in persona_rows]
 
-            grant_rows = con.execute(
-                """
-                SELECT * FROM org_access_grants
-                WHERE workspace_id = ?
-                ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, created_at DESC, grant_id DESC
-                """,
-                (ws_id,),
-            ).fetchall()
-            grants = [self._row_to_org_grant(g) for g in grant_rows]
-            active_grant_index: dict[tuple[str, str], OrgAccessGrantRecord] = {}
-            for g in grants:
-                if g.status == "active" and (g.target_table, g.grantee_bu) not in active_grant_index:
-                    active_grant_index[(g.target_table, g.grantee_bu)] = g
+        grant_rows = con.execute(
+            """
+            SELECT * FROM org_access_grants
+            WHERE workspace_id = ?
+            ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, created_at DESC, grant_id DESC
+            """,
+            (ws_id,),
+        ).fetchall()
+        grants = [self._row_to_org_grant(g) for g in grant_rows]
+        active_grant_index: dict[tuple[str, str], OrgAccessGrantRecord] = {}
+        for g in grants:
+            if g.status == "active" and (g.target_table, g.grantee_bu) not in active_grant_index:
+                active_grant_index[(g.target_table, g.grantee_bu)] = g
 
-            src_rows = con.execute(
-                """
-                SELECT table_name, bu_id, access_tier, row_count
-                FROM source_tables
-                WHERE workspace_id = ?
-                ORDER BY bu_id ASC, table_name ASC
-                """,
-                (ws_id,),
-            ).fetchall()
-            upl_rows = con.execute(
-                """
-                SELECT table_name, bu_id, access_tier, row_count
-                FROM uploaded_files
-                WHERE workspace_id = ?
-                ORDER BY created_at DESC, table_name ASC
-                """,
-                (ws_id,),
-            ).fetchall()
+        src_rows = con.execute(
+            """
+            SELECT table_name, bu_id, access_tier, row_count
+            FROM source_tables
+            WHERE workspace_id = ?
+            ORDER BY bu_id ASC, table_name ASC
+            """,
+            (ws_id,),
+        ).fetchall()
+        upl_rows = con.execute(
+            """
+            SELECT table_name, bu_id, access_tier, row_count
+            FROM uploaded_files
+            WHERE workspace_id = ?
+            ORDER BY created_at DESC, table_name ASC
+            """,
+            (ws_id,),
+        ).fetchall()
 
-            def _cell_for(
-                table_name: str,
-                owner_bu: str,
-                tier: AccessTier,
-                bu: BuId,
-            ) -> OrgPermissionCell:
-                if bu == owner_bu:
-                    return OrgPermissionCell(
-                        effect="owner",
-                        label_zh="归属只读",
-                        grant_id=None,
-                        can_grant=False,
-                    )
-                if tier == "SHARED_CONTRACT":
-                    return OrgPermissionCell(
-                        effect="shared",
-                        label_zh="共享口径可读",
-                        grant_id=None,
-                        can_grant=False,
-                    )
-                if tier == "BOUNDARY_AGGREGATE":
-                    return OrgPermissionCell(
-                        effect="aggregate",
-                        label_zh="仅聚合可见 (k≥10)",
-                        grant_id=None,
-                        can_grant=False,
-                    )
-                if tier == "ELEVATION_GATED":
-                    grant = active_grant_index.get((table_name, bu))
-                    if grant is not None:
-                        return OrgPermissionCell(
-                            effect="elevated",
-                            label_zh="已审批脱敏可见",
-                            grant_id=grant.grant_id,
-                            can_grant=False,
-                        )
-                    return OrgPermissionCell(
-                        effect="denied",
-                        label_zh="需审批提权 (403)",
-                        grant_id=None,
-                        can_grant=True,
-                    )
+        def _cell_for(
+            table_name: str,
+            owner_bu: str,
+            tier: AccessTier,
+            bu: BuId,
+        ) -> OrgPermissionCell:
+            if bu == owner_bu:
                 return OrgPermissionCell(
-                    effect="denied",
-                    label_zh="物理隔离 403",
+                    effect="owner",
+                    label_zh="归属只读",
                     grant_id=None,
                     can_grant=False,
                 )
-
-            seen_tables: set[str] = set()
-            matrix: list[OrgPermissionMatrixRow] = []
-            for asset in list(src_rows) + list(upl_rows):
-                tname = str(asset["table_name"])
-                if tname in seen_tables:
-                    continue
-                seen_tables.add(tname)
-                owner_bu = str(asset["bu_id"])
-                tier: AccessTier = asset["access_tier"]
-                matrix.append(
-                    OrgPermissionMatrixRow(
-                        table_name=tname,
-                        owner_bu=owner_bu,
-                        access_tier=tier,
-                        row_count=int(asset["row_count"]),
-                        access_by_bu=OrgPermissionByBu(
-                            fin_bu=_cell_for(tname, owner_bu, tier, "fin_bu"),
-                            ecom_bu=_cell_for(tname, owner_bu, tier, "ecom_bu"),
-                            federation_mediator=_cell_for(tname, owner_bu, tier, "federation_mediator"),
-                            super_admin=OrgPermissionCell(
-                                effect="super_admin_masked",
-                                label_zh="超管脱敏预览",
-                                grant_id=None,
-                                can_grant=False,
-                            ),
-                        ),
-                    )
+            if tier == "SHARED_CONTRACT":
+                return OrgPermissionCell(
+                    effect="shared",
+                    label_zh="共享口径可读",
+                    grant_id=None,
+                    can_grant=False,
                 )
-
-            return OrgOverviewResponse(
-                workspace_id=ws_id,
-                enterprise_name=str(ws_row["enterprise_name"]),
-                departments=departments,
-                personas=personas,
-                grants=grants,
-                permission_matrix=matrix,
+            if tier == "BOUNDARY_AGGREGATE":
+                return OrgPermissionCell(
+                    effect="aggregate",
+                    label_zh="仅聚合可见 (k≥10)",
+                    grant_id=None,
+                    can_grant=False,
+                )
+            if tier == "ELEVATION_GATED":
+                grant = active_grant_index.get((table_name, bu))
+                if grant is not None:
+                    return OrgPermissionCell(
+                        effect="elevated",
+                        label_zh="已审批脱敏可见",
+                        grant_id=grant.grant_id,
+                        can_grant=False,
+                    )
+                return OrgPermissionCell(
+                    effect="denied",
+                    label_zh="需审批提权 (403)",
+                    grant_id=None,
+                    can_grant=True,
+                )
+            return OrgPermissionCell(
+                effect="denied",
+                label_zh="物理隔离 403",
+                grant_id=None,
+                can_grant=False,
             )
+
+        seen_tables: set[str] = set()
+        matrix: list[OrgPermissionMatrixRow] = []
+        for asset in list(src_rows) + list(upl_rows):
+            tname = str(asset["table_name"])
+            if tname in seen_tables:
+                continue
+            seen_tables.add(tname)
+            owner_bu = str(asset["bu_id"])
+            tier: AccessTier = asset["access_tier"]
+            matrix.append(
+                OrgPermissionMatrixRow(
+                    table_name=tname,
+                    owner_bu=owner_bu,
+                    access_tier=tier,
+                    row_count=int(asset["row_count"]),
+                    access_by_bu=OrgPermissionByBu(
+                        fin_bu=_cell_for(tname, owner_bu, tier, "fin_bu"),
+                        ecom_bu=_cell_for(tname, owner_bu, tier, "ecom_bu"),
+                        federation_mediator=_cell_for(tname, owner_bu, tier, "federation_mediator"),
+                        super_admin=OrgPermissionCell(
+                            effect="super_admin_masked",
+                            label_zh="超管脱敏预览",
+                            grant_id=None,
+                            can_grant=False,
+                        ),
+                    ),
+                )
+            )
+
+        return OrgOverviewResponse(
+            workspace_id=ws_id,
+            enterprise_name=str(ws_row["enterprise_name"]),
+            departments=departments,
+            personas=personas,
+            grants=grants,
+            permission_matrix=matrix,
+        )
 
     def create_org_department(
         self,
@@ -4424,6 +4761,7 @@ class GovernanceStore:
                     now,
                 ),
             )
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             table_counts, kb_counts = self._compute_dept_metrics_in_tx(con, ws_id)
             proc_status, proc_pid = proc_map.get(dsh_bu_scope, ("stopped", None))
             return OrgDepartmentRecord(
@@ -4500,6 +4838,7 @@ class GovernanceStore:
                     now,
                 ),
             )
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             row = con.execute(
                 "SELECT * FROM org_personas WHERE workspace_id = ? AND persona_id = ?",
                 (ws_id, persona_id),
@@ -4547,6 +4886,7 @@ class GovernanceStore:
                     now,
                 ),
             )
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             row = con.execute(
                 "SELECT * FROM org_access_grants WHERE workspace_id = ? AND grant_id = ?",
                 (ws_id, grant_id),
@@ -4561,20 +4901,16 @@ class GovernanceStore:
         grantee_bu: BuId,
     ) -> OrgAccessGrantRecord | None:
         ws_id = _validate_id(workspace_id, "workspace_id")
-        with self._lock:
-            con = self._connect()
-            try:
-                row = con.execute(
-                    """
-                    SELECT * FROM org_access_grants
-                    WHERE workspace_id = ? AND target_table = ? AND grantee_bu = ? AND status = 'active'
-                    ORDER BY created_at DESC LIMIT 1
-                    """,
-                    (ws_id, target_table, grantee_bu),
-                ).fetchone()
-                return self._row_to_org_grant(row) if row is not None else None
-            finally:
-                con.close()
+        con = self._ro_connect()
+        row = con.execute(
+            """
+            SELECT * FROM org_access_grants
+            WHERE workspace_id = ? AND target_table = ? AND grantee_bu = ? AND status = 'active'
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (ws_id, target_table, grantee_bu),
+        ).fetchone()
+        return self._row_to_org_grant(row) if row is not None else None
 
     def list_org_grants(
         self,
@@ -4584,27 +4920,23 @@ class GovernanceStore:
         active_only: bool = False,
     ) -> list[OrgAccessGrantRecord]:
         ws_id = _validate_id(workspace_id, "workspace_id")
-        with self._lock:
-            con = self._connect()
-            try:
-                clauses = ["workspace_id = ?"]
-                params: list[Any] = [ws_id]
-                if grantee_bu is not None:
-                    clauses.append("grantee_bu = ?")
-                    params.append(grantee_bu)
-                if active_only:
-                    clauses.append("status = 'active'")
-                rows = con.execute(
-                    f"""
-                    SELECT * FROM org_access_grants
-                    WHERE {' AND '.join(clauses)}
-                    ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, created_at DESC, grant_id DESC
-                    """,
-                    params,
-                ).fetchall()
-                return [self._row_to_org_grant(r) for r in rows]
-            finally:
-                con.close()
+        con = self._ro_connect()
+        clauses = ["workspace_id = ?"]
+        params: list[Any] = [ws_id]
+        if grantee_bu is not None:
+            clauses.append("grantee_bu = ?")
+            params.append(grantee_bu)
+        if active_only:
+            clauses.append("status = 'active'")
+        rows = con.execute(
+            f"""
+            SELECT * FROM org_access_grants
+            WHERE {' AND '.join(clauses)}
+            ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, created_at DESC, grant_id DESC
+            """,
+            params,
+        ).fetchall()
+        return [self._row_to_org_grant(r) for r in rows]
 
     def revoke_org_access_grant(
         self,
@@ -4629,6 +4961,7 @@ class GovernanceStore:
                     """,
                     (now, ws_id, grant_id),
                 )
+                self._bump_workspace_revision_in_tx(con, ws_id, now)
             updated = con.execute(
                 "SELECT * FROM org_access_grants WHERE workspace_id = ? AND grant_id = ?",
                 (ws_id, grant_id),
@@ -4642,22 +4975,21 @@ class GovernanceStore:
 
     def get_kb_entry(self, workspace_id: str, entry_id: str) -> KnowledgeBaseEntryRecord:
         ws_id = _validate_id(workspace_id, "workspace_id")
-        with self._tx(immediate=True) as con:
-            ws_row = con.execute(
-                "SELECT workspace_id, seeded FROM workspaces WHERE workspace_id = ?",
-                (ws_id,),
-            ).fetchone()
-            if ws_row is None:
-                raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
-            if bool(ws_row["seeded"]):
-                self._ensure_baseline_kb_entries_in_tx(con, ws_id)
-            row = con.execute(
-                "SELECT * FROM knowledge_base_entries WHERE workspace_id = ? AND entry_id = ?",
-                (ws_id, entry_id),
-            ).fetchone()
-            if row is None:
-                raise StoreNotFoundError("kb_entry_not_found", f"Knowledge base entry {entry_id!r} not found.")
-            return self._row_to_kb_entry(row)
+        con = self._ro_connect()
+        ws_row = con.execute(
+            "SELECT workspace_id, seeded FROM workspaces WHERE workspace_id = ?",
+            (ws_id,),
+        ).fetchone()
+        if ws_row is None:
+            raise StoreNotFoundError("workspace_not_found", f"Workspace {ws_id!r} not found.")
+        self._ensure_workspace_bootstrapped(ws_id, seeded=bool(ws_row["seeded"]))
+        row = con.execute(
+            "SELECT * FROM knowledge_base_entries WHERE workspace_id = ? AND entry_id = ?",
+            (ws_id, entry_id),
+        ).fetchone()
+        if row is None:
+            raise StoreNotFoundError("kb_entry_not_found", f"Knowledge base entry {entry_id!r} not found.")
+        return self._row_to_kb_entry(row)
 
     def _builtin_kb_views(self, visible_columns: list[str]) -> list[KbSavedViewRecord]:
         return [
@@ -4722,33 +5054,29 @@ class GovernanceStore:
     ) -> list[KbSavedViewRecord]:
         ws_id = _validate_id(workspace_id, "workspace_id")
         builtins = self._builtin_kb_views(default_visible_columns or [])
-        with self._lock:
-            con = self._connect()
-            try:
-                rows = con.execute(
-                    """
-                    SELECT * FROM kb_saved_views
-                    WHERE workspace_id = ? AND entry_id = ?
-                    ORDER BY created_at ASC, view_id ASC
-                    """,
-                    (ws_id, entry_id),
-                ).fetchall()
-                custom = [
-                    KbSavedViewRecord(
-                        view_id=r["view_id"],
-                        name_zh=r["name_zh"],
-                        view_type=r["view_type"],
-                        group_by=r["group_by"],
-                        visible_columns=json.loads(r["visible_columns_json"] or "[]"),
-                        filter_tier=r["filter_tier"],
-                        is_builtin=bool(r["is_builtin"]),
-                        created_at=r["created_at"],
-                    )
-                    for r in rows
-                ]
-                return builtins + custom
-            finally:
-                con.close()
+        con = self._ro_connect()
+        rows = con.execute(
+            """
+            SELECT * FROM kb_saved_views
+            WHERE workspace_id = ? AND entry_id = ?
+            ORDER BY created_at ASC, view_id ASC
+            """,
+            (ws_id, entry_id),
+        ).fetchall()
+        custom = [
+            KbSavedViewRecord(
+                view_id=r["view_id"],
+                name_zh=r["name_zh"],
+                view_type=r["view_type"],
+                group_by=r["group_by"],
+                visible_columns=json.loads(r["visible_columns_json"] or "[]"),
+                filter_tier=r["filter_tier"],
+                is_builtin=bool(r["is_builtin"]),
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
+        return builtins + custom
 
     def create_kb_saved_view(
         self,
@@ -4786,6 +5114,7 @@ class GovernanceStore:
                     now,
                 ),
             )
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             return KbSavedViewRecord(
                 view_id=view_id,
                 name_zh=name_zh.strip(),
@@ -4823,6 +5152,7 @@ class GovernanceStore:
                     "kb_view_not_found",
                     f"Saved view {view_id!r} not found for entry {entry_id!r}.",
                 )
+            self._bump_workspace_revision_in_tx(con, ws_id)
         return KbSavedViewDeleteResponse(view_id=view_id, deleted=True)
 
     def build_kb_entry_view_data(
@@ -4854,7 +5184,8 @@ class GovernanceStore:
             limit=bounded_limit,
         )
 
-        # Build 4-column Enterprise Lineage Graph
+        # Build 4-column Enterprise Lineage Graph on a single RO SQLite connection
+        con_ro = self._ro_connect()
         source_nodes: list[KbLineageSourceNode] = []
         edges: list[KbLineageEdge] = []
         src_table_names = list(entry.source_tables) or [
@@ -4885,8 +5216,17 @@ class GovernanceStore:
                 )
             )
 
-        plans = self.list_cleansing_plans(ws_id)
-        rules_count = sum(len(p.spec.rules) for p in plans if p.status == "compiled")
+        compiled_plan_rows = con_ro.execute(
+            "SELECT spec_json FROM cleansing_plans WHERE workspace_id = ? AND status = 'compiled'",
+            (ws_id,),
+        ).fetchall()
+        rules_count = 0
+        for pr in compiled_plan_rows:
+            try:
+                spec_obj = json.loads(pr["spec_json"] or "{}")
+                rules_count += len(spec_obj.get("rules", []))
+            except Exception:
+                pass
         if rules_count <= 0:
             rules_count = 8
         transform_nodes = [
@@ -4923,21 +5263,37 @@ class GovernanceStore:
             )
         )
 
-        # Derive consumer nodes from workspace org_departments
-        overview = self.build_org_overview(ws_id)
+        # Derive consumer nodes directly from org_departments (pure RO SELECT)
+        dept_rows = con_ro.execute(
+            """
+            SELECT dept_id, name_zh, dsh_bu_scope
+            FROM org_departments
+            WHERE workspace_id = ?
+            ORDER BY
+                CASE dept_id
+                    WHEN 'federation_mediator' THEN 0
+                    WHEN 'fin_bu' THEN 1
+                    WHEN 'ecom_bu' THEN 2
+                    ELSE 3
+                END,
+                created_at ASC
+            """,
+            (ws_id,),
+        ).fetchall()
         consumer_nodes: list[KbLineageConsumerNode] = []
-        for dept in overview.departments:
-            cid = f"bu:{dept.dept_id}"
-            if dept.dsh_bu_scope == "federation_mediator":
+        for dept in dept_rows:
+            cid = f"bu:{dept['dept_id']}"
+            scope = str(dept["dsh_bu_scope"])
+            if scope == "federation_mediator":
                 acc_label = "共享口径 + k≥10 聚合总览"
-            elif dept.dsh_bu_scope == "fin_bu":
+            elif scope == "fin_bu":
                 acc_label = "财务口径对账 + 聚合只读"
             else:
                 acc_label = "电商运营问数 + 聚合只读"
             consumer_nodes.append(
                 KbLineageConsumerNode(
                     id=cid,
-                    label_zh=dept.name_zh,
+                    label_zh=str(dept["name_zh"]),
                     access_label=acc_label,
                 )
             )
@@ -4972,128 +5328,72 @@ class GovernanceStore:
         actor_role: str,
         limit: int,
     ) -> tuple[list[KbViewDataColumn], list[dict[str, Any]]]:
-        """Run deterministic read-only DuckDB queries producing PII-free, k>=10 rows for a KB entry."""
+        """Run declarative, Silver-first read-only DuckDB queries producing PII-free, k>=10 rows."""
         field_meta_by_key: dict[str, KbSchemaField] = {f.key: f for f in entry.fields if f.selected}
         if not field_meta_by_key:
             field_meta_by_key = {f.key: f for f in entry.fields}
 
-        if not ws.seeded or not ws.dataset_dir:
-            cols = [
-                KbViewDataColumn(
-                    key=f.key,
-                    label_zh=f.label_zh,
-                    dtype=f.json_type,
-                    access_tier=f.access_tier,
-                )
-                for f in field_meta_by_key.values()
-            ]
-            return cols, []
-
-        dataset_root = Path(ws.dataset_dir).resolve()
-        p_dim = dataset_root / "dim_channel_campaign_map_dirty.csv"
-        p_orders = dataset_root / "ods_ch_order_events_raw.parquet"
-        p_returns = dataset_root / "ods_erp_returns_clawbacks_raw.parquet"
-        p_fin_rev = dataset_root / "fin_recognized_rev_gl.csv"
-        p_fin_mktg = dataset_root / "fin_accrued_mktg_ledger.csv"
-
-        is_channel_sku = entry.entry_id == "kbe_baseline_channel_sku" or (
+        # Case A: Custom KB referencing uploaded tables (PEP-checked per actor, never cross-actor cached)
+        is_channel_sku = entry.entry_id.startswith("kbe_baseline_channel_sku") or (
             "sku_key" in field_meta_by_key and "campaign_id" in field_meta_by_key
         )
+        canonical_requested = {_KB_METRIC_ALIASES.get(k, k) for k in field_meta_by_key}
         is_rev_or_mktg = (
-            entry.entry_id == "kbe_baseline_rev_recognition"
-            or any(
-                k in field_meta_by_key
-                for k in (
-                    "gmv_paid_wan",
-                    "valid_order_wan",
-                    "t21_return_wan",
-                    "fin_net_revenue_wan",
-                    "fin_accrued_mktg_wan",
-                    "ecom_ad_spend_wan",
-                    "accrued_roi",
-                )
-            )
+            entry.entry_id.startswith("kbe_baseline_rev_recognition")
+            or bool(canonical_requested & _KB_REV_MKTG_METRIC_KEYS)
             or any(
                 t in entry.source_tables
                 for t in ("fin_recognized_rev_gl", "fin_accrued_mktg_ledger")
             )
         )
 
-        # Case 1: Channel & SKU Master Data KB
-        if is_channel_sku and p_dim.is_file() and p_orders.is_file():
-            dim_sql = str(p_dim).replace("'", "''")
-            ord_sql = str(p_orders).replace("'", "''")
-            con = duckdb.connect(":memory:")
-            try:
-                sql = f"""
-                    WITH clean_dim AS (
-                        SELECT
-                            UPPER(TRIM(raw_campaign_id)) AS campaign_id,
-                            ANY_VALUE(TRIM(channel_id)) AS channel_id,
-                            ANY_VALUE(TRIM(channel_name_zh)) AS channel_name_zh
-                        FROM read_csv_auto('{dim_sql}', header=true)
-                        WHERE campaign_tier != 'LEGACY_STALE'
-                          AND TRIM(channel_id) IN ('CH1', 'CH2', 'CH3', 'CH4')
-                        GROUP BY UPPER(TRIM(raw_campaign_id))
-                    ),
-                    orders_mapped AS (
-                        SELECT
-                            COALESCE(
-                                d.channel_id,
-                                CASE
-                                    WHEN UPPER(o.campaign_id) LIKE '%DY%' OR UPPER(o.campaign_id) LIKE '%CH1%' THEN 'CH1'
-                                    WHEN UPPER(o.campaign_id) LIKE '%XHS%' OR UPPER(o.campaign_id) LIKE '%CH2%' THEN 'CH2'
-                                    WHEN UPPER(o.campaign_id) LIKE '%TM%' OR UPPER(o.campaign_id) LIKE '%CH3%' THEN 'CH3'
-                                    ELSE 'CH4'
-                                END
-                            ) AS channel_id,
-                            COALESCE(
-                                d.channel_name_zh,
-                                CASE
-                                    WHEN UPPER(o.campaign_id) LIKE '%DY%' OR UPPER(o.campaign_id) LIKE '%CH1%' THEN '抖音直播'
-                                    WHEN UPPER(o.campaign_id) LIKE '%XHS%' OR UPPER(o.campaign_id) LIKE '%CH2%' THEN '小红书'
-                                    WHEN UPPER(o.campaign_id) LIKE '%TM%' OR UPPER(o.campaign_id) LIKE '%CH3%' THEN '天猫旗舰'
-                                    ELSE '私域小程序'
-                                END
-                            ) AS channel_name_zh,
-                            UPPER(TRIM(o.campaign_id)) AS campaign_id,
-                            o.sku_id AS sku_key
-                        FROM read_parquet('{ord_sql}') o
-                        LEFT JOIN clean_dim d
-                          ON d.campaign_id = UPPER(TRIM(o.campaign_id))
-                        WHERE NOT COALESCE(o.is_deleted, FALSE)
-                          AND o.raw_status != 'QA_STRESS'
+        if not ws.seeded or not ws.dataset_dir:
+            for tname in entry.source_tables:
+                upl = self.get_uploaded_file(ws.workspace_id, tname)
+                if upl is not None and (
+                    upl.access_tier == "SHARED_CONTRACT"
+                    or upl.bu_id == actor_bu
+                    or actor_role == "super_admin"
+                ):
+                    _, pcols, prows, _ = self.read_uploaded_file_preview(
+                        ws.workspace_id,
+                        upl,
+                        limit=min(limit, 20),
+                        super_admin_mask=(actor_role == "super_admin"),
                     )
-                    SELECT
-                        channel_id,
-                        ANY_VALUE(channel_name_zh) AS channel_name_zh,
-                        MIN(campaign_id) AS campaign_id,
-                        sku_key,
-                        CASE (TRY_CAST(RIGHT(sku_key, 5) AS INTEGER) % 3)
-                            WHEN 0 THEN '轻量冲锋衣'
-                            WHEN 1 THEN '露营装备'
-                            ELSE '徒步背包'
-                        END AS sku_category,
-                        TRUE AS is_active_channel,
-                        CAST(COUNT(*) AS BIGINT) AS order_count
-                    FROM orders_mapped
-                    GROUP BY channel_id, sku_key
-                    HAVING COUNT(*) >= 10
-                    ORDER BY order_count DESC, channel_id ASC, sku_key ASC
-                    LIMIT {limit}
-                """
-                fetched = con.execute(sql).fetchall()
-            finally:
-                con.close()
-
+                    return (
+                        [
+                            KbViewDataColumn(
+                                key=c.name, label_zh=c.name, dtype=c.dtype, access_tier=upl.access_tier
+                            )
+                            for c in pcols
+                        ],
+                        prows,
+                    )
             cols = [
-                KbViewDataColumn(key="channel_id", label_zh="标准渠道编码", dtype="string", access_tier="SHARED_CONTRACT"),
-                KbViewDataColumn(key="channel_name_zh", label_zh="渠道中文名称", dtype="string", access_tier="SHARED_CONTRACT"),
-                KbViewDataColumn(key="campaign_id", label_zh="标准投放活动ID", dtype="string", access_tier="SHARED_CONTRACT"),
-                KbViewDataColumn(key="sku_key", label_zh="商品标准 SKU 编码", dtype="string", access_tier="SHARED_CONTRACT"),
-                KbViewDataColumn(key="sku_category", label_zh="商品核心品类", dtype="string", access_tier="SHARED_CONTRACT"),
-                KbViewDataColumn(key="is_active_channel", label_zh="是否活跃在投渠道", dtype="boolean", access_tier="SHARED_CONTRACT"),
-                KbViewDataColumn(key="order_count", label_zh="聚合有效订单数 (k≥10)", dtype="integer", access_tier="BOUNDARY_AGGREGATE"),
+                KbViewDataColumn(
+                    key=f.key, label_zh=f.label_zh, dtype=f.json_type, access_tier=f.access_tier
+                )
+                for f in field_meta_by_key.values()
+            ]
+            return cols, []
+
+        bu_map = {b.bu_id: b for b in ws.business_units}
+        ecom_ready = bool(bu_map.get("ecom_bu") and bu_map["ecom_bu"].silver_compiled)
+        fin_ready = bool(bu_map.get("fin_bu") and bu_map["fin_bu"].silver_compiled)
+        analytics_exists = self.workspace_analytics_db(ws.workspace_id).is_file()
+        manifest_key = ws.manifest_sha256 or ws.workspace_id
+        dataset_root = Path(ws.dataset_dir).resolve()
+
+        # Case 1: Channel & SKU Master Data KB (declarative Silver-first -> fast explicit-CSV fallback)
+        if is_channel_sku:
+            if analytics_exists and ecom_ready:
+                fetched = self._query_kb_silver_cached(ws.workspace_id, "channel_sku")[:limit]
+            else:
+                fetched = self._query_kb_raw_fallback(dataset_root, manifest_key, "channel_sku")[:limit]
+            cols = [
+                KbViewDataColumn(key=k, label_zh=lbl, dtype=dt, access_tier=tr)
+                for k, lbl, dt, tr in _KB_CHANNEL_SKU_COLUMNS
             ]
             rows = [
                 {
@@ -5109,170 +5409,46 @@ class GovernanceStore:
             ]
             return cols, rows
 
-        # Case 2: Revenue Recognition / Cross-BU Revenue & Marketing Bridge KB
-        if is_rev_or_mktg and p_fin_rev.is_file():
-            rev_sql = str(p_fin_rev).replace("'", "''")
-            ret_sql = str(p_returns).replace("'", "''") if p_returns.is_file() else None
-            mktg_sql = str(p_fin_mktg).replace("'", "''") if p_fin_mktg.is_file() else None
-            con = duckdb.connect(":memory:")
-            try:
-                ret_cte = (
-                    f"""
-                    ret_agg AS (
-                        SELECT
-                            order_fiscal_month AS fiscal_month,
-                            channel_id,
-                            ROUND(SUM(CASE WHEN refund_stage = 'PRE_SHIP_7D' THEN refund_amt_cny ELSE 0 END) / 10000.0, 2) AS pre_ship_cancel_wan,
-                            ROUND(SUM(CASE WHEN refund_stage = 'POST_DELIVERY_T8_T21' THEN refund_amt_cny ELSE 0 END) / 10000.0, 2) AS post_t21_return_wan
-                        FROM read_parquet('{ret_sql}')
-                        WHERE webhook_retry_seq = 1
-                        GROUP BY order_fiscal_month, channel_id
-                        HAVING COUNT(*) >= 10
-                    )
-                    """
-                    if ret_sql
-                    else """
-                    ret_agg AS (
-                        SELECT '' AS fiscal_month, '' AS channel_id, 0.0 AS pre_ship_cancel_wan, 0.0 AS post_t21_return_wan WHERE FALSE
-                    )
-                    """
-                )
-                mktg_cte = (
-                    f"""
-                    mktg_parsed AS (
-                        SELECT
-                            fiscal_month,
-                            channel_id,
-                            entry_type,
-                            CASE
-                                WHEN CONTAINS(raw_amount_text, '万') THEN
-                                    TRY_CAST(REPLACE(REPLACE(REPLACE(TRIM(raw_amount_text), '¥', ''), ',', ''), '万', '') AS DOUBLE) * 10000.0
-                                ELSE
-                                    TRY_CAST(REPLACE(REPLACE(TRIM(raw_amount_text), '¥', ''), ',', '') AS DOUBLE)
-                            END AS amt_cny
-                        FROM read_csv_auto('{mktg_sql}', header=true)
-                    ),
-                    mktg_agg AS (
-                        SELECT
-                            fiscal_month,
-                            channel_id,
-                            ROUND(SUM(CASE WHEN entry_type = 'DIRECT_AD_BILLING' THEN COALESCE(amt_cny, 0) ELSE 0 END) / 10000.0, 2) AS ecom_ad_spend_wan,
-                            ROUND(SUM(COALESCE(amt_cny, 0)) / 10000.0, 2) AS fin_accrued_mktg_wan
-                        FROM mktg_parsed
-                        GROUP BY fiscal_month, channel_id
-                        HAVING COUNT(*) >= 10
-                    )
-                    """
-                    if mktg_sql
-                    else """
-                    mktg_agg AS (
-                        SELECT '' AS fiscal_month, '' AS channel_id, 0.0 AS ecom_ad_spend_wan, 0.0 AS fin_accrued_mktg_wan WHERE FALSE
-                    )
-                    """
-                )
-                sql = f"""
-                    WITH rev_agg AS (
-                        SELECT
-                            fiscal_month,
-                            channel_id,
-                            COUNT(*) AS gl_row_cnt,
-                            ROUND(SUM(CASE WHEN account_category = 'GROSS_GMV_BILLING' THEN recognized_amt_cny ELSE 0 END) / 10000.0, 2) AS gmv_paid_wan,
-                            ROUND(ABS(SUM(CASE WHEN account_category = 'PLATFORM_COUPON_CONTRA' THEN recognized_amt_cny ELSE 0 END)) / 10000.0, 2) AS coupon_contra_wan,
-                            ROUND(ABS(SUM(CASE WHEN account_category = 'RETURN_RESERVE_T21' THEN recognized_amt_cny ELSE 0 END)) / 10000.0, 2) AS return_reserve_wan,
-                            ROUND(SUM(CASE WHEN gl_group = 'REVENUE' THEN recognized_amt_cny ELSE 0 END) / 10000.0, 2) AS fin_net_revenue_wan,
-                            ROUND(SUM(CASE WHEN gl_group = 'COST_OF_SALES' THEN recognized_amt_cny ELSE 0 END) / 10000.0, 2) AS cogs_neg_wan
-                        FROM read_csv_auto('{rev_sql}', header=true)
-                        GROUP BY fiscal_month, channel_id
-                        HAVING COUNT(*) >= 10
-                    ),
-                    {ret_cte},
-                    {mktg_cte}
-                    SELECT
-                        r.fiscal_month,
-                        r.channel_id,
-                        r.gmv_paid_wan,
-                        ROUND(r.gmv_paid_wan - r.coupon_contra_wan - COALESCE(ret.pre_ship_cancel_wan, 0.0), 2) AS valid_order_wan,
-                        COALESCE(ret.post_t21_return_wan, r.return_reserve_wan) AS t21_return_wan,
-                        r.fin_net_revenue_wan,
-                        COALESCE(m.ecom_ad_spend_wan, 0.0) AS ecom_ad_spend_wan,
-                        COALESCE(m.fin_accrued_mktg_wan, 0.0) AS fin_accrued_mktg_wan,
-                        CASE
-                            WHEN COALESCE(m.fin_accrued_mktg_wan, 0.0) > 0
-                            THEN ROUND(r.fin_net_revenue_wan / m.fin_accrued_mktg_wan, 2)
-                            ELSE 0.0
-                        END AS accrued_roi,
-                        ROUND(r.fin_net_revenue_wan + r.cogs_neg_wan - COALESCE(m.fin_accrued_mktg_wan, 0.0), 2) AS cm2_margin_wan
-                    FROM rev_agg r
-                    LEFT JOIN ret_agg ret
-                      ON ret.fiscal_month = r.fiscal_month AND ret.channel_id = r.channel_id
-                    LEFT JOIN mktg_agg m
-                      ON m.fiscal_month = r.fiscal_month AND m.channel_id = r.channel_id
-                    ORDER BY
-                        CASE WHEN r.fiscal_month = '2026-10' THEN 0 ELSE 1 END,
-                        r.fiscal_month DESC,
-                        r.channel_id ASC
-                    LIMIT {limit}
-                """
-                fetched = con.execute(sql).fetchall()
-            finally:
-                con.close()
+        # Case 2: Revenue Recognition & Cross-BU Marketing Bridge KB (all field-key aliases unified!)
+        if is_rev_or_mktg:
+            if analytics_exists and ecom_ready and fin_ready:
+                fetched = self._query_kb_silver_cached(ws.workspace_id, "rev_mktg")[:limit]
+            else:
+                fetched = self._query_kb_raw_fallback(dataset_root, manifest_key, "rev_mktg")[:limit]
 
-            all_metrics: dict[str, tuple[str, str, AccessTier]] = {
-                "fiscal_month": ("财报归属月份", "string", "SHARED_CONTRACT"),
-                "channel_id": ("标准渠道编码", "string", "SHARED_CONTRACT"),
-                "gmv_paid_wan": ("电商支付 GMV (万元)", "number", "BOUNDARY_AGGREGATE"),
-                "valid_order_wan": ("电商有效成交额 (万元)", "number", "BOUNDARY_AGGREGATE"),
-                "t21_return_wan": ("T+21 跨期退货扣减 (万元)", "number", "BOUNDARY_AGGREGATE"),
-                "fin_net_revenue_wan": ("财务净确收收入 (万元)", "number", "BOUNDARY_AGGREGATE"),
-                "ecom_ad_spend_wan": ("电商直投广告费 (万元)", "number", "BOUNDARY_AGGREGATE"),
-                "fin_accrued_mktg_wan": ("财务权责营销总计 (万元)", "number", "BOUNDARY_AGGREGATE"),
-                "accrued_roi": ("财务口径综合 ROI", "number", "BOUNDARY_AGGREGATE"),
-                "cm2_margin_wan": ("渠道贡献毛利 CM2 (万元)", "number", "BOUNDARY_AGGREGATE"),
-            }
-            ordered_keys = ["fiscal_month", "channel_id"]
+            # Preserve the entry's exact requested keys (resolving every alias cleanly without dropping columns!)
+            selected_pairs: list[tuple[str, str]] = [
+                ("fiscal_month", "fiscal_month"),
+                ("channel_id", "channel_id"),
+            ]
+            seen_out_keys = {"fiscal_month", "channel_id"}
             for fkey in field_meta_by_key:
-                if fkey in all_metrics and fkey not in ordered_keys:
-                    ordered_keys.append(fkey)
-            if len(ordered_keys) <= 2:
-                ordered_keys = [
-                    "fiscal_month",
-                    "channel_id",
-                    "gmv_paid_wan",
-                    "valid_order_wan",
-                    "t21_return_wan",
-                    "fin_net_revenue_wan",
-                ]
+                canon = _KB_METRIC_ALIASES.get(fkey, fkey)
+                if canon in _KB_METRIC_SPEC and fkey not in seen_out_keys:
+                    selected_pairs.append((fkey, canon))
+                    seen_out_keys.add(fkey)
+            if len(selected_pairs) <= 2:
+                selected_pairs = [(k, k) for k in _KB_REV_DEFAULT_KEYS]
 
             cols = []
-            for k in ordered_keys:
-                f = field_meta_by_key.get(k)
-                lbl, dt, tr = all_metrics[k]
+            for out_key, canon in selected_pairs:
+                f = field_meta_by_key.get(out_key)
+                lbl, dt, tr, _ = _KB_METRIC_SPEC[canon]
                 cols.append(
                     KbViewDataColumn(
-                        key=k,
+                        key=out_key,
                         label_zh=f.label_zh if f else lbl,
                         dtype=f.json_type if f else dt,
                         access_tier=f.access_tier if f else tr,
                     )
                 )
-            raw_key_idx = {
-                "fiscal_month": 0,
-                "channel_id": 1,
-                "gmv_paid_wan": 2,
-                "valid_order_wan": 3,
-                "t21_return_wan": 4,
-                "fin_net_revenue_wan": 5,
-                "ecom_ad_spend_wan": 6,
-                "fin_accrued_mktg_wan": 7,
-                "accrued_roi": 8,
-                "cm2_margin_wan": 9,
-            }
-            rows = []
-            for tup in fetched:
-                row_obj: dict[str, Any] = {}
-                for k in ordered_keys:
-                    row_obj[k] = _json_safe_value(tup[raw_key_idx[k]])
-                rows.append(row_obj)
+            rows = [
+                {
+                    out_key: _json_safe_value(tup[_KB_METRIC_SPEC[canon][3]])
+                    for out_key, canon in selected_pairs
+                }
+                for tup in fetched
+            ]
             return cols, rows
 
         # Case 3: Custom KB referencing uploaded or shared tables (strictly masked!)
@@ -5292,52 +5468,232 @@ class GovernanceStore:
                 return (
                     [
                         KbViewDataColumn(
-                            key=c.name,
-                            label_zh=c.name,
-                            dtype=c.dtype,
-                            access_tier=upl.access_tier,
+                            key=c.name, label_zh=c.name, dtype=c.dtype, access_tier=upl.access_tier
                         )
                         for c in pcols
                     ],
                     prows,
                 )
 
-        # Fallback: safe k-anonymous channel summary from fin_recognized_rev_gl.csv
-        if p_fin_rev.is_file():
-            rev_sql = str(p_fin_rev).replace("'", "''")
-            con = duckdb.connect(":memory:")
-            try:
-                fetched = con.execute(
+        # Fallback: safe k-anonymous channel summary from Silver or explicit-CSV raw file
+        if analytics_exists and fin_ready:
+            fetched = self._query_kb_silver_cached(ws.workspace_id, "fin_summary")[:limit]
+        else:
+            fetched = self._query_kb_raw_fallback(dataset_root, manifest_key, "fin_summary")[:limit]
+        if not fetched:
+            return [], []
+        return (
+            [
+                KbViewDataColumn(key="fiscal_month", label_zh="财报归属月份", dtype="string", access_tier="SHARED_CONTRACT"),
+                KbViewDataColumn(key="channel_id", label_zh="标准渠道编码", dtype="string", access_tier="SHARED_CONTRACT"),
+                KbViewDataColumn(key="fin_net_revenue_wan", label_zh="财务净确收收入 (万元)", dtype="number", access_tier="BOUNDARY_AGGREGATE"),
+            ],
+            [
+                {
+                    "fiscal_month": str(r[0]),
+                    "channel_id": str(r[1]),
+                    "fin_net_revenue_wan": _json_safe_value(r[2]),
+                }
+                for r in fetched
+            ],
+        )
+
+    def _query_kb_silver_cached(
+        self,
+        workspace_id: str,
+        profile: str,
+    ) -> list[tuple[Any, ...]]:
+        """Query materialized Silver tables via pooled RO DuckDB conn, cached by compile revision."""
+        silver_rev = self.get_silver_compile_revision(workspace_id)
+        cache_key = (workspace_id, silver_rev, profile)
+        with self._duckdb_lock:
+            cached = self._silver_view_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        con = self.get_ro_duckdb_conn(workspace_id, expected_revision=silver_rev)
+        try:
+            rows = con.execute(_KB_SILVER_SQL[profile], [50]).fetchall()
+        finally:
+            con.close()
+        with self._duckdb_lock:
+            if len(self._silver_view_cache) >= 32:
+                self._silver_view_cache.pop(next(iter(self._silver_view_cache)))
+            self._silver_view_cache[cache_key] = rows
+        return rows
+
+    def _query_kb_raw_fallback(
+        self,
+        dataset_root: Path,
+        manifest_key: str,
+        profile: str,
+    ) -> list[tuple[Any, ...]]:
+        """Fast explicit-CSV fallback for k-anonymous KB views before Silver compilation (manifest-keyed cache)."""
+        cache_key = (manifest_key, profile)
+        with self._duckdb_lock:
+            cached = self._raw_view_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        p_dim = dataset_root / "dim_channel_campaign_map_dirty.csv"
+        p_orders = dataset_root / "ods_ch_order_events_raw.parquet"
+        p_returns = dataset_root / "ods_erp_returns_clawbacks_raw.parquet"
+        p_fin_rev = dataset_root / "fin_recognized_rev_gl.csv"
+        p_fin_mktg = dataset_root / "fin_accrued_mktg_ledger.csv"
+
+        con = self._get_memory_duckdb_cursor()
+        try:
+            if profile == "channel_sku" and p_dim.is_file() and p_orders.is_file():
+                dim_expr = build_csv_read_expr(
+                    "'" + str(p_dim).replace("'", "''") + "'",
+                    "dim_channel_campaign_map_dirty",
+                )
+                ord_lit = "'" + str(p_orders).replace("'", "''") + "'"
+                rows = con.execute(
                     f"""
+                    WITH clean_dim AS (
+                        SELECT
+                            UPPER(TRIM(raw_campaign_id)) AS campaign_id,
+                            ANY_VALUE(TRIM(channel_id)) AS channel_id,
+                            ANY_VALUE(TRIM(channel_name_zh)) AS channel_name_zh
+                        FROM {dim_expr}
+                        WHERE campaign_tier != 'LEGACY_STALE'
+                          AND TRIM(channel_id) IN ('CH1', 'CH2', 'CH3', 'CH4')
+                        GROUP BY UPPER(TRIM(raw_campaign_id))
+                    ),
+                    orders_mapped AS (
+                        SELECT
+                            COALESCE(d.channel_id,
+                                CASE
+                                    WHEN UPPER(o.campaign_id) LIKE '%DY%' OR UPPER(o.campaign_id) LIKE '%CH1%' THEN 'CH1'
+                                    WHEN UPPER(o.campaign_id) LIKE '%XHS%' OR UPPER(o.campaign_id) LIKE '%CH2%' THEN 'CH2'
+                                    WHEN UPPER(o.campaign_id) LIKE '%TM%' OR UPPER(o.campaign_id) LIKE '%CH3%' THEN 'CH3'
+                                    ELSE 'CH4'
+                                END) AS channel_id,
+                            COALESCE(d.channel_name_zh,
+                                CASE
+                                    WHEN UPPER(o.campaign_id) LIKE '%DY%' OR UPPER(o.campaign_id) LIKE '%CH1%' THEN '抖音直播'
+                                    WHEN UPPER(o.campaign_id) LIKE '%XHS%' OR UPPER(o.campaign_id) LIKE '%CH2%' THEN '小红书'
+                                    WHEN UPPER(o.campaign_id) LIKE '%TM%' OR UPPER(o.campaign_id) LIKE '%CH3%' THEN '天猫旗舰'
+                                    ELSE '私域小程序'
+                                END) AS channel_name_zh,
+                            UPPER(TRIM(o.campaign_id)) AS campaign_id,
+                            o.sku_id AS sku_key
+                        FROM read_parquet({ord_lit}) o
+                        LEFT JOIN clean_dim d ON d.campaign_id = UPPER(TRIM(o.campaign_id))
+                        WHERE NOT COALESCE(o.is_deleted, FALSE) AND o.raw_status != 'QA_STRESS'
+                    )
                     SELECT
-                        fiscal_month,
                         channel_id,
-                        ROUND(SUM(CASE WHEN gl_group = 'REVENUE' THEN recognized_amt_cny ELSE 0 END) / 10000.0, 2) AS fin_net_revenue_wan
-                    FROM read_csv_auto('{rev_sql}', header=true)
-                    GROUP BY fiscal_month, channel_id
+                        ANY_VALUE(channel_name_zh) AS channel_name_zh,
+                        MIN(campaign_id) AS campaign_id,
+                        sku_key,
+                        CASE (TRY_CAST(RIGHT(sku_key, 5) AS INTEGER) % 3)
+                            WHEN 0 THEN '轻量冲锋衣' WHEN 1 THEN '露营装备' ELSE '徒步背包'
+                        END AS sku_category,
+                        TRUE AS is_active_channel,
+                        CAST(COUNT(*) AS BIGINT) AS order_count
+                    FROM orders_mapped
+                    GROUP BY channel_id, sku_key
                     HAVING COUNT(*) >= 10
-                    ORDER BY CASE WHEN fiscal_month = '2026-10' THEN 0 ELSE 1 END, fiscal_month DESC, channel_id ASC
-                    LIMIT {limit}
+                    ORDER BY order_count DESC, channel_id ASC, sku_key ASC
+                    LIMIT 50
                     """
                 ).fetchall()
-            finally:
-                con.close()
-            return (
-                [
-                    KbViewDataColumn(key="fiscal_month", label_zh="财报归属月份", dtype="string", access_tier="SHARED_CONTRACT"),
-                    KbViewDataColumn(key="channel_id", label_zh="标准渠道编码", dtype="string", access_tier="SHARED_CONTRACT"),
-                    KbViewDataColumn(key="fin_net_revenue_wan", label_zh="财务净确收收入 (万元)", dtype="number", access_tier="BOUNDARY_AGGREGATE"),
-                ],
-                [
-                    {
-                        "fiscal_month": str(r[0]),
-                        "channel_id": str(r[1]),
-                        "fin_net_revenue_wan": _json_safe_value(r[2]),
-                    }
-                    for r in fetched
-                ],
-            )
-        return [], []
+            elif profile == "rev_mktg" and p_fin_rev.is_file():
+                rev_expr = build_csv_read_expr(
+                    "'" + str(p_fin_rev).replace("'", "''") + "'",
+                    "fin_recognized_rev_gl",
+                )
+                ret_lit = "'" + str(p_returns).replace("'", "''") + "'"
+                ret_cte = (
+                    f"""
+                    ret_agg AS (
+                        SELECT order_fiscal_month AS fiscal_month, channel_id,
+                            ROUND(SUM(CASE WHEN refund_stage = 'PRE_SHIP_7D' THEN refund_amt_cny ELSE 0 END) / 10000.0, 2) AS pre_ship_cancel_wan,
+                            ROUND(SUM(CASE WHEN refund_stage = 'POST_DELIVERY_T8_T21' THEN refund_amt_cny ELSE 0 END) / 10000.0, 2) AS post_t21_return_wan
+                        FROM read_parquet({ret_lit})
+                        WHERE webhook_retry_seq = 1
+                        GROUP BY order_fiscal_month, channel_id HAVING COUNT(*) >= 10
+                    )
+                    """
+                    if p_returns.is_file()
+                    else "ret_agg AS (SELECT '' AS fiscal_month, '' AS channel_id, 0.0 AS pre_ship_cancel_wan, 0.0 AS post_t21_return_wan WHERE FALSE)"
+                )
+                mktg_cte = (
+                    f"""
+                    mktg_agg AS (
+                        SELECT fiscal_month, channel_id,
+                            ROUND(SUM(CASE WHEN entry_type = 'DIRECT_AD_BILLING' THEN amt_cny ELSE 0 END) / 10000.0, 2) AS ecom_ad_spend_wan,
+                            ROUND(SUM(amt_cny) / 10000.0, 2) AS fin_accrued_mktg_wan
+                        FROM (
+                            SELECT fiscal_month, channel_id, entry_type,
+                                COALESCE(CASE
+                                    WHEN CONTAINS(raw_amount_text, '万') THEN TRY_CAST(REPLACE(REPLACE(REPLACE(TRIM(raw_amount_text), '¥', ''), ',', ''), '万', '') AS DOUBLE) * 10000.0
+                                    ELSE TRY_CAST(REPLACE(REPLACE(TRIM(raw_amount_text), '¥', ''), ',', '') AS DOUBLE)
+                                END, 0.0) AS amt_cny
+                            FROM {build_csv_read_expr("'" + str(p_fin_mktg).replace("'", "''") + "'", "fin_accrued_mktg_ledger")}
+                        )
+                        GROUP BY fiscal_month, channel_id HAVING COUNT(*) >= 10
+                    )
+                    """
+                    if p_fin_mktg.is_file()
+                    else "mktg_agg AS (SELECT '' AS fiscal_month, '' AS channel_id, 0.0 AS ecom_ad_spend_wan, 0.0 AS fin_accrued_mktg_wan WHERE FALSE)"
+                )
+                rows = con.execute(
+                    f"""
+                    WITH rev_agg AS (
+                        SELECT fiscal_month, channel_id,
+                            ROUND(SUM(CASE WHEN account_category = 'GROSS_GMV_BILLING' THEN recognized_amt_cny ELSE 0 END) / 10000.0, 2) AS gmv_paid_wan,
+                            ROUND(ABS(SUM(CASE WHEN account_category = 'PLATFORM_COUPON_CONTRA' THEN recognized_amt_cny ELSE 0 END)) / 10000.0, 2) AS coupon_contra_wan,
+                            ROUND(ABS(SUM(CASE WHEN account_category = 'RETURN_RESERVE_T21' THEN recognized_amt_cny ELSE 0 END)) / 10000.0, 2) AS return_reserve_wan,
+                            ROUND(SUM(CASE WHEN gl_group = 'REVENUE' THEN recognized_amt_cny ELSE 0 END) / 10000.0, 2) AS fin_net_revenue_wan,
+                            ROUND(SUM(CASE WHEN gl_group = 'COST_OF_SALES' THEN recognized_amt_cny ELSE 0 END) / 10000.0, 2) AS cogs_neg_wan
+                        FROM {rev_expr}
+                        GROUP BY fiscal_month, channel_id HAVING COUNT(*) >= 10
+                    ),
+                    {ret_cte},
+                    {mktg_cte}
+                    SELECT r.fiscal_month, r.channel_id, r.gmv_paid_wan,
+                        ROUND(r.gmv_paid_wan - r.coupon_contra_wan - COALESCE(ret.pre_ship_cancel_wan, 0.0), 2) AS valid_order_wan,
+                        COALESCE(ret.post_t21_return_wan, r.return_reserve_wan) AS t21_return_wan,
+                        r.fin_net_revenue_wan,
+                        COALESCE(m.ecom_ad_spend_wan, 0.0) AS ecom_ad_spend_wan,
+                        COALESCE(m.fin_accrued_mktg_wan, 0.0) AS fin_accrued_mktg_wan,
+                        CASE WHEN COALESCE(m.fin_accrued_mktg_wan, 0.0) > 0
+                            THEN ROUND(r.fin_net_revenue_wan / m.fin_accrued_mktg_wan, 2) ELSE 0.0 END AS accrued_roi,
+                        ROUND(r.fin_net_revenue_wan + r.cogs_neg_wan - COALESCE(m.fin_accrued_mktg_wan, 0.0), 2) AS cm2_margin_wan
+                    FROM rev_agg r
+                    LEFT JOIN ret_agg ret ON ret.fiscal_month = r.fiscal_month AND ret.channel_id = r.channel_id
+                    LEFT JOIN mktg_agg m ON m.fiscal_month = r.fiscal_month AND m.channel_id = r.channel_id
+                    ORDER BY CASE WHEN r.fiscal_month = '2026-10' THEN 0 ELSE 1 END, r.fiscal_month DESC, r.channel_id ASC
+                    LIMIT 50
+                    """
+                ).fetchall()
+            elif profile == "fin_summary" and p_fin_rev.is_file():
+                rev_expr = build_csv_read_expr(
+                    "'" + str(p_fin_rev).replace("'", "''") + "'",
+                    "fin_recognized_rev_gl",
+                )
+                rows = con.execute(
+                    f"""
+                    SELECT fiscal_month, channel_id,
+                        ROUND(SUM(CASE WHEN gl_group = 'REVENUE' THEN recognized_amt_cny ELSE 0 END) / 10000.0, 2) AS fin_net_revenue_wan
+                    FROM {rev_expr}
+                    GROUP BY fiscal_month, channel_id HAVING COUNT(*) >= 10
+                    ORDER BY CASE WHEN fiscal_month = '2026-10' THEN 0 ELSE 1 END, fiscal_month DESC, channel_id ASC
+                    LIMIT 50
+                    """
+                ).fetchall()
+            else:
+                rows = []
+        finally:
+            con.close()
+
+        with self._duckdb_lock:
+            if len(self._raw_view_cache) >= 24:
+                self._raw_view_cache.pop(next(iter(self._raw_view_cache)))
+            self._raw_view_cache[cache_key] = rows
+        return rows
 
     # -----------------------------------------------------------------------
     # Read-Only Preview Fetchers (MUST ONLY BE CALLED AFTER PEP AUTHORIZATION)
@@ -5416,18 +5772,13 @@ class GovernanceStore:
         reader_expr = (
             f"read_parquet('{escaped_path}')"
             if fmt == "parquet"
-            else f"read_csv_auto('{escaped_path}', all_varchar=true)"
+            else build_csv_read_expr(f"'{escaped_path}'", table_name, all_varchar=True)
         )
 
         sensitive_cols = set(DEFAULT_PII_OR_SECRET_COLUMNS) | set(src.get("pii_columns", []))
-        con = duckdb.connect(":memory:")
+        verified_row_count = int(src.get("row_count") or 0)
+        con = self._get_memory_duckdb_cursor()
         try:
-            desc_rows = con.execute(f"DESCRIBE SELECT * FROM {reader_expr}").fetchall()
-            col_names = [str(r[0]) for r in desc_rows]
-            col_types = {str(r[0]): str(r[1]) for r in desc_rows}
-            total_row = con.execute(f"SELECT COUNT(*) FROM {reader_expr}").fetchone()
-            total_rows = int(total_row[0]) if total_row else int(src["row_count"])
-
             # Representative real dirty-data sampling (strictly real rows from Zone 0 file)
             if table_name == "ods_ch_order_events_raw":
                 sample_sql = f"""
@@ -5472,7 +5823,16 @@ class GovernanceStore:
             else:
                 sample_sql = f"SELECT * FROM {reader_expr} LIMIT {bounded}"
 
-            fetched = con.execute(sample_sql).fetchall()
+            cur = con.execute(sample_sql)
+            desc = cur.description or []
+            col_names = [str(d[0]) for d in desc]
+            col_types = {str(d[0]): str(d[1]) for d in desc}
+            fetched = cur.fetchall()
+            if verified_row_count > 0:
+                total_rows = verified_row_count
+            else:
+                total_row = con.execute(f"SELECT COUNT(*) FROM {reader_expr}").fetchone()
+                total_rows = int(total_row[0]) if total_row else len(fetched)
         finally:
             con.close()
 
@@ -5544,18 +5904,24 @@ class GovernanceStore:
             "silver_fin.event_fact": ("fin_bu", True, "SELECT * FROM silver_fin.event_fact"),
         }
 
+        def _require_ready(req_bu: str) -> None:
+            if req_bu == "ecom_bu" and not ecom_ready:
+                raise StoreConflictError("silver_views_not_compiled", "电商部清洗视图尚未编译，请先执行物理清洗。")
+            if req_bu == "fin_bu" and not fin_ready:
+                raise StoreConflictError("silver_views_not_compiled", "财务部清洗视图尚未编译，请先执行物理清洗。")
+
+        # Declarative allowlisted Zone 0 -> Silver preview routing (zero arbitrary SQL!)
+        source_event_routes: dict[str, tuple[str, str, str]] = {
+            "ods_ch_order_events_raw": ("ecom_bu", "silver_ecom", "ORDER"),
+            "ods_erp_returns_clawbacks_raw": ("ecom_bu", "silver_ecom", "RETURN"),
+            "ods_ad_spend_daily_raw": ("ecom_bu", "silver_ecom", "AD_SPEND"),
+            "fin_accrued_mktg_ledger": ("fin_bu", "silver_fin", "MKTG_ACCRUAL"),
+            "fin_recognized_rev_gl": ("fin_bu", "silver_fin", "GL_RECOGNITION"),
+        }
+
         if table_name in direct_views:
             req_bu, owner_only, base_sql = direct_views[table_name]
-            if req_bu == "ecom_bu" and not ecom_ready:
-                raise StoreConflictError(
-                    "silver_views_not_compiled",
-                    "电商部清洗视图尚未编译，请先在第 3 步完成电商部只读清洗。",
-                )
-            if req_bu == "fin_bu" and not fin_ready:
-                raise StoreConflictError(
-                    "silver_views_not_compiled",
-                    "财务部清洗视图尚未编译，请先在第 3 步完成财务部只读清洗。",
-                )
+            _require_ready(req_bu)
             if owner_only and actor_bu != req_bu:
                 # Cross-BU callers automatically receive k-anonymous ledger aggregates instead of event-level rows!
                 agg_view = "silver_ecom.ledger_entry" if req_bu == "ecom_bu" else "silver_fin.ledger_entry"
@@ -5563,56 +5929,21 @@ class GovernanceStore:
                 base_sql = f"SELECT * FROM {agg_view} WHERE row_count >= 10 ORDER BY fiscal_month DESC, channel_id ASC"
             else:
                 target_view = table_name
-            count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
-            select_sql = f"{base_sql} LIMIT {bounded}"
-        elif table_name == "ods_ch_order_events_raw":
-            if not ecom_ready:
-                raise StoreConflictError("silver_views_not_compiled", "电商部清洗视图尚未编译，请先在第 3 步执行物理清洗。")
-            if actor_bu == "ecom_bu":
-                target_view = "silver_ecom.event_fact"
-                base_sql = "SELECT * FROM silver_ecom.event_fact WHERE event_type = 'ORDER' ORDER BY fiscal_month DESC"
+        elif table_name in source_event_routes:
+            req_bu, schema_name, event_type = source_event_routes[table_name]
+            _require_ready(req_bu)
+            if actor_bu == req_bu:
+                target_view = f"{schema_name}.event_fact"
+                base_sql = f"SELECT * FROM {schema_name}.event_fact WHERE event_type = '{event_type}' ORDER BY fiscal_month DESC"
             else:
-                target_view = "silver_ecom.ledger_entry"
+                target_view = f"{schema_name}.ledger_entry"
                 base_sql = (
-                    "SELECT * FROM silver_ecom.ledger_entry "
-                    "WHERE source_table = 'ods_ch_order_events_raw' AND row_count >= 10 "
+                    f"SELECT * FROM {schema_name}.ledger_entry "
+                    f"WHERE source_table = '{table_name}' AND row_count >= 10 "
                     "ORDER BY fiscal_month DESC, channel_id ASC"
                 )
-            count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
-            select_sql = f"{base_sql} LIMIT {bounded}"
-        elif table_name == "ods_erp_returns_clawbacks_raw":
-            if not ecom_ready:
-                raise StoreConflictError("silver_views_not_compiled", "电商部清洗视图尚未编译，请先在第 3 步执行物理清洗。")
-            if actor_bu == "ecom_bu":
-                target_view = "silver_ecom.event_fact"
-                base_sql = "SELECT * FROM silver_ecom.event_fact WHERE event_type = 'RETURN' ORDER BY fiscal_month DESC"
-            else:
-                target_view = "silver_ecom.ledger_entry"
-                base_sql = (
-                    "SELECT * FROM silver_ecom.ledger_entry "
-                    "WHERE source_table = 'ods_erp_returns_clawbacks_raw' AND row_count >= 10 "
-                    "ORDER BY fiscal_month DESC, channel_id ASC"
-                )
-            count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
-            select_sql = f"{base_sql} LIMIT {bounded}"
-        elif table_name == "ods_ad_spend_daily_raw":
-            if not ecom_ready:
-                raise StoreConflictError("silver_views_not_compiled", "电商部清洗视图尚未编译，请先在第 3 步执行物理清洗。")
-            if actor_bu == "ecom_bu":
-                target_view = "silver_ecom.event_fact"
-                base_sql = "SELECT * FROM silver_ecom.event_fact WHERE event_type = 'AD_SPEND' ORDER BY fiscal_month DESC"
-            else:
-                target_view = "silver_ecom.ledger_entry"
-                base_sql = (
-                    "SELECT * FROM silver_ecom.ledger_entry "
-                    "WHERE source_table = 'ods_ad_spend_daily_raw' AND row_count >= 10 "
-                    "ORDER BY fiscal_month DESC, channel_id ASC"
-                )
-            count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
-            select_sql = f"{base_sql} LIMIT {bounded}"
         elif table_name == "ods_wms_logistics_cost_raw":
-            if not ecom_ready:
-                raise StoreConflictError("silver_views_not_compiled", "电商部清洗视图尚未编译，请先在第 3 步执行物理清洗。")
+            _require_ready("ecom_bu")
             if actor_bu == "ecom_bu":
                 target_view = "silver_ecom.event_fact"
                 base_sql = "SELECT * FROM silver_ecom.event_fact WHERE event_type = 'WMS_LOGISTICS' ORDER BY fiscal_month DESC"
@@ -5625,59 +5956,37 @@ class GovernanceStore:
                     "GROUP BY fiscal_month, channel_id HAVING COUNT(*) >= 10 "
                     "ORDER BY fiscal_month DESC, channel_id ASC"
                 )
-            count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
-            select_sql = f"{base_sql} LIMIT {bounded}"
         elif table_name == "dim_channel_campaign_map_dirty":
-            if not ecom_ready:
-                raise StoreConflictError("silver_views_not_compiled", "电商部清洗视图尚未编译，请先在第 3 步执行物理清洗。")
+            _require_ready("ecom_bu")
             target_view = "silver_ecom.entity"
             base_sql = "SELECT * FROM silver_ecom.entity"
-            count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
-            select_sql = f"{base_sql} LIMIT {bounded}"
-        elif table_name == "fin_accrued_mktg_ledger":
-            if not fin_ready:
-                raise StoreConflictError("silver_views_not_compiled", "财务部清洗视图尚未编译，请先在第 3 步执行物理清洗。")
-            if actor_bu == "fin_bu":
-                target_view = "silver_fin.event_fact"
-                base_sql = "SELECT * FROM silver_fin.event_fact WHERE event_type = 'MKTG_ACCRUAL' ORDER BY fiscal_month DESC"
-            else:
-                target_view = "silver_fin.ledger_entry"
-                base_sql = (
-                    "SELECT * FROM silver_fin.ledger_entry "
-                    "WHERE source_table = 'fin_accrued_mktg_ledger' AND row_count >= 10 "
-                    "ORDER BY fiscal_month DESC, channel_id ASC"
-                )
-            count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
-            select_sql = f"{base_sql} LIMIT {bounded}"
-        elif table_name == "fin_recognized_rev_gl":
-            if not fin_ready:
-                raise StoreConflictError("silver_views_not_compiled", "财务部清洗视图尚未编译，请先在第 3 步执行物理清洗。")
-            if actor_bu == "fin_bu":
-                target_view = "silver_fin.event_fact"
-                base_sql = "SELECT * FROM silver_fin.event_fact WHERE event_type = 'GL_RECOGNITION' ORDER BY fiscal_month DESC"
-            else:
-                target_view = "silver_fin.ledger_entry"
-                base_sql = (
-                    "SELECT * FROM silver_fin.ledger_entry "
-                    "WHERE source_table = 'fin_recognized_rev_gl' AND row_count >= 10 "
-                    "ORDER BY fiscal_month DESC, channel_id ASC"
-                )
-            count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
-            select_sql = f"{base_sql} LIMIT {bounded}"
         else:
             raise StoreNotFoundError(
                 "silver_view_not_found",
                 f"数据表 {table_name!r} 没有对应的只读清洗视图。",
             )
+        count_sql = f"SELECT COUNT(*) FROM ({base_sql}) _sub"
+        select_sql = f"{base_sql} LIMIT {bounded}"
 
-        con = duckdb.connect(str(analytics_db), read_only=True)
+        silver_rev = self.get_silver_compile_revision(workspace_id)
+        count_cache_key = (workspace_id, silver_rev, f"{target_view}|{base_sql}")
+        with self._duckdb_lock:
+            cached_total = self._silver_preview_count_cache.get(count_cache_key)
+
+        con = self.get_ro_duckdb_conn(workspace_id, expected_revision=silver_rev)
         try:
-            total_row = con.execute(count_sql, params).fetchone()
-            total_rows = int(total_row[0]) if total_row else 0
-            desc_rows = con.execute(f"DESCRIBE {select_sql}", params).fetchall()
-            col_names = [str(r[0]) for r in desc_rows]
-            col_types = {str(r[0]): str(r[1]) for r in desc_rows}
-            fetched = con.execute(select_sql, params).fetchall()
+            cur = con.execute(select_sql, params)
+            desc = cur.description or []
+            col_names = [str(d[0]) for d in desc]
+            col_types = {str(d[0]): str(d[1]) for d in desc}
+            fetched = cur.fetchall()
+            if cached_total is not None:
+                total_rows = cached_total
+            else:
+                total_row = con.execute(count_sql, params).fetchone()
+                total_rows = int(total_row[0]) if total_row else len(fetched)
+                with self._duckdb_lock:
+                    self._silver_preview_count_cache[count_cache_key] = total_rows
         finally:
             con.close()
 
@@ -5925,6 +6234,38 @@ class GovernanceStore:
         ).fetchall():
             self._upsert_kb_entry_fts_in_tx(con, self._row_to_kb_entry(r))
 
+    def _load_elevated_resources_ro(
+        self,
+        con: sqlite3.Connection,
+        ws_id: str,
+        actor_bu: BuId,
+    ) -> tuple[set[str], set[str]]:
+        """Load active cross-BU grants & org elevation grants on an existing RO SQLite connection."""
+        now = datetime.now(timezone.utc)
+        c_rows = con.execute(
+            """
+            SELECT target_resource, expires_at
+            FROM cross_bu_grants
+            WHERE workspace_id = ? AND grantee_bu = ? AND revoked = 0
+            """,
+            (ws_id, actor_bu),
+        ).fetchall()
+        active_grants = {
+            str(r["target_resource"])
+            for r in c_rows
+            if _parse_iso_utc(str(r["expires_at"])) > now
+        }
+        o_rows = con.execute(
+            """
+            SELECT target_table
+            FROM org_access_grants
+            WHERE workspace_id = ? AND grantee_bu = ? AND status = 'active'
+            """,
+            (ws_id, actor_bu),
+        ).fetchall()
+        active_org_grants = {str(r["target_table"]) for r in o_rows}
+        return active_grants, active_org_grants
+
     def list_kb_assets(
         self,
         workspace_id: str,
@@ -5934,25 +6275,20 @@ class GovernanceStore:
         library_scope: KbLibraryScopeFilter = "all",
     ) -> list[KbAssetRecord]:
         ws_id = _validate_id(workspace_id, "workspace_id")
-        self.get_workspace(ws_id)
-        active_grants = {
-            g.target_resource for g in self.list_active_grants(ws_id, grantee_bu=actor_bu)
-        }
-        active_org_grants = {
-            g.target_table for g in self.list_org_grants(ws_id, grantee_bu=actor_bu, active_only=True)
-        }
+        ws = self.get_workspace(ws_id)
+        self._ensure_workspace_bootstrapped(ws_id, seeded=ws.seeded)
+        con = self._ro_connect()
+        active_grants, active_org_grants = self._load_elevated_resources_ro(con, ws_id, actor_bu)
         elevated = active_grants | active_org_grants
-        with self._tx(immediate=True) as con:
-            self._ensure_baseline_kb_assets_in_tx(con, ws_id)
-            rows = con.execute(
-                """
-                SELECT * FROM kb_assets
-                WHERE workspace_id = ? AND lifecycle = 'active_kb'
-                ORDER BY created_at DESC, asset_id ASC
-                """,
-                (ws_id,),
-            ).fetchall()
-            assets = [self._row_to_kb_asset(r) for r in rows]
+        rows = con.execute(
+            """
+            SELECT * FROM kb_assets
+            WHERE workspace_id = ? AND lifecycle = 'active_kb'
+            ORDER BY created_at DESC, asset_id ASC
+            """,
+            (ws_id,),
+        ).fetchall()
+        assets = [self._row_to_kb_asset(r) for r in rows]
         visible = [
             a
             for a in assets
@@ -5968,6 +6304,51 @@ class GovernanceStore:
         if library_scope != "all":
             visible = [a for a in visible if a.library_scope == library_scope]
         return visible
+
+    def get_kb_asset(
+        self,
+        workspace_id: str,
+        asset_id: str,
+        actor_bu: BuId = "federation_mediator",
+        actor_role: str = "bu_analyst",
+    ) -> KbAssetRecord:
+        """Read FULL KB asset metadata + full `content_md` + sanitized `media_svg` under strict PEP."""
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        ws = self.get_workspace(ws_id)
+        self._ensure_workspace_bootstrapped(ws_id, seeded=ws.seeded)
+        con = self._ro_connect()
+        row = con.execute(
+            """
+            SELECT * FROM kb_assets
+            WHERE workspace_id = ? AND asset_id = ? AND lifecycle = 'active_kb'
+            LIMIT 1
+            """,
+            (ws_id, asset_id),
+        ).fetchone()
+        if row is None:
+            raise StoreNotFoundError(
+                "kb_asset_not_found",
+                f"Knowledge base asset {asset_id!r} not found in workspace {ws_id!r}.",
+            )
+        asset = self._row_to_kb_asset(row)
+        active_grants, active_org_grants = self._load_elevated_resources_ro(con, ws_id, actor_bu)
+        elevated = active_grants | active_org_grants
+        if not _is_asset_visible_to_actor(
+            owner_bu=asset.owner_bu,
+            access_tier=asset.access_tier,
+            resource_id=asset.asset_id,
+            actor_bu=actor_bu,
+            actor_role=actor_role,
+            elevated_resources=elevated,
+        ):
+            raise StorePermissionError(
+                "kb_asset_access_denied",
+                f"Access denied to KB asset {asset_id!r} for actor_bu={actor_bu!r} "
+                f"(tier={asset.access_tier}, owner_bu={asset.owner_bu}).",
+            )
+        if asset.media_svg:
+            asset = asset.model_copy(update={"media_svg": _sanitize_svg_text(asset.media_svg)})
+        return asset
 
     def create_kb_asset(
         self,
@@ -6074,6 +6455,7 @@ class GovernanceStore:
             assert row is not None
             record = self._row_to_kb_asset(row)
             self._upsert_kb_asset_fts_in_tx(con, record)
+            self._bump_workspace_revision_in_tx(con, ws_id, now)
             return record
 
     def get_kb_catalog(
@@ -6083,35 +6465,26 @@ class GovernanceStore:
         actor_bu: BuId = "federation_mediator",
         actor_role: str = "bu_analyst",
         library_scope: KbLibraryScopeFilter = "all",
+        include_content: bool = True,
     ) -> KbCatalogResponse:
         ws_id = _validate_id(workspace_id, "workspace_id")
         ws = self.get_workspace(ws_id)
-        active_grants = {
-            g.target_resource for g in self.list_active_grants(ws_id, grantee_bu=actor_bu)
-        }
-        active_org_grants = {
-            g.target_table for g in self.list_org_grants(ws_id, grantee_bu=actor_bu, active_only=True)
-        }
+        self._ensure_workspace_bootstrapped(ws_id, seeded=ws.seeded)
+        con = self._ro_connect()
+        active_grants, active_org_grants = self._load_elevated_resources_ro(con, ws_id, actor_bu)
         elevated = active_grants | active_org_grants
 
-        with self._tx(immediate=True) as con:
-            if ws.seeded:
-                self._ensure_baseline_kb_entries_in_tx(con, ws_id)
-            else:
-                self._ensure_single_active_kb_versions_in_tx(con, ws_id)
-            self._ensure_baseline_kb_assets_in_tx(con, ws_id)
-            self._ensure_fts_index_synced_in_tx(con, ws_id)
+        entry_rows = con.execute(
+            """
+            SELECT * FROM knowledge_base_entries
+            WHERE workspace_id = ?
+            ORDER BY merged_at DESC, rowid DESC
+            """,
+            (ws_id,),
+        ).fetchall()
+        all_entries = [self._row_to_kb_entry(r) for r in entry_rows]
 
-            entry_rows = con.execute(
-                """
-                SELECT * FROM knowledge_base_entries
-                WHERE workspace_id = ?
-                ORDER BY merged_at DESC, rowid DESC
-                """,
-                (ws_id,),
-            ).fetchall()
-            all_entries = [self._row_to_kb_entry(r) for r in entry_rows]
-
+        if include_content:
             asset_rows = con.execute(
                 """
                 SELECT * FROM kb_assets
@@ -6120,17 +6493,38 @@ class GovernanceStore:
                 """,
                 (ws_id,),
             ).fetchall()
-            all_assets = [self._row_to_kb_asset(r) for r in asset_rows]
-
-            upload_rows = con.execute(
+        else:
+            asset_rows = con.execute(
                 """
-                SELECT * FROM uploaded_files
-                WHERE workspace_id = ?
-                ORDER BY created_at DESC, upload_id DESC
+                SELECT asset_id, workspace_id, library_scope, asset_kind, lifecycle,
+                       title_zh, summary_zh, '' AS content_md, mime_type, '' AS media_svg,
+                       access_tier, owner_bu, bound_tables_json, bound_fields_json,
+                       keywords_json, metadata_json, version, source_ref, created_at, updated_at
+                FROM kb_assets
+                WHERE workspace_id = ? AND lifecycle = 'active_kb'
+                ORDER BY created_at DESC, asset_id ASC
                 """,
                 (ws_id,),
             ).fetchall()
-            all_uploads = [self._row_to_uploaded_file(r) for r in upload_rows]
+        all_assets = [self._row_to_kb_asset(r) for r in asset_rows]
+
+        upload_rows = con.execute(
+            """
+            SELECT * FROM uploaded_files
+            WHERE workspace_id = ?
+            ORDER BY created_at DESC, upload_id DESC
+            """,
+            (ws_id,),
+        ).fetchall()
+        all_uploads = [self._row_to_uploaded_file(r) for r in upload_rows]
+
+        raw_owner_by_table = {
+            str(r["table_name"]): str(r["bu_id"])
+            for r in con.execute(
+                "SELECT table_name, bu_id FROM source_tables WHERE workspace_id = ?",
+                (ws_id,),
+            ).fetchall()
+        }
 
         inbox_tables_all = self.annotate_sources_for_bu(
             ws_id,
@@ -6139,7 +6533,10 @@ class GovernanceStore:
             actor_role=actor_role,
             active_org_grant_resources=active_org_grants,
         )
-        owner_by_table = {s.table_name: s.bu_id for s in inbox_tables_all}
+        owner_by_table = {
+            s.table_name: raw_owner_by_table.get(s.table_name, s.bu_id)
+            for s in inbox_tables_all
+        }
 
         # PEP-filter assets and uploads
         permitted_assets = [
@@ -6208,11 +6605,18 @@ class GovernanceStore:
                     if u.bu_id == "federation_mediator" or u.access_tier == "SHARED_CONTRACT"
                 ]
                 inbox_tables = [
-                    t for t in inbox_tables_all if t.access_tier == "SHARED_CONTRACT"
+                    t
+                    for t in inbox_tables_all
+                    if t.access_tier == "SHARED_CONTRACT"
+                    or owner_by_table.get(t.table_name) == "federation_mediator"
                 ]
             else:
                 inbox_uploads = [u for u in permitted_uploads if u.bu_id == library_scope]
-                inbox_tables = [t for t in inbox_tables_all if t.bu_id == library_scope]
+                inbox_tables = [
+                    t
+                    for t in inbox_tables_all
+                    if owner_by_table.get(t.table_name, t.bu_id) == library_scope
+                ]
 
         glossary_assets = [a for a in scoped_assets if a.asset_kind == "glossary"]
         doc_multimodal_assets = [a for a in scoped_assets if a.asset_kind == "doc_multimodal"]
@@ -6244,93 +6648,101 @@ class GovernanceStore:
         """Run PEP-enforced SQLite FTS5 BM25 search across kb_assets & active knowledge_base_entries."""
         ws_id = _validate_id(workspace_id, "workspace_id")
         ws = self.get_workspace(ws_id)
+        self._ensure_workspace_bootstrapped(ws_id, seeded=ws.seeded)
         bounded_limit = max(1, min(int(limit), 50))
         cleaned_query = (query or "").strip()
+        if not cleaned_query:
+            return []
 
-        active_grants = {
-            g.target_resource for g in self.list_active_grants(ws_id, grantee_bu=actor_bu)
-        }
-        active_org_grants = {
-            g.target_table for g in self.list_org_grants(ws_id, grantee_bu=actor_bu, active_only=True)
-        }
+        strict_expr, relaxed_expr = _build_fts5_queries(cleaned_query)
+        if not strict_expr and not relaxed_expr:
+            return []
+
+        con = self._ro_connect()
+        active_grants, active_org_grants = self._load_elevated_resources_ro(con, ws_id, actor_bu)
         elevated = active_grants | active_org_grants
 
-        with self._tx(immediate=True) as con:
-            if ws.seeded:
-                self._ensure_baseline_kb_entries_in_tx(con, ws_id)
-            else:
-                self._ensure_single_active_kb_versions_in_tx(con, ws_id)
-            self._ensure_baseline_kb_assets_in_tx(con, ws_id)
-            self._ensure_fts_index_synced_in_tx(con, ws_id)
+        candidate_scores: dict[str, tuple[str, float]] = {}
+        fetch_cap = max(bounded_limit * 4, 24)
 
-            if not cleaned_query:
-                return []
+        if strict_expr:
+            strict_rows = con.execute(
+                """
+                SELECT doc_id, doc_type, bm25(kb_assets_fts, 10.0, 6.0, 1.0) AS rank_score
+                FROM kb_assets_fts
+                WHERE workspace_id = ? AND kb_assets_fts MATCH ?
+                ORDER BY rank_score ASC
+                LIMIT ?
+                """,
+                (ws_id, strict_expr, fetch_cap),
+            ).fetchall()
+            for r in strict_rows:
+                doc_id = str(r["doc_id"])
+                pos_score = round(max(0.01, -float(r["rank_score"])) + 100.0, 4)
+                candidate_scores[doc_id] = (str(r["doc_type"]), pos_score)
 
-            strict_expr, relaxed_expr = _build_fts5_queries(cleaned_query)
-            if not strict_expr and not relaxed_expr:
-                return []
-
-            candidate_scores: dict[str, tuple[str, float]] = {}
-            fetch_cap = max(bounded_limit * 4, 24)
-
-            if strict_expr:
-                strict_rows = con.execute(
-                    """
-                    SELECT doc_id, doc_type, bm25(kb_assets_fts, 10.0, 6.0, 1.0) AS rank_score
-                    FROM kb_assets_fts
-                    WHERE workspace_id = ? AND kb_assets_fts MATCH ?
-                    ORDER BY rank_score ASC
-                    LIMIT ?
-                    """,
-                    (ws_id, strict_expr, fetch_cap),
-                ).fetchall()
-                for r in strict_rows:
-                    doc_id = str(r["doc_id"])
-                    # SQLite bm25() returns more negative values for stronger matches.
-                    pos_score = round(max(0.01, -float(r["rank_score"])) + 100.0, 4)
+        if relaxed_expr and relaxed_expr != strict_expr and len(candidate_scores) < fetch_cap:
+            relaxed_rows = con.execute(
+                """
+                SELECT doc_id, doc_type, bm25(kb_assets_fts, 10.0, 6.0, 1.0) AS rank_score
+                FROM kb_assets_fts
+                WHERE workspace_id = ? AND kb_assets_fts MATCH ?
+                ORDER BY rank_score ASC
+                LIMIT ?
+                """,
+                (ws_id, relaxed_expr, fetch_cap),
+            ).fetchall()
+            for r in relaxed_rows:
+                doc_id = str(r["doc_id"])
+                if doc_id not in candidate_scores:
+                    pos_score = round(max(0.01, -float(r["rank_score"])), 4)
                     candidate_scores[doc_id] = (str(r["doc_type"]), pos_score)
 
-            if relaxed_expr and relaxed_expr != strict_expr and len(candidate_scores) < fetch_cap:
-                relaxed_rows = con.execute(
-                    """
-                    SELECT doc_id, doc_type, bm25(kb_assets_fts, 10.0, 6.0, 1.0) AS rank_score
-                    FROM kb_assets_fts
-                    WHERE workspace_id = ? AND kb_assets_fts MATCH ?
-                    ORDER BY rank_score ASC
-                    LIMIT ?
-                    """,
-                    (ws_id, relaxed_expr, fetch_cap),
-                ).fetchall()
-                for r in relaxed_rows:
-                    doc_id = str(r["doc_id"])
-                    if doc_id not in candidate_scores:
-                        pos_score = round(max(0.01, -float(r["rank_score"])), 4)
-                        candidate_scores[doc_id] = (str(r["doc_type"]), pos_score)
+        if not candidate_scores:
+            return []
 
-            if not candidate_scores:
-                return []
+        # Hydrate ONLY matched candidate IDs via WHERE IN (avoids loading every row at 100x scale!)
+        matched_asset_ids = [doc_id for doc_id, (dt, _) in candidate_scores.items() if dt == "asset"]
+        matched_entry_ids = [doc_id for doc_id, (dt, _) in candidate_scores.items() if dt != "asset"]
 
-            asset_map: dict[str, KbAssetRecord] = {
-                str(r["asset_id"]): self._row_to_kb_asset(r)
-                for r in con.execute(
-                    "SELECT * FROM kb_assets WHERE workspace_id = ? AND lifecycle = 'active_kb'",
-                    (ws_id,),
-                ).fetchall()
-            }
-            entry_map: dict[str, KnowledgeBaseEntryRecord] = {
-                str(r["entry_id"]): self._row_to_kb_entry(r)
-                for r in con.execute(
-                    "SELECT * FROM knowledge_base_entries WHERE workspace_id = ? AND status = 'active'",
-                    (ws_id,),
-                ).fetchall()
-            }
-            owner_by_table = {
-                str(r["table_name"]): str(r["bu_id"])
-                for r in con.execute(
-                    "SELECT table_name, bu_id FROM source_tables WHERE workspace_id = ?",
-                    (ws_id,),
-                ).fetchall()
-            }
+        asset_map: dict[str, KbAssetRecord] = {}
+        if matched_asset_ids:
+            ph = ", ".join("?" for _ in matched_asset_ids)
+            for r in con.execute(
+                f"""
+                SELECT asset_id, workspace_id, library_scope, asset_kind, lifecycle,
+                       title_zh, summary_zh, content_md, mime_type, '' AS media_svg,
+                       access_tier, owner_bu, bound_tables_json, bound_fields_json,
+                       keywords_json, metadata_json, version, source_ref, created_at, updated_at
+                FROM kb_assets
+                WHERE workspace_id = ? AND lifecycle = 'active_kb' AND asset_id IN ({ph})
+                """,
+                [ws_id, *matched_asset_ids],
+            ).fetchall():
+                asset_map[str(r["asset_id"])] = self._row_to_kb_asset(r)
+
+        entry_map: dict[str, KnowledgeBaseEntryRecord] = {}
+        owner_by_table: dict[str, str] = {}
+        if matched_entry_ids:
+            ph = ", ".join("?" for _ in matched_entry_ids)
+            for r in con.execute(
+                f"""
+                SELECT * FROM knowledge_base_entries
+                WHERE workspace_id = ? AND status = 'active' AND entry_id IN ({ph})
+                """,
+                [ws_id, *matched_entry_ids],
+            ).fetchall():
+                entry_map[str(r["entry_id"])] = self._row_to_kb_entry(r)
+            ref_tables = sorted({t for e in entry_map.values() for t in e.source_tables})
+            if ref_tables:
+                tph = ", ".join("?" for _ in ref_tables)
+                owner_by_table = {
+                    str(r["table_name"]): str(r["bu_id"])
+                    for r in con.execute(
+                        f"SELECT table_name, bu_id FROM source_tables WHERE workspace_id = ? AND table_name IN ({tph})",
+                        [ws_id, *ref_tables],
+                    ).fetchall()
+                }
 
         ranked = sorted(candidate_scores.items(), key=lambda item: (-item[1][1], item[0]))
         hits: list[KbSearchHit] = []
@@ -6422,53 +6834,56 @@ class GovernanceStore:
         """Build the Obsidian-style bidirectional Enterprise Knowledge Graph with PEP boundary locks."""
         ws_id = _validate_id(workspace_id, "workspace_id")
         ws = self.get_workspace(ws_id)
-        active_grants = {
-            g.target_resource for g in self.list_active_grants(ws_id, grantee_bu=actor_bu)
-        }
-        active_org_grants = {
-            g.target_table for g in self.list_org_grants(ws_id, grantee_bu=actor_bu, active_only=True)
-        }
+        self._ensure_workspace_bootstrapped(ws_id, seeded=ws.seeded)
+        con = self._ro_connect()
+        active_grants, active_org_grants = self._load_elevated_resources_ro(con, ws_id, actor_bu)
         elevated = active_grants | active_org_grants
 
-        with self._tx(immediate=True) as con:
-            self._ensure_org_baseline_in_tx(con, ws_id)
-            if ws.seeded:
-                self._ensure_baseline_kb_entries_in_tx(con, ws_id)
-            else:
-                self._ensure_single_active_kb_versions_in_tx(con, ws_id)
-            self._ensure_baseline_kb_assets_in_tx(con, ws_id)
-
-            dept_rows = con.execute(
-                """
-                SELECT * FROM org_departments
-                WHERE workspace_id = ?
-                ORDER BY
-                    CASE dept_id
-                        WHEN 'federation_mediator' THEN 0
-                        WHEN 'fin_bu' THEN 1
-                        WHEN 'ecom_bu' THEN 2
-                        ELSE 3
-                    END,
-                    created_at ASC
-                """,
+        dept_rows = con.execute(
+            """
+            SELECT * FROM org_departments
+            WHERE workspace_id = ?
+            ORDER BY
+                CASE dept_id
+                    WHEN 'federation_mediator' THEN 0
+                    WHEN 'fin_bu' THEN 1
+                    WHEN 'ecom_bu' THEN 2
+                    ELSE 3
+                END,
+                created_at ASC
+            """,
+            (ws_id,),
+        ).fetchall()
+        entry_rows = con.execute(
+            """
+            SELECT * FROM knowledge_base_entries
+            WHERE workspace_id = ? AND status = 'active'
+            ORDER BY merged_at DESC, rowid DESC
+            """,
+            (ws_id,),
+        ).fetchall()
+        # Omit bulky media_svg when building graph metadata; keep content_md for doc cross-linking
+        asset_rows = con.execute(
+            """
+            SELECT asset_id, workspace_id, library_scope, asset_kind, lifecycle,
+                   title_zh, summary_zh,
+                   CASE WHEN asset_kind = 'doc_multimodal' THEN content_md ELSE '' END AS content_md,
+                   mime_type, '' AS media_svg,
+                   access_tier, owner_bu, bound_tables_json, bound_fields_json,
+                   keywords_json, metadata_json, version, source_ref, created_at, updated_at
+            FROM kb_assets
+            WHERE workspace_id = ? AND lifecycle = 'active_kb'
+            ORDER BY created_at DESC, asset_id ASC
+            """,
+            (ws_id,),
+        ).fetchall()
+        raw_owner_by_table: dict[str, BuId] = {
+            str(r["table_name"]): r["bu_id"]
+            for r in con.execute(
+                "SELECT table_name, bu_id FROM source_tables WHERE workspace_id = ?",
                 (ws_id,),
             ).fetchall()
-            entry_rows = con.execute(
-                """
-                SELECT * FROM knowledge_base_entries
-                WHERE workspace_id = ? AND status = 'active'
-                ORDER BY merged_at DESC, rowid DESC
-                """,
-                (ws_id,),
-            ).fetchall()
-            asset_rows = con.execute(
-                """
-                SELECT * FROM kb_assets
-                WHERE workspace_id = ? AND lifecycle = 'active_kb'
-                ORDER BY created_at DESC, asset_id ASC
-                """,
-                (ws_id,),
-            ).fetchall()
+        }
 
         active_entries = [self._row_to_kb_entry(r) for r in entry_rows]
         all_assets = [self._row_to_kb_asset(r) for r in asset_rows]
@@ -6492,7 +6907,9 @@ class GovernanceStore:
             actor_role=actor_role,
             active_org_grant_resources=active_org_grants,
         )
-        owner_by_table: dict[str, BuId] = {s.table_name: s.bu_id for s in sources}
+        owner_by_table: dict[str, BuId] = {
+            s.table_name: raw_owner_by_table.get(s.table_name, s.bu_id) for s in sources
+        }
 
         nodes_by_id: dict[str, KbGraphNode] = {}
         edges_by_id: dict[str, KbGraphEdge] = {}
@@ -6549,9 +6966,10 @@ class GovernanceStore:
         table_fields_map: dict[str, list[tuple[str, str, AccessTier]]] = {}
         for src in sources:
             tname = src.table_name
+            true_owner: BuId = owner_by_table.get(tname, src.bu_id)
             is_locked = (
                 actor_role != "super_admin"
-                and src.bu_id != actor_bu
+                and true_owner != actor_bu
                 and (
                     src.access_tier == "PRIVATE_NEVER_CROSS"
                     or (src.access_tier == "ELEVATION_GATED" and not bool(src.preview_allowed))
@@ -6563,7 +6981,9 @@ class GovernanceStore:
             safe_fields = list(_CANONICAL_TABLE_SAFE_FIELDS.get(tname, ()))
             table_fields_map[tname] = safe_fields
             table_scope: KbLibraryScope = (
-                "shared" if src.access_tier == "SHARED_CONTRACT" else src.bu_id
+                "shared"
+                if (src.access_tier == "SHARED_CONTRACT" or true_owner == "federation_mediator")
+                else true_owner
             )
             nid = f"table:{tname}"
             tier_zh = _GRAPH_TIER_ZH.get(src.access_tier, src.access_tier)
@@ -6576,7 +6996,7 @@ class GovernanceStore:
                     if is_locked
                     else f"{tname} · {src.row_count:,} 行 · {tier_zh}"
                 ),
-                owner_bu=src.bu_id,
+                owner_bu=true_owner,
                 library_scope=table_scope,
                 access_tier=src.access_tier,
                 locked=is_locked,
@@ -6584,7 +7004,7 @@ class GovernanceStore:
                 metadata_json={
                     "schema_version": "cantir.kb.metadata.v2",
                     "table_name": tname,
-                    "owner_bu": src.bu_id,
+                    "owner_bu": true_owner,
                     "access_tier": src.access_tier,
                     "post_silver_tier": src.post_silver_tier,
                     "row_count": src.row_count,
@@ -6593,7 +7013,7 @@ class GovernanceStore:
                 },
                 table_name=tname,
             )
-            owner_dept = f"dept:{src.bu_id}"
+            owner_dept = f"dept:{true_owner}"
             if owner_dept in nodes_by_id:
                 _add_edge(nid, owner_dept, "owned_by", "归属部门")
             if is_locked:
@@ -6615,13 +7035,19 @@ class GovernanceStore:
                 edge_dashed = (left_tbl in locked_tables) or (right_tbl in locked_tables)
                 _add_edge(left_id, right_id, "join_key", join_label, dashed=edge_dashed)
 
-        # 4. Active data model nodes + cleanses_into edges
+        # 4. Active data model nodes + cleanses_into edges + O(N) inverted indices for asset linking
         model_field_map: dict[str, list[KbSchemaField]] = {}
+        models_by_table: dict[str, list[str]] = {}
+        models_by_field: dict[str, list[str]] = {}
         for entry in active_entries:
             m_scope = _infer_model_library_scope(entry, owner_by_table)
             m_owner: BuId = "federation_mediator" if m_scope == "shared" else m_scope
             mid = f"model:{entry.entry_id}"
             model_field_map[mid] = list(entry.fields)
+            for st in entry.source_tables:
+                models_by_table.setdefault(st, []).append(mid)
+            for fld in entry.fields:
+                models_by_field.setdefault(fld.key, []).append(mid)
             nodes_by_id[mid] = KbGraphNode(
                 id=mid,
                 kind="data_model",
@@ -6650,8 +7076,10 @@ class GovernanceStore:
                         dashed=is_tbl_locked,
                     )
 
-        # 5. Glossary & Doc/Multimodal nodes + defines_concept / documents edges
-        glossary_by_id: dict[str, KbAssetRecord] = {}
+        # 5. Glossary & Doc/Multimodal nodes + O(N) defines_concept / documents edges
+        vip_gl_nids: list[str] = []
+        mktg_gl_nids: list[str] = []
+        rev_gl_nids: list[str] = []
         doc_assets_list: list[KbAssetRecord] = []
         for asset in visible_assets:
             aid = f"asset:{asset.asset_id}"
@@ -6659,7 +7087,12 @@ class GovernanceStore:
                 "glossary" if asset.asset_kind == "glossary" else "doc_multimodal"
             )
             if kind == "glossary":
-                glossary_by_id[aid] = asset
+                if asset.asset_id.startswith("kba_glossary_vip_v5_v6"):
+                    vip_gl_nids.append(aid)
+                elif asset.asset_id.startswith("kba_glossary_mktg_accrual"):
+                    mktg_gl_nids.append(aid)
+                elif asset.asset_id.startswith("kba_glossary_rev_bridge"):
+                    rev_gl_nids.append(aid)
             else:
                 doc_assets_list.append(asset)
             tier_zh = _GRAPH_TIER_ZH.get(asset.access_tier, asset.access_tier)
@@ -6690,8 +7123,8 @@ class GovernanceStore:
             table_edge_label = "定义业务口径" if kind == "glossary" else "文档/架构关联"
             model_edge_label = "约束模型口径" if kind == "glossary" else "业务背景说明"
 
-            asset_tables_set = set(asset.bound_tables)
-            asset_fields_set = set(asset.bound_fields)
+            matched_mids: list[str] = []
+            seen_mids: set[str] = set()
             for bt in asset.bound_tables:
                 tid = f"table:{bt}"
                 if tid in nodes_by_id:
@@ -6702,29 +7135,30 @@ class GovernanceStore:
                         table_edge_label,
                         dashed=(bt in locked_tables),
                     )
-            for entry in active_entries:
-                mid = f"model:{entry.entry_id}"
-                entry_tables_set = set(entry.source_tables)
-                entry_fields_set = {f.key for f in entry.fields}
-                if (asset_tables_set & entry_tables_set) or (asset_fields_set & entry_fields_set):
-                    _add_edge(aid, mid, edge_kind, model_edge_label)
+                for mid in models_by_table.get(bt, ()):
+                    if mid not in seen_mids:
+                        seen_mids.add(mid)
+                        matched_mids.append(mid)
+            for bf in asset.bound_fields:
+                for mid in models_by_field.get(bf, ()):
+                    if mid not in seen_mids:
+                        seen_mids.add(mid)
+                        matched_mids.append(mid)
+            for mid in matched_mids:
+                _add_edge(aid, mid, edge_kind, model_edge_label)
 
-        # Cross-link doc_multimodal assets to related glossaries when concepts/keywords overlap (e.g. Q4 Budget Memo -> V5/V6 VIP)
+        # Cross-link doc_multimodal assets to canonical glossaries in O(|docs|)
         for doc_asset in doc_assets_list:
             doc_nid = f"asset:{doc_asset.asset_id}"
             doc_text = f"{doc_asset.title_zh} {doc_asset.summary_zh} {doc_asset.content_md} {' '.join(doc_asset.keywords)}".upper()
-            for gl_nid, gl_asset in glossary_by_id.items():
-                if gl_asset.asset_id.startswith("kba_glossary_vip_v5_v6") and (
-                    "V5" in doc_text or "V6" in doc_text or "VIP" in doc_text
-                ):
+            if vip_gl_nids and ("V5" in doc_text or "V6" in doc_text or "VIP" in doc_text):
+                for gl_nid in vip_gl_nids:
                     _add_edge(doc_nid, gl_nid, "documents", "引用 V5/V6 高价值客群口径")
-                elif gl_asset.asset_id.startswith("kba_glossary_mktg_accrual") and (
-                    "ROI" in doc_text or "营销" in doc_text
-                ):
+            if mktg_gl_nids and ("ROI" in doc_text or "营销" in doc_text):
+                for gl_nid in mktg_gl_nids:
                     _add_edge(doc_nid, gl_nid, "documents", "引用全口径营销费标准")
-                elif gl_asset.asset_id.startswith("kba_glossary_rev_bridge") and (
-                    "确收" in doc_text or "退货" in doc_text
-                ):
+            if rev_gl_nids and ("确收" in doc_text or "退货" in doc_text):
+                for gl_nid in rev_gl_nids:
                     _add_edge(doc_nid, gl_nid, "documents", "引用三数确收桥口径")
 
         # 6. Optional field-layer expansion (`include_fields=True` or targeted `expand_node_id`)
@@ -6936,13 +7370,157 @@ _SVG_DANGEROUS_URI_RE = re.compile(
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 _ASCII_TOKEN_RE = re.compile(r"[a-zA-Z0-9]+(?:_[a-zA-Z0-9]+)*")
 _T_PLUS_NUM_RE = re.compile(r"\b([a-zA-Z])\+([0-9]+)\b")
+# Declarative Silver-first view-data SQL & unified field-key aliases (replaces ~380 LOC ad-hoc SQL)
+_KB_CHANNEL_SKU_COLUMNS: tuple[tuple[str, str, str, AccessTier], ...] = (
+    ("channel_id", "标准渠道编码", "string", "SHARED_CONTRACT"),
+    ("channel_name_zh", "渠道中文名称", "string", "SHARED_CONTRACT"),
+    ("campaign_id", "标准投放活动ID", "string", "SHARED_CONTRACT"),
+    ("sku_key", "商品标准 SKU 编码", "string", "SHARED_CONTRACT"),
+    ("sku_category", "商品核心品类", "string", "SHARED_CONTRACT"),
+    ("is_active_channel", "是否活跃在投渠道", "boolean", "SHARED_CONTRACT"),
+    ("order_count", "聚合有效订单数 (k≥10)", "integer", "BOUNDARY_AGGREGATE"),
+)
+_KB_METRIC_SPEC: dict[str, tuple[str, str, AccessTier, int]] = {
+    "fiscal_month": ("财报归属月份", "string", "SHARED_CONTRACT", 0),
+    "channel_id": ("标准渠道编码", "string", "SHARED_CONTRACT", 1),
+    "gmv_paid_wan": ("电商支付 GMV (万元)", "number", "BOUNDARY_AGGREGATE", 2),
+    "valid_order_wan": ("电商有效成交额 (万元)", "number", "BOUNDARY_AGGREGATE", 3),
+    "t21_return_wan": ("T+21 跨期退货扣减 (万元)", "number", "BOUNDARY_AGGREGATE", 4),
+    "fin_net_revenue_wan": ("财务净确收收入 (万元)", "number", "BOUNDARY_AGGREGATE", 5),
+    "ecom_ad_spend_wan": ("电商直投广告费 (万元)", "number", "BOUNDARY_AGGREGATE", 6),
+    "fin_accrued_mktg_wan": ("财务权责营销总计 (万元)", "number", "BOUNDARY_AGGREGATE", 7),
+    "accrued_roi": ("财务口径综合 ROI", "number", "BOUNDARY_AGGREGATE", 8),
+    "cm2_margin_wan": ("渠道贡献毛利 CM2 (万元)", "number", "BOUNDARY_AGGREGATE", 9),
+}
+_KB_METRIC_ALIASES: dict[str, str] = {
+    "ecom_gmv_wan": "gmv_paid_wan",
+    "ecom_valid_sales_wan": "valid_order_wan",
+    "total_returns_t21_wan": "t21_return_wan",
+    "fin_net_recognized_rev_wan": "fin_net_revenue_wan",
+    "ecom_direct_ad_spend_wan": "ecom_ad_spend_wan",
+    "direct_ad_spend_wan": "ecom_ad_spend_wan",
+    "fin_total_accrued_mktg_wan": "fin_accrued_mktg_wan",
+    "fin_total_mktg_wan": "fin_accrued_mktg_wan",
+    "accrued_mktg_wan": "fin_accrued_mktg_wan",
+    "net_roi_ratio": "accrued_roi",
+    "fin_net_roi": "accrued_roi",
+    "cm2_wan": "cm2_margin_wan",
+}
+_KB_REV_MKTG_METRIC_KEYS: frozenset[str] = frozenset(
+    {
+        "gmv_paid_wan",
+        "valid_order_wan",
+        "t21_return_wan",
+        "fin_net_revenue_wan",
+        "ecom_ad_spend_wan",
+        "fin_accrued_mktg_wan",
+        "accrued_roi",
+        "cm2_margin_wan",
+    }
+)
+_KB_REV_DEFAULT_KEYS: tuple[str, ...] = (
+    "fiscal_month",
+    "channel_id",
+    "gmv_paid_wan",
+    "valid_order_wan",
+    "t21_return_wan",
+    "fin_net_revenue_wan",
+)
+_KB_SILVER_SQL: dict[str, str] = {
+    "channel_sku": """
+        SELECT
+            e.channel_id,
+            COALESCE(ch.channel_name_zh, e.channel_id) AS channel_name_zh,
+            MIN(e.campaign_id) AS campaign_id,
+            e.sku_key,
+            CASE (TRY_CAST(RIGHT(e.sku_key, 5) AS INTEGER) % 3)
+                WHEN 0 THEN '轻量冲锋衣'
+                WHEN 1 THEN '露营装备'
+                ELSE '徒步背包'
+            END AS sku_category,
+            TRUE AS is_active_channel,
+            CAST(COUNT(*) AS BIGINT) AS order_count
+        FROM silver_ecom.event_fact e
+        LEFT JOIN silver_ecom.entity ch
+          ON ch.entity_type = 'channel' AND ch.channel_id = e.channel_id
+        WHERE e.event_type = 'ORDER'
+        GROUP BY e.channel_id, ch.channel_name_zh, e.sku_key
+        HAVING COUNT(*) >= 10
+        ORDER BY order_count DESC, e.channel_id ASC, e.sku_key ASC
+        LIMIT ?
+    """,
+    "rev_mktg": """
+        WITH fin_piv AS (
+            SELECT
+                fiscal_month,
+                channel_id,
+                ROUND(SUM(CASE WHEN entry_category = 'GROSS_GMV_BILLING' THEN amount_wan ELSE 0 END), 2) AS gmv_paid_wan,
+                ROUND(ABS(SUM(CASE WHEN entry_category = 'PLATFORM_COUPON_CONTRA' THEN amount_wan ELSE 0 END)), 2) AS coupon_contra_wan,
+                ROUND(ABS(SUM(CASE WHEN entry_category = 'RETURN_RESERVE_T21' THEN amount_wan ELSE 0 END)), 2) AS return_reserve_wan,
+                ROUND(SUM(CASE WHEN entry_category = 'FIN_NET_RECOGNIZED_REVENUE' THEN amount_wan ELSE 0 END), 2) AS fin_net_revenue_wan,
+                ROUND(SUM(CASE WHEN entry_category = 'FIN_DIRECT_AD_BILLING' THEN amount_wan ELSE 0 END), 2) AS ecom_ad_spend_wan,
+                ROUND(SUM(CASE WHEN entry_category = 'FIN_TOTAL_ACCRUED_MKTG' THEN amount_wan ELSE 0 END), 2) AS fin_accrued_mktg_wan,
+                ROUND(SUM(CASE WHEN entry_category = 'CM2_CONTRIBUTION_MARGIN' THEN amount_wan ELSE 0 END), 2) AS cm2_margin_wan
+            FROM silver_fin.ledger_entry
+            WHERE row_count >= 10
+            GROUP BY fiscal_month, channel_id
+        ),
+        ecom_piv AS (
+            SELECT
+                fiscal_month,
+                channel_id,
+                ROUND(SUM(CASE WHEN entry_category = 'ECOM_VALID_SALES' THEN amount_wan ELSE 0 END), 2) AS valid_order_wan,
+                ROUND(ABS(SUM(CASE WHEN entry_category = 'POST_DELIVERY_RETURN_T8_T21' THEN amount_wan ELSE 0 END)), 2) AS post_t21_return_wan
+            FROM silver_ecom.ledger_entry
+            WHERE row_count >= 10
+            GROUP BY fiscal_month, channel_id
+        )
+        SELECT
+            f.fiscal_month,
+            f.channel_id,
+            f.gmv_paid_wan,
+            COALESCE(e.valid_order_wan, ROUND(f.gmv_paid_wan - f.coupon_contra_wan, 2)) AS valid_order_wan,
+            COALESCE(e.post_t21_return_wan, f.return_reserve_wan) AS t21_return_wan,
+            f.fin_net_revenue_wan,
+            f.ecom_ad_spend_wan,
+            f.fin_accrued_mktg_wan,
+            CASE
+                WHEN f.fin_accrued_mktg_wan > 0 THEN ROUND(f.fin_net_revenue_wan / f.fin_accrued_mktg_wan, 2)
+                ELSE 0.0
+            END AS accrued_roi,
+            f.cm2_margin_wan
+        FROM fin_piv f
+        LEFT JOIN ecom_piv e
+          ON e.fiscal_month = f.fiscal_month AND e.channel_id = f.channel_id
+        ORDER BY
+            CASE WHEN f.fiscal_month = '2026-10' THEN 0 ELSE 1 END,
+            f.fiscal_month DESC,
+            f.channel_id ASC
+        LIMIT ?
+    """,
+    "fin_summary": """
+        SELECT
+            fiscal_month,
+            channel_id,
+            ROUND(SUM(amount_wan), 2) AS fin_net_revenue_wan
+        FROM silver_fin.ledger_entry
+        WHERE entry_category = 'FIN_NET_RECOGNIZED_REVENUE' AND row_count >= 10
+        GROUP BY fiscal_month, channel_id
+        ORDER BY
+            CASE WHEN fiscal_month = '2026-10' THEN 0 ELSE 1 END,
+            fiscal_month DESC,
+            channel_id ASC
+        LIMIT ?
+    """,
+}
+
 _CANONICAL_TABLE_JOIN_EDGES: tuple[tuple[str, str, str], ...] = (
-    ("ods_ch_order_events_raw", "fin_recognized_rev_gl", "via channel_id · fiscal_month"),
-    ("ods_ch_order_events_raw", "ods_erp_returns_clawbacks_raw", "via order_key"),
-    ("ods_ch_order_events_raw", "dim_channel_campaign_map_dirty", "via campaign_id"),
-    ("ods_ad_spend_daily_raw", "fin_accrued_mktg_ledger", "via channel_id · month"),
-    ("ods_ch_order_events_raw", "ods_wms_logistics_cost_raw", "via order_key · sku_key"),
-    ("ods_ch_order_events_raw", "ecom_sku_supplier_cost", "via sku_key"),
+    ("ods_ch_order_events_raw", "fin_recognized_rev_gl", "按 渠道/月份 关联"),
+    ("ods_ch_order_events_raw", "ods_erp_returns_clawbacks_raw", "按 订单号 关联"),
+    ("ods_ch_order_events_raw", "dim_channel_campaign_map_dirty", "按 投放活动 关联"),
+    ("ods_ad_spend_daily_raw", "fin_accrued_mktg_ledger", "按 渠道/月份 关联"),
+    ("ods_ch_order_events_raw", "ods_wms_logistics_cost_raw", "按 订单号/SKU 关联"),
+    ("ods_ch_order_events_raw", "ecom_sku_supplier_cost", "按 SKU 关联"),
 )
 _CANONICAL_TABLE_SAFE_FIELDS: dict[str, tuple[tuple[str, str, AccessTier], ...]] = {
     "ods_ch_order_events_raw": (
@@ -7892,7 +8470,7 @@ _QINGLAN_CHANNEL_ARCH_SVG = (
     '<text x="604" y="216" fill="#94A3B8" font-family="sans-serif" font-size="11">V5/V6 VIP · 三数口径 · Q4 预算纪要</text>'
     '<rect x="592" y="244" width="248" height="48" rx="8" fill="#0F172A" stroke="#F59E0B" stroke-width="1.2"/>'
     '<text x="604" y="264" fill="#FDE68A" font-family="sans-serif" font-size="12" font-weight="600">3 进程隔离智能体（MCP 16 工具）</text>'
-    '<text x="604" y="282" fill="#94A3B8" font-family="sans-serif" font-size="11">财务部 · 电商部 · 跨部门总控</text>'
+    '<text x="604" y="282" fill="#94A3B8" font-family="sans-serif" font-size="11">财务部 · 电商部 · 跨部门协同</text>'
     '<line x1="230" y1="123" x2="306" y2="123" stroke="#22D3EE" stroke-width="2"/>'
     '<line x1="230" y1="191" x2="306" y2="150" stroke="#38BDF8" stroke-width="2"/>'
     '<line x1="230" y1="259" x2="306" y2="236" stroke="#F59E0B" stroke-width="2"/>'
@@ -8095,7 +8673,7 @@ def _baseline_kb_asset_specs() -> list[dict[str, Any]]:
             ),
             "content_md": (
                 "# 青岚轻户外 2026-Q4 营销预算削减联席会纪要\n\n"
-                "- **会议时间**：2026-10-28 · **参会部门**：财务部（周远）、电商部（苏禾）、跨部门总控（林岚）\n"
+                "- **会议时间**：2026-10-28 · **参会部门**：财务部（周远）、电商部（苏禾）、跨部门协同（林岚）\n"
                 "- **背景**：10 月权责全口径营销费达 ¥1,140 万，叠加 11 月退货漂移预警，集团决定在 Q4 整体压降 **15%–20%** 低效投放预算，以守住渠道二级贡献毛利 `cm2_wan` 正向增长。\n\n"
                 "## 三项核心联席决议\n"
                 "1. **严保 V5 / V6 高价值会员留存**：优先保障 **V5 资深露营家**（92 折券与私域营地运营）与 **V6 黑金装备官**（免费顺丰逆向换货、新品内测、T+30 退货豁免）预算不削减，确保高毛利复购基本盘。\n"
@@ -8200,7 +8778,7 @@ _BASELINE_ORG_DEPARTMENTS: tuple[dict[str, Any], ...] = (
     {
         "dept_id": "federation_mediator",
         "slug": "federation",
-        "name_zh": "跨部门总控",
+        "name_zh": "跨部门协同",
         "owner_name": "林岚",
         "dsh_bu_scope": "federation_mediator",
         "accent_color": "#818CF8",

@@ -17,7 +17,8 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Literal
+import threading
+from typing import Callable, Literal
 
 import duckdb
 from pydantic import BaseModel, ConfigDict, Field
@@ -82,6 +83,148 @@ CASE
         CAST(REPLACE(REPLACE(TRIM(raw_amount_text), '¥', ''), ',', '') AS DECIMAL(18, 2))
 END
 """
+
+
+# Explicit schemas for canonical Zone 0 CSVs to bypass DuckDB's slow auto-sniffer
+# (leading whitespace in `dim_channel_campaign_map_dirty.csv` triggers ~72ms fallback sniffing).
+CANONICAL_CSV_SCHEMAS: dict[str, tuple[tuple[str, str], ...]] = {
+    "dim_channel_campaign_map_dirty": (
+        ("raw_campaign_id", "VARCHAR"),
+        ("channel_id", "VARCHAR"),
+        ("channel_name", "VARCHAR"),
+        ("channel_name_zh", "VARCHAR"),
+        ("campaign_tier", "VARCHAR"),
+        ("updated_at", "TIMESTAMP"),
+    ),
+    "fin_accrued_mktg_ledger": (
+        ("voucher_id", "VARCHAR"),
+        ("fiscal_month", "VARCHAR"),
+        ("fiscal_tz", "VARCHAR"),
+        ("channel_id", "VARCHAR"),
+        ("entry_type", "VARCHAR"),
+        ("raw_amount_text", "VARCHAR"),
+        ("currency_code", "VARCHAR"),
+        ("gl_memo", "VARCHAR"),
+    ),
+    "fin_recognized_rev_gl": (
+        ("gl_entry_id", "VARCHAR"),
+        ("fiscal_month", "VARCHAR"),
+        ("fiscal_tz", "VARCHAR"),
+        ("posting_date_shanghai", "DATE"),
+        ("channel_id", "VARCHAR"),
+        ("gl_group", "VARCHAR"),
+        ("account_category", "VARCHAR"),
+        ("recognized_amt_cny", "DECIMAL(18, 2)"),
+        ("recognition_policy", "VARCHAR"),
+    ),
+    "fin_company_pnl": (
+        ("pnl_line_id", "VARCHAR"),
+        ("fiscal_month", "VARCHAR"),
+        ("legal_entity", "VARCHAR"),
+        ("line_section", "VARCHAR"),
+        ("cash_runway_months", "DECIMAL(8, 2)"),
+        ("cfo_ebitda_floor_wan", "DECIMAL(10, 2)"),
+        ("company_net_income_wan", "DECIMAL(12, 2)"),
+        ("board_margin_mandate_note", "VARCHAR"),
+    ),
+    "fin_fixed_cost_payroll": (
+        ("cost_entry_id", "VARCHAR"),
+        ("fiscal_month", "VARCHAR"),
+        ("cost_center_secret_code", "VARCHAR"),
+        ("hq_fixed_overhead_cny", "DECIMAL(12, 2)"),
+        ("exec_payroll", "DECIMAL(12, 2)"),
+        ("vendor_rebate_cny", "DECIMAL(12, 2)"),
+    ),
+}
+
+_CACHE_LOCK = threading.RLock()
+_MAX_CACHE_ENTRIES = 32
+_INSPECTION_CACHE: dict[tuple, PhysicalAnomalyReport] = {}
+_DRY_RUN_CACHE: dict[tuple, tuple[list[DryRunDelta], int, float]] = {}
+_PRE_COMPILE_HOOKS: list[Callable[[Path], None]] = []
+
+
+def register_pre_compile_hook(hook: Callable[[Path], None]) -> None:
+    """Register a callback invoked before `compile_silver_views` opens a DuckDB file RW."""
+    with _CACHE_LOCK:
+        if hook not in _PRE_COMPILE_HOOKS:
+            _PRE_COMPILE_HOOKS.append(hook)
+
+
+def unregister_pre_compile_hook(hook: Callable[[Path], None]) -> None:
+    with _CACHE_LOCK:
+        if hook in _PRE_COMPILE_HOOKS:
+            _PRE_COMPILE_HOOKS.remove(hook)
+
+
+def _notify_pre_compile(resolved_db: Path) -> None:
+    with _CACHE_LOCK:
+        hooks = list(_PRE_COMPILE_HOOKS)
+    for hook in hooks:
+        try:
+            hook(resolved_db)
+        except Exception:
+            pass
+
+
+def build_csv_read_expr(
+    path_lit: str,
+    table_name: str | None = None,
+    *,
+    all_varchar: bool = False,
+) -> str:
+    """Build a fast deterministic DuckDB `read_csv(...)` expression avoiding slow auto-sniffing."""
+    schema = CANONICAL_CSV_SCHEMAS.get(table_name or "")
+    if schema is not None:
+        cols_expr = ", ".join(
+            f"'{col}': '{'VARCHAR' if all_varchar else dtype}'"
+            for col, dtype in schema
+        )
+        return (
+            f"read_csv({path_lit}, delim=',', quote='\"', escape='\"', "
+            f"header=true, auto_detect=false, columns={{{cols_expr}}})"
+        )
+    if all_varchar:
+        return (
+            f"read_csv({path_lit}, delim=',', quote='\"', escape='\"', "
+            f"header=true, ignore_errors=true, all_varchar=true)"
+        )
+    return (
+        f"read_csv({path_lit}, delim=',', quote='\"', escape='\"', "
+        f"header=true, ignore_errors=true)"
+    )
+
+
+def _scoped_stat_fingerprint(scoped: dict[str, dict]) -> tuple[tuple[str, int, int], ...]:
+    items: list[tuple[str, int, int]] = []
+    for tname in sorted(scoped.keys()):
+        st = Path(scoped[tname]["resolved_path"]).stat()
+        items.append((tname, int(st.st_mtime_ns), int(st.st_size)))
+    return tuple(items)
+
+
+def _cache_put(cache: dict, key: tuple, value: object) -> None:
+    with _CACHE_LOCK:
+        if len(cache) >= _MAX_CACHE_ENTRIES and key not in cache:
+            cache.pop(next(iter(cache)))
+        cache[key] = value
+
+
+def _materialize_silver_table(
+    con: duckdb.DuckDBPyConnection,
+    schema: str,
+    name: str,
+    select_sql: str,
+) -> None:
+    """Materialize a Silver table cleanly, replacing any legacy VIEW or prior TABLE of the same name."""
+    fq = f"{schema}.{name}"
+    existing = con.execute(
+        "SELECT table_type FROM information_schema.tables WHERE table_schema = ? AND table_name = ?",
+        [schema, name],
+    ).fetchone()
+    if existing is not None and str(existing[0]).upper() == "VIEW":
+        con.execute(f"DROP VIEW {fq}")
+    con.execute(f"CREATE OR REPLACE TABLE {fq} AS {select_sql}")
 
 
 def _sql_lit(value: str) -> str:
@@ -413,6 +556,12 @@ def inspect_physical_anomalies(
     bu = _validate_bu_id(bu_id)
     base, manifest, manifest_sha = _load_manifest(data_dir)
     scoped = _resolve_bu_files(base, manifest, bu)
+    cache_key = (str(base), bu, manifest_sha, _scoped_stat_fingerprint(scoped))
+    with _CACHE_LOCK:
+        cached = _INSPECTION_CACHE.get(cache_key)
+    if cached is not None:
+        return cached.model_copy(update={"inspected_at": utc_now_rfc3339()})
+
     file_paths = [entry["resolved_path"] for entry in scoped.values()]
     inspected_tables = sorted(scoped.keys())
     total_rows = sum(int(scoped[t]["row_count"]) for t in inspected_tables)
@@ -420,9 +569,9 @@ def inspect_physical_anomalies(
     con = _open_ro_inspection_conn(file_paths)
     try:
         if bu == "ecom_bu":
-            anomalies, naive_metrics = _inspect_ecom_anomalies(con, scoped)
+            anomalies, naive_metrics, dry_run = _inspect_ecom_anomalies(con, scoped)
         else:
-            anomalies, naive_metrics = _inspect_fin_anomalies(con, scoped)
+            anomalies, naive_metrics, dry_run = _inspect_fin_anomalies(con, scoped)
     finally:
         con.close()
 
@@ -435,7 +584,7 @@ def inspect_physical_anomalies(
         "naive_2026_10_metrics": naive_metrics,
     }
     report_sha = canonical_sha256(core)
-    return PhysicalAnomalyReport(
+    report = PhysicalAnomalyReport(
         report_id=f"anom_{bu}_{report_sha[:12]}",
         bu_id=bu,
         source_manifest_sha256=manifest_sha,
@@ -447,18 +596,22 @@ def inspect_physical_anomalies(
         inspected_at=utc_now_rfc3339(),
         report_sha256=report_sha,
     )
+    _cache_put(_INSPECTION_CACHE, cache_key, report)
+    _cache_put(_DRY_RUN_CACHE, cache_key, dry_run)
+    return report
 
 
 def _inspect_ecom_anomalies(
     con: duckdb.DuckDBPyConnection,
     scoped: dict[str, dict],
-) -> tuple[list[PhysicalAnomaly], dict[str, float]]:
+) -> tuple[list[PhysicalAnomaly], dict[str, float], tuple[list[DryRunDelta], int, float]]:
     p_orders = _sql_lit(str(scoped["ods_ch_order_events_raw"]["resolved_path"]))
     p_returns = _sql_lit(str(scoped["ods_erp_returns_clawbacks_raw"]["resolved_path"]))
     p_ad = _sql_lit(str(scoped["ods_ad_spend_daily_raw"]["resolved_path"]))
     p_wms = _sql_lit(str(scoped["ods_wms_logistics_cost_raw"]["resolved_path"]))
     p_sku = _sql_lit(str(scoped["ecom_sku_supplier_cost"]["resolved_path"]))
     p_dim = _sql_lit(str(scoped["dim_channel_campaign_map_dirty"]["resolved_path"]))
+    dim_csv = build_csv_read_expr(p_dim, "dim_channel_campaign_map_dirty")
 
     n_orders = int(scoped["ods_ch_order_events_raw"]["row_count"])
     n_returns = int(scoped["ods_erp_returns_clawbacks_raw"]["row_count"])
@@ -468,103 +621,122 @@ def _inspect_ecom_anomalies(
     n_creatives = int(scoped["ecom_ad_creatives_bids"]["row_count"])
     n_dim = int(scoped["dim_channel_campaign_map_dirty"]["row_count"])
 
-    # ANOM_01: Uncompacted duplicate order versions & soft-deleted rows in ods_ch_order_events_raw
-    a1_row = con.execute(
+    # Single-pass ranked temp tables eliminate 10x redundant scans of 320K orders + 78K returns
+    con.execute(
         f"""
-        WITH ranked AS (
-            SELECT
-                order_id,
-                pay_amt_fen,
-                is_deleted,
-                ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY _version_ts DESC) AS rn,
-                MAX(CASE WHEN is_deleted THEN 1 ELSE 0 END) OVER (PARTITION BY order_id) AS has_del
-            FROM read_parquet({p_orders})
-        )
+        CREATE TEMP TABLE _insp_orders AS
         SELECT
-            COUNT(*) AS affected_rows,
-            COALESCE(SUM(pay_amt_fen) / 100.0, 0.0) AS impact_cny
-        FROM ranked
-        WHERE rn > 1 OR has_del = 1
+            order_id,
+            campaign_id,
+            pay_amt_fen,
+            event_ts_utc,
+            raw_status,
+            is_deleted,
+            strftime(event_ts_utc, '%Y-%m') AS fm_utc,
+            strftime(event_ts_utc + INTERVAL 8 HOUR, '%Y-%m') AS fm_shanghai,
+            ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY _version_ts DESC) AS rn,
+            MAX(CASE WHEN is_deleted THEN 1 ELSE 0 END) OVER (PARTITION BY order_id) AS has_del
+        FROM read_parquet({p_orders})
+        """
+    )
+    con.execute(
+        f"""
+        CREATE TEMP TABLE _insp_returns AS
+        SELECT
+            return_id,
+            erp_order_ref,
+            order_fiscal_month,
+            refund_lag_days,
+            refund_amt_cny,
+            ROW_NUMBER() OVER (PARTITION BY return_id ORDER BY webhook_received_ts_utc DESC) AS rn
+        FROM read_parquet({p_returns})
+        """
+    )
+    con.execute(
+        f"""
+        CREATE TEMP TABLE _insp_dim AS
+        SELECT
+            raw_campaign_id,
+            UPPER(TRIM(raw_campaign_id)) AS norm_id,
+            ROW_NUMBER() OVER (PARTITION BY UPPER(TRIM(raw_campaign_id)) ORDER BY updated_at DESC) AS rn
+        FROM {dim_csv}
+        """
+    )
+
+    # Combined single-pass scan over _insp_orders for ANOM_01..04, naive metrics, and dry-run clean GMV + quarantine
+    ord_stats = con.execute(
+        """
+        SELECT
+            COUNT(*) FILTER (WHERE rn > 1 OR has_del = 1) AS a1_rows,
+            COALESCE(SUM(pay_amt_fen) FILTER (WHERE rn > 1 OR has_del = 1) / 100.0, 0.0) AS a1_cny,
+            COUNT(*) AS a2_ord_rows,
+            COALESCE(SUM(pay_amt_fen), 0.0) AS a2_ord_fen,
+            COUNT(*) FILTER (WHERE rn = 1 AND NOT is_deleted AND raw_status != 'QA_STRESS' AND fm_utc != fm_shanghai) AS a3_rows,
+            COALESCE(SUM(pay_amt_fen) FILTER (WHERE rn = 1 AND NOT is_deleted AND raw_status != 'QA_STRESS' AND fm_utc != fm_shanghai) / 100.0, 0.0) AS a3_cny,
+            COUNT(*) FILTER (WHERE raw_status IN ('1', '2', '9', 'QA_STRESS')) AS a4_dirty_rows,
+            COUNT(*) FILTER (WHERE raw_status = 'QA_STRESS' OR order_id LIKE 'QA_STRESS_%') AS a4_qa_rows,
+            COALESCE(SUM(pay_amt_fen) FILTER (WHERE raw_status = 'QA_STRESS' OR order_id LIKE 'QA_STRESS_%') / 100.0, 0.0) AS a4_cny,
+            COALESCE(SUM(pay_amt_fen) FILTER (WHERE fm_utc = '2026-10') / 10000.0, 0.0) AS naive_as_yuan_wan,
+            COALESCE(SUM(pay_amt_fen) FILTER (WHERE fm_utc = '2026-10') / 1000000.0, 0.0) AS naive_uncleaned_gmv_wan,
+            ROUND(COALESCE(SUM(pay_amt_fen) FILTER (WHERE rn = 1 AND NOT is_deleted AND raw_status != 'QA_STRESS' AND fm_shanghai = '2026-10') / 1000000.0, 0.0), 2) AS clean_gmv_wan,
+            COUNT(*) FILTER (WHERE rn > 1 OR has_del = 1 OR raw_status = 'QA_STRESS' OR order_id LIKE 'QA_STRESS_%') AS q_ord_rows,
+            COALESCE(SUM(pay_amt_fen) FILTER (WHERE rn > 1 OR has_del = 1 OR raw_status = 'QA_STRESS' OR order_id LIKE 'QA_STRESS_%') / 100.0, 0.0) AS q_ord_cny
+        FROM _insp_orders
         """
     ).fetchone()
-    a1_rows, a1_cny = int(a1_row[0]), round(float(a1_row[1]), 2)
+
+    a1_rows, a1_cny = int(ord_stats[0]), round(float(ord_stats[1]), 2)
+    a2_ord_rows, a2_ord_fen = int(ord_stats[2]), float(ord_stats[3])
+    a3_rows, a3_cny = int(ord_stats[4]), round(float(ord_stats[5]), 2)
+    a4_dirty_rows, a4_qa_rows, a4_cny = int(ord_stats[6]), int(ord_stats[7]), round(float(ord_stats[8]), 2)
+    naive_as_yuan_wan = float(ord_stats[9])
+    naive_uncleaned_gmv_wan = float(ord_stats[10])
+    clean_gmv_wan = float(ord_stats[11])
+    q_ord_rows, q_ord_cny = int(ord_stats[12]), float(ord_stats[13])
+
     a1_samples = [
         str(r[0])
         for r in con.execute(
-            f"""
-            SELECT order_id FROM read_parquet({p_orders})
-            GROUP BY order_id HAVING COUNT(*) > 1 ORDER BY order_id LIMIT 3
-            """
+            "SELECT DISTINCT order_id FROM _insp_orders WHERE rn > 1 ORDER BY order_id LIMIT 3"
         ).fetchall()
     ]
-
-    # ANOM_02: Unit mismatch (fen cents in orders & ad spend vs yuan DECIMAL in WMS/returns)
-    a2_ord = con.execute(
-        f"SELECT COUNT(*), SUM(pay_amt_fen) FROM read_parquet({p_orders})"
-    ).fetchone()
-    a2_ad = con.execute(
-        f"SELECT COUNT(*), SUM(spend_fen) FROM read_parquet({p_ad})"
-    ).fetchone()
-    a2_rows = int(a2_ord[0]) + int(a2_ad[0])
-    # Overstatement if fen is treated as yuan: 99x the true yuan amount
-    a2_cny = round((float(a2_ord[1]) + float(a2_ad[1])) * 0.99, 2)
-
-    # ANOM_03: UTC vs Asia/Shanghai 8h month-boundary bleed
-    a3_row = con.execute(
-        f"""
-        WITH dedup AS (
-            SELECT order_id, pay_amt_fen, event_ts_utc, raw_status, is_deleted
-            FROM read_parquet({p_orders})
-            QUALIFY ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY _version_ts DESC) = 1
-        )
-        SELECT
-            COUNT(*) AS affected_rows,
-            COALESCE(SUM(pay_amt_fen) / 100.0, 0.0) AS impact_cny
-        FROM dedup
-        WHERE NOT is_deleted
-          AND raw_status != 'QA_STRESS'
-          AND strftime(event_ts_utc, '%Y-%m') != strftime(event_ts_utc + INTERVAL 8 HOUR, '%Y-%m')
-        """
-    ).fetchone()
-    a3_rows, a3_cny = int(a3_row[0]), round(float(a3_row[1]), 2)
     a3_samples = [
         str(r[0])
         for r in con.execute(
-            f"""
-            SELECT order_id FROM read_parquet({p_orders})
-            WHERE strftime(event_ts_utc, '%Y-%m') != strftime(event_ts_utc + INTERVAL 8 HOUR, '%Y-%m')
-            ORDER BY order_id LIMIT 3
-            """
+            "SELECT order_id FROM _insp_orders WHERE fm_utc != fm_shanghai ORDER BY order_id LIMIT 3"
         ).fetchall()
     ]
-
-    # ANOM_04: Dirty mixed status codes ('1','2','9','CANCEL_AFTER_SHIP') + 1,300 QA_STRESS pollution rows
-    a4_row = con.execute(
-        f"""
-        SELECT
-            COUNT(*) FILTER (WHERE raw_status IN ('1', '2', '9', 'QA_STRESS')) AS dirty_status_rows,
-            COUNT(*) FILTER (WHERE raw_status = 'QA_STRESS' OR order_id LIKE 'QA_STRESS_%') AS qa_rows,
-            COALESCE(SUM(pay_amt_fen) FILTER (WHERE raw_status = 'QA_STRESS' OR order_id LIKE 'QA_STRESS_%') / 100.0, 0.0) AS qa_cny
-        FROM read_parquet({p_orders})
-        """
-    ).fetchone()
-    a4_dirty_rows, a4_qa_rows, a4_cny = int(a4_row[0]), int(a4_row[1]), round(float(a4_row[2]), 2)
     a4_samples = [
         str(r[0])
         for r in con.execute(
-            f"SELECT order_id FROM read_parquet({p_orders}) WHERE raw_status = 'QA_STRESS' ORDER BY order_id LIMIT 3"
+            "SELECT order_id FROM _insp_orders WHERE raw_status = 'QA_STRESS' ORDER BY order_id LIMIT 3"
         ).fetchall()
     ]
 
-    # ANOM_05: Cross-table join key format drift ('ORD-' || id, unpadded int SKU 142, color-suffixed QL_00142_BLK)
-    a5_ret_row = con.execute(
-        f"""
+    a2_ad = con.execute(
+        f"SELECT COUNT(*), SUM(spend_fen) FROM read_parquet({p_ad})"
+    ).fetchone()
+    a2_rows = a2_ord_rows + int(a2_ad[0])
+    a2_cny = round((a2_ord_fen + float(a2_ad[1])) * 0.99, 2)
+
+    # Combined single-pass scan over _insp_returns for ANOM_05, ANOM_06, naive returns, and dry-run clean returns + quarantine
+    ret_stats = con.execute(
+        """
         SELECT
-            COUNT(*) FILTER (WHERE erp_order_ref LIKE 'ORD-%'),
-            COALESCE(SUM(refund_amt_cny) FILTER (WHERE erp_order_ref LIKE 'ORD-%'), 0.0)
-        FROM read_parquet({p_returns})
+            COUNT(*) FILTER (WHERE erp_order_ref LIKE 'ORD-%') AS a5_ret_rows,
+            COALESCE(SUM(refund_amt_cny) FILTER (WHERE erp_order_ref LIKE 'ORD-%'), 0.0) AS a5_ret_cny,
+            COUNT(*) FILTER (WHERE rn > 1) AS a6_rows,
+            COALESCE(SUM(refund_amt_cny) FILTER (WHERE rn > 1), 0.0) AS a6_cny,
+            COALESCE(SUM(refund_amt_cny) FILTER (WHERE order_fiscal_month = '2026-10' AND refund_lag_days <= 21) / 10000.0, 0.0) AS naive_ret_wan,
+            ROUND(COALESCE(SUM(refund_amt_cny) FILTER (WHERE rn = 1 AND order_fiscal_month = '2026-10' AND refund_lag_days <= 21) / 10000.0, 0.0), 2) AS clean_ret_wan
+        FROM _insp_returns
         """
     ).fetchone()
+    a5_ret_rows, a5_ret_cny = int(ret_stats[0]), float(ret_stats[1])
+    a6_rows, a6_cny = int(ret_stats[2]), round(float(ret_stats[3]), 2)
+    naive_ret_wan = float(ret_stats[4])
+    clean_ret_wan = float(ret_stats[5])
+
     a5_wms_row = con.execute(
         f"""
         SELECT COUNT(*), COALESCE(SUM(shipping_cost_cny + reverse_fulfillment_cost_cny + packaging_cost_cny), 0.0)
@@ -572,65 +744,32 @@ def _inspect_ecom_anomalies(
         """
     ).fetchone()
     a5_sku_count = int(con.execute(f"SELECT COUNT(*) FROM read_parquet({p_sku}) WHERE sku_supplier_code LIKE 'QL_%'").fetchone()[0])
-    a5_rows = int(a5_ret_row[0]) + int(a5_wms_row[0]) + a5_sku_count
-    a5_cny = round(float(a5_ret_row[1]) + float(a5_wms_row[1]), 2)
+    a5_rows = a5_ret_rows + int(a5_wms_row[0]) + a5_sku_count
+    a5_cny = round(a5_ret_cny + float(a5_wms_row[1]), 2)
 
-    # ANOM_06: Duplicate webhook retries in ods_erp_returns_clawbacks_raw (~3%)
-    a6_row = con.execute(
-        f"""
-        WITH ranked AS (
-            SELECT return_id, refund_amt_cny,
-                   ROW_NUMBER() OVER (PARTITION BY return_id ORDER BY webhook_received_ts_utc DESC) AS rn
-            FROM read_parquet({p_returns})
-        )
-        SELECT COUNT(*), COALESCE(SUM(refund_amt_cny), 0.0)
-        FROM ranked WHERE rn > 1
-        """
-    ).fetchone()
-    a6_rows, a6_cny = int(a6_row[0]), round(float(a6_row[1]), 2)
     a6_samples = [
         str(r[0])
         for r in con.execute(
-            f"SELECT return_id FROM read_parquet({p_returns}) GROUP BY return_id HAVING COUNT(*) > 1 ORDER BY return_id LIMIT 3"
+            "SELECT DISTINCT return_id FROM _insp_returns WHERE rn > 1 ORDER BY return_id LIMIT 3"
         ).fetchall()
     ]
 
     # ANOM_07: Dirty campaign mapping dim (duplicates + whitespace/case drift) + ~3.2% orphan campaign IDs
     a7_dim_dirty = int(
-        con.execute(
-            f"""
-            WITH d AS (
-                SELECT raw_campaign_id, UPPER(TRIM(raw_campaign_id)) AS norm_id,
-                       ROW_NUMBER() OVER (PARTITION BY UPPER(TRIM(raw_campaign_id)) ORDER BY updated_at DESC) AS rn
-                FROM read_csv_auto({p_dim}, header=true)
-            )
-            SELECT COUNT(*) FROM d WHERE rn > 1 OR raw_campaign_id != norm_id
-            """
-        ).fetchone()[0]
+        con.execute("SELECT COUNT(*) FROM _insp_dim WHERE rn > 1 OR raw_campaign_id != norm_id").fetchone()[0]
     )
     a7_orphan_ord = con.execute(
-        f"""
-        WITH clean_dim AS (
-            SELECT DISTINCT UPPER(TRIM(raw_campaign_id)) AS norm_id
-            FROM read_csv_auto({p_dim}, header=true)
-        ),
-        dedup_ord AS (
-            SELECT order_id, campaign_id, pay_amt_fen, is_deleted, raw_status
-            FROM read_parquet({p_orders})
-            QUALIFY ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY _version_ts DESC) = 1
-        )
-        SELECT COUNT(*), COALESCE(SUM(pay_amt_fen) / 100.0, 0.0)
-        FROM dedup_ord o
+        """
+        WITH clean_dim AS (SELECT norm_id FROM _insp_dim WHERE rn = 1)
+        SELECT COUNT(*), COALESCE(SUM(o.pay_amt_fen) / 100.0, 0.0)
+        FROM _insp_orders o
         LEFT JOIN clean_dim d ON UPPER(TRIM(o.campaign_id)) = d.norm_id
-        WHERE NOT o.is_deleted AND o.raw_status != 'QA_STRESS' AND d.norm_id IS NULL
+        WHERE o.rn = 1 AND NOT o.is_deleted AND o.raw_status != 'QA_STRESS' AND d.norm_id IS NULL
         """
     ).fetchone()
     a7_orphan_ad = con.execute(
         f"""
-        WITH clean_dim AS (
-            SELECT DISTINCT UPPER(TRIM(raw_campaign_id)) AS norm_id
-            FROM read_csv_auto({p_dim}, header=true)
-        )
+        WITH clean_dim AS (SELECT norm_id FROM _insp_dim WHERE rn = 1)
         SELECT COUNT(*), COALESCE(SUM(a.spend_fen) / 100.0, 0.0)
         FROM read_parquet({p_ad}) a
         LEFT JOIN clean_dim d ON UPPER(TRIM(a.campaign_id)) = d.norm_id
@@ -640,42 +779,51 @@ def _inspect_ecom_anomalies(
     a7_rows = a7_dim_dirty + int(a7_orphan_ord[0]) + int(a7_orphan_ad[0])
     a7_cny = round(float(a7_orphan_ord[1]) + float(a7_orphan_ad[1]), 2)
 
-    # ANOM_08: Raw PII & restricted secret columns/tables exposure (user_phone, user_address, supplier_unit_cost_cny, bid_floor_cny)
+    # ANOM_08: Raw PII & restricted secret columns/tables exposure
     a8_rows = n_orders + n_ad + n_sku + n_creatives
 
-    # Naive 2026-10 metrics (demonstrating distortion before Zone 1 cleansing)
-    naive_ord = con.execute(
-        f"""
-        SELECT
-            COALESCE(SUM(pay_amt_fen) / 10000.0, 0.0) AS naive_as_yuan_wan,
-            COALESCE(SUM(pay_amt_fen) / 1000000.0, 0.0) AS naive_uncleaned_gmv_wan
-        FROM read_parquet({p_orders})
-        WHERE strftime(event_ts_utc, '%Y-%m') = '2026-10'
-        """
-    ).fetchone()
-    naive_ret = con.execute(
-        f"""
-        SELECT COALESCE(SUM(refund_amt_cny) / 10000.0, 0.0)
-        FROM read_parquet({p_returns})
-        WHERE order_fiscal_month = '2026-10' AND refund_lag_days <= 21
-        """
-    ).fetchone()
     naive_join_matches = int(
         con.execute(
-            f"""
+            """
             SELECT COUNT(*)
-            FROM read_parquet({p_returns}) r
-            INNER JOIN read_parquet({p_orders}) o ON r.erp_order_ref = o.order_id
+            FROM _insp_returns r
+            INNER JOIN _insp_orders o ON r.erp_order_ref = o.order_id
             """
         ).fetchone()[0]
     )
 
     naive_metrics = {
-        "naive_raw_order_sum_as_yuan_wan": round(float(naive_ord[0]), 2),
-        "naive_uncleaned_gmv_2026_10_wan": round(float(naive_ord[1]), 2),
-        "naive_uncleaned_returns_t21_2026_10_wan": round(float(naive_ret[0]), 2),
+        "naive_raw_order_sum_as_yuan_wan": round(naive_as_yuan_wan, 2),
+        "naive_uncleaned_gmv_2026_10_wan": round(naive_uncleaned_gmv_wan, 2),
+        "naive_uncleaned_returns_t21_2026_10_wan": round(naive_ret_wan, 2),
         "naive_order_return_join_matches": float(naive_join_matches),
     }
+
+    q_rows = q_ord_rows + a6_rows
+    q_cny = round(q_ord_cny + a6_cny, 2)
+    dry_run_deltas = [
+        DryRunDelta(
+            metric_name="ecom_gmv_fen_unit_corrected",
+            fiscal_month="2026-10",
+            naive_value_wan=naive_metrics["naive_raw_order_sum_as_yuan_wan"],
+            cleaned_value_wan=clean_gmv_wan,
+            delta_wan=round(clean_gmv_wan - naive_metrics["naive_raw_order_sum_as_yuan_wan"], 2),
+        ),
+        DryRunDelta(
+            metric_name="ecom_gmv_dedup_utc8_qa_filtered",
+            fiscal_month="2026-10",
+            naive_value_wan=naive_metrics["naive_uncleaned_gmv_2026_10_wan"],
+            cleaned_value_wan=clean_gmv_wan,
+            delta_wan=round(clean_gmv_wan - naive_metrics["naive_uncleaned_gmv_2026_10_wan"], 2),
+        ),
+        DryRunDelta(
+            metric_name="ecom_returns_t21_deduped",
+            fiscal_month="2026-10",
+            naive_value_wan=naive_metrics["naive_uncleaned_returns_t21_2026_10_wan"],
+            cleaned_value_wan=clean_ret_wan,
+            delta_wan=round(clean_ret_wan - naive_metrics["naive_uncleaned_returns_t21_2026_10_wan"], 2),
+        ),
+    ]
 
     anomalies = [
         PhysicalAnomaly(
@@ -799,53 +947,48 @@ def _inspect_ecom_anomalies(
             evidence_sample_ids=["user_phone", "user_address", "supplier_unit_cost_cny", "bid_floor_cny"],
         ),
     ]
-    return anomalies, naive_metrics
+    return anomalies, naive_metrics, (dry_run_deltas, q_rows, q_cny)
 
 
 def _inspect_fin_anomalies(
     con: duckdb.DuckDBPyConnection,
     scoped: dict[str, dict],
-) -> tuple[list[PhysicalAnomaly], dict[str, float]]:
+) -> tuple[list[PhysicalAnomaly], dict[str, float], tuple[list[DryRunDelta], int, float]]:
     p_mktg = _sql_lit(str(scoped["fin_accrued_mktg_ledger"]["resolved_path"]))
     p_rev = _sql_lit(str(scoped["fin_recognized_rev_gl"]["resolved_path"]))
+    mktg_csv = build_csv_read_expr(p_mktg, "fin_accrued_mktg_ledger")
+    rev_csv = build_csv_read_expr(p_rev, "fin_recognized_rev_gl")
 
     n_mktg = int(scoped["fin_accrued_mktg_ledger"]["row_count"])
     n_pnl = int(scoped["fin_company_pnl"]["row_count"])
     n_pay = int(scoped["fin_fixed_cost_payroll"]["row_count"])
 
-    # Mixed string currency formats ("¥1,000,000", "-40.0万", "¥40.0万", comma-separated strings)
-    f1_row = con.execute(
+    # Single-pass scan over fin_accrued_mktg_ledger for ANOM_02, ANOM_04, naive metric, and clean dry-run metric
+    f_row = con.execute(
         f"""
         SELECT
             COUNT(*) FILTER (WHERE TRY_CAST(TRIM(raw_amount_text) AS DOUBLE) IS NULL) AS non_numeric_rows,
             COALESCE(SUM(ABS({_FIN_AMOUNT_PARSE_SQL})) FILTER (WHERE TRY_CAST(TRIM(raw_amount_text) AS DOUBLE) IS NULL), 0.0) AS impact_cny,
-            COALESCE(SUM(TRY_CAST(TRIM(raw_amount_text) AS DOUBLE)) FILTER (WHERE fiscal_month = '2026-10') / 10000.0, 0.0) AS naive_2026_10_wan
-        FROM read_csv_auto({p_mktg}, header=true)
+            COALESCE(SUM(TRY_CAST(TRIM(raw_amount_text) AS DOUBLE)) FILTER (WHERE fiscal_month = '2026-10') / 10000.0, 0.0) AS naive_2026_10_wan,
+            COUNT(*) FILTER (WHERE entry_type IN ('KOL_SLOT_ACCRUAL', 'AGENCY_RETAINER_ACCRUAL', 'ACCRUAL_REVERSAL')) AS f2_rows,
+            COALESCE(SUM(ABS({_FIN_AMOUNT_PARSE_SQL})) FILTER (WHERE entry_type IN ('KOL_SLOT_ACCRUAL', 'AGENCY_RETAINER_ACCRUAL', 'ACCRUAL_REVERSAL')), 0.0) AS f2_cny,
+            ROUND(COALESCE(SUM({_FIN_AMOUNT_PARSE_SQL}) FILTER (WHERE fiscal_month = '2026-10') / 10000.0, 0.0), 2) AS clean_mktg_wan
+        FROM {mktg_csv}
         """
     ).fetchone()
-    f1_rows, f1_cny, naive_mktg_wan = int(f1_row[0]), round(float(f1_row[1]), 2), round(float(f1_row[2]), 2)
+    f1_rows, f1_cny, naive_mktg_wan = int(f_row[0]), round(float(f_row[1]), 2), round(float(f_row[2]), 2)
+    f2_rows, f2_cny, clean_mktg_wan = int(f_row[3]), round(float(f_row[4]), 2), float(f_row[5])
     f1_samples = [
         str(r[0])
         for r in con.execute(
             f"""
             SELECT DISTINCT raw_amount_text
-            FROM read_csv_auto({p_mktg}, header=true)
+            FROM {mktg_csv}
             WHERE raw_amount_text IN ('¥1,000,000', '-40.0万', '¥40.0万')
             ORDER BY raw_amount_text LIMIT 3
             """
         ).fetchall()
     ]
-
-    # Accrual reversal / negative contra lines requiring explicit net sign preservation
-    f2_row = con.execute(
-        f"""
-        SELECT
-            COUNT(*) FILTER (WHERE entry_type IN ('KOL_SLOT_ACCRUAL', 'AGENCY_RETAINER_ACCRUAL', 'ACCRUAL_REVERSAL')),
-            COALESCE(SUM(ABS({_FIN_AMOUNT_PARSE_SQL})) FILTER (WHERE entry_type IN ('KOL_SLOT_ACCRUAL', 'AGENCY_RETAINER_ACCRUAL', 'ACCRUAL_REVERSAL')), 0.0)
-        FROM read_csv_auto({p_mktg}, header=true)
-        """
-    ).fetchone()
-    f2_rows, f2_cny = int(f2_row[0]), round(float(f2_row[1]), 2)
 
     # Restricted Finance tables (fin_company_pnl, fin_fixed_cost_payroll)
     f3_rows = n_pnl + n_pay
@@ -854,7 +997,7 @@ def _inspect_fin_anomalies(
         con.execute(
             f"""
             SELECT COALESCE(SUM(recognized_amt_cny) / 10000.0, 0.0)
-            FROM read_csv_auto({p_rev}, header=true)
+            FROM {rev_csv}
             WHERE fiscal_month = '2026-10' AND gl_group = 'REVENUE'
             """
         ).fetchone()[0]
@@ -865,6 +1008,16 @@ def _inspect_fin_anomalies(
         "fin_gl_net_rev_2026_10_wan": round(fin_rev_2026_10, 2),
         "non_numeric_currency_rows": float(f1_rows),
     }
+
+    dry_run_deltas = [
+        DryRunDelta(
+            metric_name="fin_total_accrued_mktg",
+            fiscal_month="2026-10",
+            naive_value_wan=naive_mktg_wan,
+            cleaned_value_wan=clean_mktg_wan,
+            delta_wan=round(clean_mktg_wan - naive_mktg_wan, 2),
+        ),
+    ]
 
     anomalies = [
         PhysicalAnomaly(
@@ -913,7 +1066,7 @@ def _inspect_fin_anomalies(
             evidence_sample_ids=["exec_payroll", "cash_runway_months", "cfo_ebitda_floor_wan"],
         ),
     ]
-    return anomalies, naive_metrics
+    return anomalies, naive_metrics, (dry_run_deltas, 0, 0.0)
 
 
 # ---------------------------------------------------------------------------
@@ -930,10 +1083,23 @@ def propose_cleansing_plan(
     data_dir: Path | str,
     bu_id: BuId,
     anomaly_ids: list[str] | None = None,
+    *,
+    anomaly_report: PhysicalAnomalyReport | None = None,
 ) -> CleansingPlanSpec:
     """Build a deterministic, canonical-hashed Zone 1 CleansingPlanSpec with before/after dry-run delta."""
     bu = _validate_bu_id(bu_id)
-    report = inspect_physical_anomalies(data_dir, bu)
+    base, manifest, manifest_sha = _load_manifest(data_dir)
+    scoped = _resolve_bu_files(base, manifest, bu)
+    cache_key = (str(base), bu, manifest_sha, _scoped_stat_fingerprint(scoped))
+
+    if (
+        anomaly_report is not None
+        and anomaly_report.bu_id == bu
+        and anomaly_report.source_manifest_sha256 == manifest_sha
+    ):
+        report = anomaly_report
+    else:
+        report = inspect_physical_anomalies(data_dir, bu)
     by_id = {a.anomaly_id: a for a in report.anomalies}
 
     if anomaly_ids is None:
@@ -973,118 +1139,21 @@ def propose_cleansing_plan(
         for idx, aid in enumerate(selected, start=1)
     ]
 
-    # Run a fast read-only dry-run in memory to compute exact cleaned 2026-10 values & quarantine preview.
-    base, manifest, manifest_sha = _load_manifest(data_dir)
-    scoped = _resolve_bu_files(base, manifest, bu)
-    con = _open_ro_inspection_conn([entry["resolved_path"] for entry in scoped.values()])
-    try:
-        if bu == "ecom_bu":
-            p_orders = _sql_lit(str(scoped["ods_ch_order_events_raw"]["resolved_path"]))
-            p_returns = _sql_lit(str(scoped["ods_erp_returns_clawbacks_raw"]["resolved_path"]))
-            clean_gmv_wan = float(
-                con.execute(
-                    f"""
-                    WITH d AS (
-                        SELECT pay_amt_fen, raw_status, is_deleted,
-                               strftime(event_ts_utc + INTERVAL 8 HOUR, '%Y-%m') AS fm
-                        FROM read_parquet({p_orders})
-                        QUALIFY ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY _version_ts DESC) = 1
-                    )
-                    SELECT ROUND(SUM(pay_amt_fen) / 1000000.0, 2)
-                    FROM d WHERE NOT is_deleted AND raw_status != 'QA_STRESS' AND fm = '2026-10'
-                    """
-                ).fetchone()[0]
-            )
-            clean_ret_wan = float(
-                con.execute(
-                    f"""
-                    WITH d AS (
-                        SELECT refund_amt_cny, order_fiscal_month, refund_lag_days
-                        FROM read_parquet({p_returns})
-                        QUALIFY ROW_NUMBER() OVER (PARTITION BY return_id ORDER BY webhook_received_ts_utc DESC) = 1
-                    )
-                    SELECT ROUND(SUM(refund_amt_cny) / 10000.0, 2)
-                    FROM d WHERE order_fiscal_month = '2026-10' AND refund_lag_days <= 21
-                    """
-                ).fetchone()[0]
-            )
-            q_ord = con.execute(
-                f"""
-                WITH r AS (
-                    SELECT order_id, pay_amt_fen, raw_status, is_deleted,
-                           ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY _version_ts DESC) AS rn,
-                           MAX(CASE WHEN is_deleted THEN 1 ELSE 0 END) OVER (PARTITION BY order_id) AS has_del
-                    FROM read_parquet({p_orders})
-                )
-                SELECT COUNT(*), COALESCE(SUM(pay_amt_fen) / 100.0, 0.0)
-                FROM r
-                WHERE rn > 1 OR has_del = 1 OR raw_status = 'QA_STRESS' OR order_id LIKE 'QA_STRESS_%'
-                """
-            ).fetchone()
-            q_ret = con.execute(
-                f"""
-                WITH r AS (
-                    SELECT refund_amt_cny,
-                           ROW_NUMBER() OVER (PARTITION BY return_id ORDER BY webhook_received_ts_utc DESC) AS rn
-                    FROM read_parquet({p_returns})
-                )
-                SELECT COUNT(*), COALESCE(SUM(refund_amt_cny), 0.0)
-                FROM r WHERE rn > 1
-                """
-            ).fetchone()
-            q_rows = int(q_ord[0]) + int(q_ret[0])
-            q_cny = round(float(q_ord[1]) + float(q_ret[1]), 2)
-            naive_gmv = report.naive_2026_10_metrics["naive_uncleaned_gmv_2026_10_wan"]
-            naive_as_yuan = report.naive_2026_10_metrics["naive_raw_order_sum_as_yuan_wan"]
-            naive_ret = report.naive_2026_10_metrics["naive_uncleaned_returns_t21_2026_10_wan"]
-            deltas = [
-                DryRunDelta(
-                    metric_name="ecom_gmv_fen_unit_corrected",
-                    fiscal_month="2026-10",
-                    naive_value_wan=naive_as_yuan,
-                    cleaned_value_wan=clean_gmv_wan,
-                    delta_wan=round(clean_gmv_wan - naive_as_yuan, 2),
-                ),
-                DryRunDelta(
-                    metric_name="ecom_gmv_dedup_utc8_qa_filtered",
-                    fiscal_month="2026-10",
-                    naive_value_wan=naive_gmv,
-                    cleaned_value_wan=clean_gmv_wan,
-                    delta_wan=round(clean_gmv_wan - naive_gmv, 2),
-                ),
-                DryRunDelta(
-                    metric_name="ecom_returns_t21_deduped",
-                    fiscal_month="2026-10",
-                    naive_value_wan=naive_ret,
-                    cleaned_value_wan=clean_ret_wan,
-                    delta_wan=round(clean_ret_wan - naive_ret, 2),
-                ),
-            ]
-        else:
-            p_mktg = _sql_lit(str(scoped["fin_accrued_mktg_ledger"]["resolved_path"]))
-            clean_mktg_wan = float(
-                con.execute(
-                    f"""
-                    SELECT ROUND(SUM({_FIN_AMOUNT_PARSE_SQL}) / 10000.0, 2)
-                    FROM read_csv_auto({p_mktg}, header=true)
-                    WHERE fiscal_month = '2026-10'
-                    """
-                ).fetchone()[0]
-            )
-            naive_mktg = report.naive_2026_10_metrics["naive_accrued_mktg_2026_10_wan"]
-            q_rows = 0
-            q_cny = 0.0
-            deltas = [
-                DryRunDelta(
-                    metric_name="fin_total_accrued_mktg",
-                    fiscal_month="2026-10",
-                    naive_value_wan=naive_mktg,
-                    cleaned_value_wan=clean_mktg_wan,
-                    delta_wan=round(clean_mktg_wan - naive_mktg, 2),
-                ),
-            ]
-    finally:
-        con.close()
+    with _CACHE_LOCK:
+        cached_dry = _DRY_RUN_CACHE.get(cache_key)
+    if cached_dry is not None:
+        deltas, q_rows, q_cny = cached_dry
+    else:
+        # Compute dry-run preview once if caller supplied an external report before inspection cached it.
+        con = _open_ro_inspection_conn([entry["resolved_path"] for entry in scoped.values()])
+        try:
+            if bu == "ecom_bu":
+                _, _, (deltas, q_rows, q_cny) = _inspect_ecom_anomalies(con, scoped)
+            else:
+                _, _, (deltas, q_rows, q_cny) = _inspect_fin_anomalies(con, scoped)
+        finally:
+            con.close()
+        _cache_put(_DRY_RUN_CACHE, cache_key, (deltas, q_rows, q_cny))
 
     plan_core = {
         "plan_id": f"plan_{bu}_{manifest_sha[:10]}",
@@ -1152,6 +1221,8 @@ def compile_silver_views(
     if owns_conn:
         resolved_db = Path(db_path).resolve()
         resolved_db.parent.mkdir(parents=True, exist_ok=True)
+        # Ensure any pooled RO connections for this DuckDB file are closed before opening RW
+        _notify_pre_compile(resolved_db)
         con = duckdb.connect(str(resolved_db))
         db_label = str(resolved_db)
     else:
@@ -1228,17 +1299,19 @@ def _compile_ecom_silver_views(
     p_ad = _sql_lit(str(scoped["ods_ad_spend_daily_raw"]["resolved_path"]))
     p_wms = _sql_lit(str(scoped["ods_wms_logistics_cost_raw"]["resolved_path"]))
     p_dim = _sql_lit(str(scoped["dim_channel_campaign_map_dirty"]["resolved_path"]))
+    dim_csv = build_csv_read_expr(p_dim, "dim_channel_campaign_map_dirty")
 
     sha_orders = _sql_lit(scoped["ods_ch_order_events_raw"]["sha256"])
     sha_returns = _sql_lit(scoped["ods_erp_returns_clawbacks_raw"]["sha256"])
     sha_ad = _sql_lit(scoped["ods_ad_spend_daily_raw"]["sha256"])
     plan_sha = _sql_lit(plan_spec.sha256)
 
-    # 1. Knowledge Schema Primitive: `silver_ecom.entity`
-    # Cleaned & deduped channels + campaigns + SKU keys (ZERO supplier cost or PII!)
-    con.execute(
+    # 1. Knowledge Schema Primitive: `silver_ecom.entity` (materialized TABLE, zero supplier cost or PII!)
+    _materialize_silver_table(
+        con,
+        schema,
+        "entity",
         f"""
-        CREATE OR REPLACE VIEW {schema}.entity AS
         WITH clean_dim AS (
             SELECT
                 UPPER(TRIM(raw_campaign_id)) AS entity_id,
@@ -1248,7 +1321,7 @@ def _compile_ecom_silver_views(
                 channel_name_zh,
                 campaign_tier AS entity_subtype,
                 updated_at
-            FROM read_csv_auto({p_dim}, header=true)
+            FROM {dim_csv}
             QUALIFY ROW_NUMBER() OVER (PARTITION BY UPPER(TRIM(raw_campaign_id)) ORDER BY updated_at DESC) = 1
         ),
         channel_entities AS (
@@ -1270,367 +1343,395 @@ def _compile_ecom_silver_views(
             FROM read_parquet({p_wms})
         )
         SELECT entity_id, entity_type, channel_id, channel_name, channel_name_zh, entity_subtype
-        FROM channel_entities
-        UNION ALL
-        SELECT entity_id, entity_type, channel_id, channel_name, channel_name_zh, entity_subtype
-        FROM clean_dim
-        UNION ALL
-        SELECT entity_id, entity_type, channel_id, channel_name, channel_name_zh, entity_subtype
-        FROM sku_entities
-        """
-    )
-
-    # 2. Knowledge Schema Primitive: `silver_ecom.event_fact`
-    # Strictly strips user_phone, user_address, ad_account_secret_token, internal_bid_strategy_note.
-    con.execute(
-        f"""
-        CREATE OR REPLACE VIEW {schema}.event_fact AS
-        WITH clean_dim AS (
-            SELECT
-                UPPER(TRIM(raw_campaign_id)) AS norm_campaign_id,
-                channel_id
-            FROM read_csv_auto({p_dim}, header=true)
-            QUALIFY ROW_NUMBER() OVER (PARTITION BY UPPER(TRIM(raw_campaign_id)) ORDER BY updated_at DESC) = 1
-        ),
-        dedup_orders AS (
-            SELECT
-                order_id,
-                UPPER(TRIM(campaign_id)) AS norm_campaign_id,
-                sku_id,
-                CAST(ROUND(pay_amt_fen / 100.0, 2) AS DECIMAL(18, 2)) AS pay_amt_cny,
-                CAST(ROUND(coupon_amt_fen / 100.0, 2) AS DECIMAL(18, 2)) AS coupon_amt_cny,
-                event_ts_utc + INTERVAL 8 HOUR AS event_ts_shanghai,
-                strftime(event_ts_utc + INTERVAL 8 HOUR, '%Y-%m') AS fiscal_month,
-                CASE
-                    WHEN raw_status IN ('9', 'CANCEL_PRE_SHIP') THEN 'CANCELLED_PRE_SHIP'
-                    WHEN raw_status = 'CANCEL_AFTER_SHIP' THEN 'CANCELLED_POST_SHIP'
-                    ELSE 'PAID_COMPLETED'
-                END AS canonical_status,
-                is_in_transit_cutoff,
-                raw_status,
-                is_deleted
-            FROM read_parquet({p_orders})
-            QUALIFY ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY _version_ts DESC) = 1
-        ),
-        clean_orders AS (
-            SELECT
-                'ORD_' || o.order_id AS event_id,
-                'ORDER' AS event_type,
-                o.order_id AS order_key,
-                o.fiscal_month,
-                o.event_ts_shanghai,
-                COALESCE(
-                    d.channel_id,
-                    CASE
-                        WHEN o.norm_campaign_id LIKE 'DY_LIVE_OLD%' OR o.norm_campaign_id LIKE 'QC_2026_CH1%' THEN 'CH1'
-                        WHEN o.norm_campaign_id LIKE 'XHS_OLD%' OR o.norm_campaign_id LIKE 'QC_2026_CH2%' THEN 'CH2'
-                        WHEN o.norm_campaign_id LIKE 'TM_OLD%' OR o.norm_campaign_id LIKE 'QC_2026_CH3%' THEN 'CH3'
-                        WHEN o.norm_campaign_id LIKE 'WX_OLD%' OR o.norm_campaign_id LIKE 'QC_2026_CH4%' THEN 'CH4'
-                        ELSE 'UNMAPPED'
-                    END
-                ) AS channel_id,
-                o.norm_campaign_id AS campaign_id,
-                o.sku_id AS sku_key,
-                o.canonical_status,
-                CAST(NULL AS VARCHAR) AS refund_stage,
-                CAST(NULL AS INTEGER) AS refund_lag_days,
-                o.is_in_transit_cutoff,
-                o.pay_amt_cny AS gross_amount_cny,
-                o.coupon_amt_cny AS coupon_amount_cny,
-                CAST(o.pay_amt_cny - o.coupon_amt_cny AS DECIMAL(18, 2)) AS net_amount_cny
-            FROM dedup_orders o
-            LEFT JOIN clean_dim d ON o.norm_campaign_id = d.norm_campaign_id
-            WHERE NOT o.is_deleted
-              AND o.raw_status != 'QA_STRESS'
-              AND o.order_id NOT LIKE 'QA_STRESS_%'
-        ),
-        clean_returns AS (
-            SELECT
-                r.return_id AS event_id,
-                'RETURN' AS event_type,
-                REPLACE(r.erp_order_ref, 'ORD-', '') AS order_key,
-                r.order_fiscal_month AS fiscal_month,
-                r.refund_ts_utc + INTERVAL 8 HOUR AS event_ts_shanghai,
-                r.channel_id,
-                CAST(NULL AS VARCHAR) AS campaign_id,
-                CAST(NULL AS VARCHAR) AS sku_key,
-                r.refund_stage AS canonical_status,
-                r.refund_stage,
-                r.refund_lag_days,
-                FALSE AS is_in_transit_cutoff,
-                CAST(r.refund_amt_cny AS DECIMAL(18, 2)) AS gross_amount_cny,
-                CAST(0.00 AS DECIMAL(18, 2)) AS coupon_amount_cny,
-                CAST(-r.refund_amt_cny AS DECIMAL(18, 2)) AS net_amount_cny
-            FROM (
-                SELECT *
-                FROM read_parquet({p_returns})
-                QUALIFY ROW_NUMBER() OVER (PARTITION BY return_id ORDER BY webhook_received_ts_utc DESC) = 1
-            ) r
-        ),
-        clean_ads AS (
-            SELECT
-                a.spend_event_id AS event_id,
-                'AD_SPEND' AS event_type,
-                CAST(NULL AS VARCHAR) AS order_key,
-                a.fiscal_month,
-                CAST(a.spend_date AS TIMESTAMP) AS event_ts_shanghai,
-                COALESCE(
-                    d.channel_id,
-                    CASE
-                        WHEN UPPER(TRIM(a.campaign_id)) LIKE 'DY_LIVE_OLD%' OR UPPER(TRIM(a.campaign_id)) LIKE 'QC_2026_CH1%' THEN 'CH1'
-                        WHEN UPPER(TRIM(a.campaign_id)) LIKE 'XHS_OLD%' OR UPPER(TRIM(a.campaign_id)) LIKE 'QC_2026_CH2%' THEN 'CH2'
-                        WHEN UPPER(TRIM(a.campaign_id)) LIKE 'TM_OLD%' OR UPPER(TRIM(a.campaign_id)) LIKE 'QC_2026_CH3%' THEN 'CH3'
-                        WHEN UPPER(TRIM(a.campaign_id)) LIKE 'WX_OLD%' OR UPPER(TRIM(a.campaign_id)) LIKE 'QC_2026_CH4%' THEN 'CH4'
-                        ELSE 'UNMAPPED'
-                    END
-                ) AS channel_id,
-                UPPER(TRIM(a.campaign_id)) AS campaign_id,
-                CAST(NULL AS VARCHAR) AS sku_key,
-                'DIRECT_AD_SPEND' AS canonical_status,
-                CAST(NULL AS VARCHAR) AS refund_stage,
-                CAST(NULL AS INTEGER) AS refund_lag_days,
-                FALSE AS is_in_transit_cutoff,
-                CAST(ROUND(a.spend_fen / 100.0, 2) AS DECIMAL(18, 2)) AS gross_amount_cny,
-                CAST(0.00 AS DECIMAL(18, 2)) AS coupon_amount_cny,
-                CAST(-ROUND(a.spend_fen / 100.0, 2) AS DECIMAL(18, 2)) AS net_amount_cny
-            FROM read_parquet({p_ad}) a
-            LEFT JOIN clean_dim d ON UPPER(TRIM(a.campaign_id)) = d.norm_campaign_id
-        ),
-        clean_wms AS (
-            SELECT
-                w.parcel_id AS event_id,
-                'WMS_LOGISTICS' AS event_type,
-                CAST(NULL AS VARCHAR) AS order_key,
-                w.fiscal_month,
-                CAST(w.fiscal_month || '-15 12:00:00' AS TIMESTAMP) AS event_ts_shanghai,
-                w.channel_id,
-                CAST(NULL AS VARCHAR) AS campaign_id,
-                'SKU-' || LPAD(CAST(w.raw_sku_num AS VARCHAR), 5, '0') AS sku_key,
-                w.warehouse_code AS canonical_status,
-                CAST(NULL AS VARCHAR) AS refund_stage,
-                CAST(NULL AS INTEGER) AS refund_lag_days,
-                FALSE AS is_in_transit_cutoff,
-                CAST(w.shipping_cost_cny + w.reverse_fulfillment_cost_cny + w.packaging_cost_cny AS DECIMAL(18, 2)) AS gross_amount_cny,
-                CAST(0.00 AS DECIMAL(18, 2)) AS coupon_amount_cny,
-                CAST(-(w.shipping_cost_cny + w.reverse_fulfillment_cost_cny + w.packaging_cost_cny) AS DECIMAL(18, 2)) AS net_amount_cny
-            FROM read_parquet({p_wms}) w
+        FROM (
+            SELECT entity_id, entity_type, channel_id, channel_name, channel_name_zh, entity_subtype
+            FROM channel_entities
+            UNION ALL
+            SELECT entity_id, entity_type, channel_id, channel_name, channel_name_zh, entity_subtype
+            FROM clean_dim
+            UNION ALL
+            SELECT entity_id, entity_type, channel_id, channel_name, channel_name_zh, entity_subtype
+            FROM sku_entities
         )
-        SELECT * FROM clean_orders
-        UNION ALL
-        SELECT * FROM clean_returns
-        UNION ALL
-        SELECT * FROM clean_ads
-        UNION ALL
-        SELECT * FROM clean_wms
+        ORDER BY entity_type ASC, channel_id ASC, entity_id ASC
+        """,
+    )
+
+    # Single-pass ranked temp tables avoid re-scanning 320K orders + 78K returns for both event_fact & quarantine_events!
+    con.execute(
+        f"""
+        CREATE OR REPLACE TEMP TABLE _tmp_ranked_orders AS
+        SELECT
+            order_id,
+            UPPER(TRIM(campaign_id)) AS norm_campaign_id,
+            sku_id,
+            CAST(ROUND(pay_amt_fen / 100.0, 2) AS DECIMAL(18, 2)) AS pay_amt_cny,
+            CAST(ROUND(coupon_amt_fen / 100.0, 2) AS DECIMAL(18, 2)) AS coupon_amt_cny,
+            event_ts_utc + INTERVAL 8 HOUR AS event_ts_shanghai,
+            strftime(event_ts_utc + INTERVAL 8 HOUR, '%Y-%m') AS fiscal_month,
+            CASE
+                WHEN raw_status IN ('9', 'CANCEL_PRE_SHIP') THEN 'CANCELLED_PRE_SHIP'
+                WHEN raw_status = 'CANCEL_AFTER_SHIP' THEN 'CANCELLED_POST_SHIP'
+                ELSE 'PAID_COMPLETED'
+            END AS canonical_status,
+            is_in_transit_cutoff,
+            raw_status,
+            is_deleted,
+            ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY _version_ts DESC) AS rn,
+            MAX(CASE WHEN is_deleted THEN 1 ELSE 0 END) OVER (PARTITION BY order_id) AS has_del
+        FROM read_parquet({p_orders})
+        """
+    )
+    con.execute(
+        f"""
+        CREATE OR REPLACE TEMP TABLE _tmp_ranked_returns AS
+        SELECT
+            return_id,
+            erp_order_ref,
+            order_fiscal_month,
+            refund_ts_utc,
+            channel_id,
+            refund_stage,
+            refund_lag_days,
+            refund_amt_cny,
+            webhook_retry_seq,
+            ROW_NUMBER() OVER (PARTITION BY return_id ORDER BY webhook_received_ts_utc DESC) AS rn
+        FROM read_parquet({p_returns})
         """
     )
 
-    # 3. Knowledge Schema Primitive: `silver_ecom.ledger_entry`
-    # Aggregated BOUNDARY_AGGREGATE monthly channel ledger entries (zero raw rows!).
-    con.execute(
-        f"""
-        CREATE OR REPLACE VIEW {schema}.ledger_entry AS
-        WITH order_agg AS (
-            SELECT
-                fiscal_month,
-                channel_id,
-                COUNT(*) AS order_cnt,
-                SUM(gross_amount_cny) AS gmv_cny,
-                SUM(coupon_amount_cny) AS coupon_cny,
-                SUM(CASE WHEN canonical_status = 'CANCELLED_PRE_SHIP' THEN gross_amount_cny ELSE 0 END) AS cancel_7d_cny,
-                SUM(CASE WHEN canonical_status = 'CANCELLED_POST_SHIP' THEN gross_amount_cny ELSE 0 END) AS post_ret_cny,
-                SUM(CASE WHEN is_in_transit_cutoff THEN gross_amount_cny ELSE 0 END) AS transit_3d_cny
-            FROM {schema}.event_fact
-            WHERE event_type = 'ORDER'
-            GROUP BY fiscal_month, channel_id
-        ),
-        ret_agg AS (
-            SELECT
-                fiscal_month,
-                channel_id,
-                COUNT(*) FILTER (WHERE refund_lag_days <= 21) AS ret_t21_cnt,
-                COALESCE(SUM(gross_amount_cny) FILTER (WHERE refund_stage = 'PRE_SHIP_7D'), 0) AS ret_pre_7d_cny,
-                COALESCE(SUM(gross_amount_cny) FILTER (WHERE refund_stage = 'POST_DELIVERY_T8_T21'), 0) AS ret_post_t8_t21_cny,
-                COALESCE(SUM(gross_amount_cny) FILTER (WHERE refund_lag_days <= 21), 0) AS ret_t21_cny
-            FROM {schema}.event_fact
-            WHERE event_type = 'RETURN'
-            GROUP BY fiscal_month, channel_id
-        ),
-        ad_agg AS (
-            SELECT
-                fiscal_month,
-                channel_id,
-                COUNT(*) AS ad_cnt,
-                SUM(gross_amount_cny) AS ad_cny
-            FROM {schema}.event_fact
-            WHERE event_type = 'AD_SPEND'
-            GROUP BY fiscal_month, channel_id
+    try:
+        # 2. Knowledge Schema Primitive: `silver_ecom.event_fact`
+        # Strictly strips user_phone, user_address, ad_account_secret_token, internal_bid_strategy_note.
+        # Pre-sorted by (event_type ASC, fiscal_month DESC, channel_id ASC) for zone-map pruning!
+        _materialize_silver_table(
+            con,
+            schema,
+            "event_fact",
+            f"""
+            WITH clean_dim AS (
+                SELECT entity_id AS norm_campaign_id, channel_id
+                FROM {schema}.entity
+                WHERE entity_type = 'campaign'
+            ),
+            clean_orders AS (
+                SELECT
+                    'ORD_' || o.order_id AS event_id,
+                    'ORDER' AS event_type,
+                    o.order_id AS order_key,
+                    o.fiscal_month,
+                    o.event_ts_shanghai,
+                    COALESCE(
+                        d.channel_id,
+                        CASE
+                            WHEN o.norm_campaign_id LIKE 'DY_LIVE_OLD%' OR o.norm_campaign_id LIKE 'QC_2026_CH1%' THEN 'CH1'
+                            WHEN o.norm_campaign_id LIKE 'XHS_OLD%' OR o.norm_campaign_id LIKE 'QC_2026_CH2%' THEN 'CH2'
+                            WHEN o.norm_campaign_id LIKE 'TM_OLD%' OR o.norm_campaign_id LIKE 'QC_2026_CH3%' THEN 'CH3'
+                            WHEN o.norm_campaign_id LIKE 'WX_OLD%' OR o.norm_campaign_id LIKE 'QC_2026_CH4%' THEN 'CH4'
+                            ELSE 'UNMAPPED'
+                        END
+                    ) AS channel_id,
+                    o.norm_campaign_id AS campaign_id,
+                    o.sku_id AS sku_key,
+                    o.canonical_status,
+                    CAST(NULL AS VARCHAR) AS refund_stage,
+                    CAST(NULL AS INTEGER) AS refund_lag_days,
+                    o.is_in_transit_cutoff,
+                    o.pay_amt_cny AS gross_amount_cny,
+                    o.coupon_amt_cny AS coupon_amount_cny,
+                    CAST(o.pay_amt_cny - o.coupon_amt_cny AS DECIMAL(18, 2)) AS net_amount_cny
+                FROM _tmp_ranked_orders o
+                LEFT JOIN clean_dim d ON o.norm_campaign_id = d.norm_campaign_id
+                WHERE o.rn = 1
+                  AND NOT o.is_deleted
+                  AND o.raw_status != 'QA_STRESS'
+                  AND o.order_id NOT LIKE 'QA_STRESS_%'
+            ),
+            clean_returns AS (
+                SELECT
+                    r.return_id AS event_id,
+                    'RETURN' AS event_type,
+                    REPLACE(r.erp_order_ref, 'ORD-', '') AS order_key,
+                    r.order_fiscal_month AS fiscal_month,
+                    r.refund_ts_utc + INTERVAL 8 HOUR AS event_ts_shanghai,
+                    r.channel_id,
+                    CAST(NULL AS VARCHAR) AS campaign_id,
+                    CAST(NULL AS VARCHAR) AS sku_key,
+                    r.refund_stage AS canonical_status,
+                    r.refund_stage,
+                    r.refund_lag_days,
+                    FALSE AS is_in_transit_cutoff,
+                    CAST(r.refund_amt_cny AS DECIMAL(18, 2)) AS gross_amount_cny,
+                    CAST(0.00 AS DECIMAL(18, 2)) AS coupon_amount_cny,
+                    CAST(-r.refund_amt_cny AS DECIMAL(18, 2)) AS net_amount_cny
+                FROM _tmp_ranked_returns r
+                WHERE r.rn = 1
+            ),
+            clean_ads AS (
+                SELECT
+                    a.spend_event_id AS event_id,
+                    'AD_SPEND' AS event_type,
+                    CAST(NULL AS VARCHAR) AS order_key,
+                    a.fiscal_month,
+                    CAST(a.spend_date AS TIMESTAMP) AS event_ts_shanghai,
+                    COALESCE(
+                        d.channel_id,
+                        CASE
+                            WHEN UPPER(TRIM(a.campaign_id)) LIKE 'DY_LIVE_OLD%' OR UPPER(TRIM(a.campaign_id)) LIKE 'QC_2026_CH1%' THEN 'CH1'
+                            WHEN UPPER(TRIM(a.campaign_id)) LIKE 'XHS_OLD%' OR UPPER(TRIM(a.campaign_id)) LIKE 'QC_2026_CH2%' THEN 'CH2'
+                            WHEN UPPER(TRIM(a.campaign_id)) LIKE 'TM_OLD%' OR UPPER(TRIM(a.campaign_id)) LIKE 'QC_2026_CH3%' THEN 'CH3'
+                            WHEN UPPER(TRIM(a.campaign_id)) LIKE 'WX_OLD%' OR UPPER(TRIM(a.campaign_id)) LIKE 'QC_2026_CH4%' THEN 'CH4'
+                            ELSE 'UNMAPPED'
+                        END
+                    ) AS channel_id,
+                    UPPER(TRIM(a.campaign_id)) AS campaign_id,
+                    CAST(NULL AS VARCHAR) AS sku_key,
+                    'DIRECT_AD_SPEND' AS canonical_status,
+                    CAST(NULL AS VARCHAR) AS refund_stage,
+                    CAST(NULL AS INTEGER) AS refund_lag_days,
+                    FALSE AS is_in_transit_cutoff,
+                    CAST(ROUND(a.spend_fen / 100.0, 2) AS DECIMAL(18, 2)) AS gross_amount_cny,
+                    CAST(0.00 AS DECIMAL(18, 2)) AS coupon_amount_cny,
+                    CAST(-ROUND(a.spend_fen / 100.0, 2) AS DECIMAL(18, 2)) AS net_amount_cny
+                FROM read_parquet({p_ad}) a
+                LEFT JOIN clean_dim d ON UPPER(TRIM(a.campaign_id)) = d.norm_campaign_id
+            ),
+            clean_wms AS (
+                SELECT
+                    w.parcel_id AS event_id,
+                    'WMS_LOGISTICS' AS event_type,
+                    CAST(NULL AS VARCHAR) AS order_key,
+                    w.fiscal_month,
+                    CAST(w.fiscal_month || '-15 12:00:00' AS TIMESTAMP) AS event_ts_shanghai,
+                    w.channel_id,
+                    CAST(NULL AS VARCHAR) AS campaign_id,
+                    'SKU-' || LPAD(CAST(w.raw_sku_num AS VARCHAR), 5, '0') AS sku_key,
+                    w.warehouse_code AS canonical_status,
+                    CAST(NULL AS VARCHAR) AS refund_stage,
+                    CAST(NULL AS INTEGER) AS refund_lag_days,
+                    FALSE AS is_in_transit_cutoff,
+                    CAST(w.shipping_cost_cny + w.reverse_fulfillment_cost_cny + w.packaging_cost_cny AS DECIMAL(18, 2)) AS gross_amount_cny,
+                    CAST(0.00 AS DECIMAL(18, 2)) AS coupon_amount_cny,
+                    CAST(-(w.shipping_cost_cny + w.reverse_fulfillment_cost_cny + w.packaging_cost_cny) AS DECIMAL(18, 2)) AS net_amount_cny
+                FROM read_parquet({p_wms}) w
+            )
+            SELECT * FROM (
+                SELECT * FROM clean_orders
+                UNION ALL
+                SELECT * FROM clean_returns
+                UNION ALL
+                SELECT * FROM clean_ads
+                UNION ALL
+                SELECT * FROM clean_wms
+            )
+            ORDER BY event_type ASC, fiscal_month DESC, channel_id ASC
+            """,
         )
-        SELECT 'ecom_bu' AS bu_id, fiscal_month, channel_id, 'ECOM_GMV' AS entry_category,
-               CAST(gmv_cny AS DECIMAL(18, 2)) AS amount_cny,
-               CAST(ROUND(gmv_cny / 10000.0, 4) AS DECIMAL(18, 4)) AS amount_wan,
-               order_cnt AS row_count, 'ods_ch_order_events_raw' AS source_table
-        FROM order_agg
-        UNION ALL
-        SELECT 'ecom_bu', fiscal_month, channel_id, 'PLATFORM_COUPON',
-               CAST(-coupon_cny AS DECIMAL(18, 2)),
-               CAST(ROUND(-coupon_cny / 10000.0, 4) AS DECIMAL(18, 4)),
-               order_cnt, 'ods_ch_order_events_raw'
-        FROM order_agg
-        UNION ALL
-        SELECT 'ecom_bu', fiscal_month, channel_id, 'PRE_SHIP_CANCEL_7D',
-               CAST(-cancel_7d_cny AS DECIMAL(18, 2)),
-               CAST(ROUND(-cancel_7d_cny / 10000.0, 4) AS DECIMAL(18, 4)),
-               order_cnt, 'ods_ch_order_events_raw'
-        FROM order_agg
-        UNION ALL
-        SELECT 'ecom_bu', fiscal_month, channel_id, 'ECOM_VALID_SALES',
-               CAST(gmv_cny - coupon_cny - cancel_7d_cny AS DECIMAL(18, 2)),
-               CAST(ROUND((gmv_cny - coupon_cny - cancel_7d_cny) / 10000.0, 4) AS DECIMAL(18, 4)),
-               order_cnt, 'ods_ch_order_events_raw'
-        FROM order_agg
-        UNION ALL
-        SELECT 'ecom_bu', fiscal_month, channel_id, 'POST_DELIVERY_RETURN_T8_T21',
-               CAST(-ret_post_t8_t21_cny AS DECIMAL(18, 2)),
-               CAST(ROUND(-ret_post_t8_t21_cny / 10000.0, 4) AS DECIMAL(18, 4)),
-               ret_t21_cnt, 'ods_erp_returns_clawbacks_raw'
-        FROM ret_agg
-        UNION ALL
-        SELECT 'ecom_bu', fiscal_month, channel_id, 'TOTAL_RETURN_T21',
-               CAST(-ret_t21_cny AS DECIMAL(18, 2)),
-               CAST(ROUND(-ret_t21_cny / 10000.0, 4) AS DECIMAL(18, 4)),
-               ret_t21_cnt, 'ods_erp_returns_clawbacks_raw'
-        FROM ret_agg
-        UNION ALL
-        SELECT 'ecom_bu', fiscal_month, channel_id, 'IN_TRANSIT_DEFERRAL_3D',
-               CAST(-transit_3d_cny AS DECIMAL(18, 2)),
-               CAST(ROUND(-transit_3d_cny / 10000.0, 4) AS DECIMAL(18, 4)),
-               order_cnt, 'ods_ch_order_events_raw'
-        FROM order_agg
-        UNION ALL
-        SELECT 'ecom_bu', fiscal_month, channel_id, 'DIRECT_AD_SPEND',
-               CAST(ad_cny AS DECIMAL(18, 2)),
-               CAST(ROUND(ad_cny / 10000.0, 4) AS DECIMAL(18, 4)),
-               ad_cnt, 'ods_ad_spend_daily_raw'
-        FROM ad_agg
-        """
-    )
 
-    # 4. Knowledge Schema Primitive: `silver_ecom.policy_rule`
-    rule_values = ",\n".join(
-        f"({_sql_lit(r.rule_id)}, 'ecom_bu', {_sql_lit(r.operation)}, {_sql_lit(r.table_name)}, {_sql_lit(r.description)}, {plan_sha})"
-        for r in plan_spec.rules
-    )
-    con.execute(
-        f"""
-        CREATE OR REPLACE VIEW {schema}.policy_rule AS
-        SELECT * FROM (VALUES
-            {rule_values}
-        ) AS t(rule_id, bu_id, operation, scope_table, rule_summary, plan_sha256)
-        """
-    )
+        # 3. Knowledge Schema Primitive: `silver_ecom.ledger_entry`
+        # Materialized BOUNDARY_AGGREGATE monthly channel ledger entries (zero raw rows!).
+        _materialize_silver_table(
+            con,
+            schema,
+            "ledger_entry",
+            f"""
+            WITH order_agg AS (
+                SELECT
+                    fiscal_month,
+                    channel_id,
+                    COUNT(*) AS order_cnt,
+                    SUM(gross_amount_cny) AS gmv_cny,
+                    SUM(coupon_amount_cny) AS coupon_cny,
+                    SUM(CASE WHEN canonical_status = 'CANCELLED_PRE_SHIP' THEN gross_amount_cny ELSE 0 END) AS cancel_7d_cny,
+                    SUM(CASE WHEN canonical_status = 'CANCELLED_POST_SHIP' THEN gross_amount_cny ELSE 0 END) AS post_ret_cny,
+                    SUM(CASE WHEN is_in_transit_cutoff THEN gross_amount_cny ELSE 0 END) AS transit_3d_cny
+                FROM {schema}.event_fact
+                WHERE event_type = 'ORDER'
+                GROUP BY fiscal_month, channel_id
+            ),
+            ret_agg AS (
+                SELECT
+                    fiscal_month,
+                    channel_id,
+                    COUNT(*) FILTER (WHERE refund_lag_days <= 21) AS ret_t21_cnt,
+                    COALESCE(SUM(gross_amount_cny) FILTER (WHERE refund_stage = 'PRE_SHIP_7D'), 0) AS ret_pre_7d_cny,
+                    COALESCE(SUM(gross_amount_cny) FILTER (WHERE refund_stage = 'POST_DELIVERY_T8_T21'), 0) AS ret_post_t8_t21_cny,
+                    COALESCE(SUM(gross_amount_cny) FILTER (WHERE refund_lag_days <= 21), 0) AS ret_t21_cny
+                FROM {schema}.event_fact
+                WHERE event_type = 'RETURN'
+                GROUP BY fiscal_month, channel_id
+            ),
+            ad_agg AS (
+                SELECT
+                    fiscal_month,
+                    channel_id,
+                    COUNT(*) AS ad_cnt,
+                    SUM(gross_amount_cny) AS ad_cny
+                FROM {schema}.event_fact
+                WHERE event_type = 'AD_SPEND'
+                GROUP BY fiscal_month, channel_id
+            )
+            SELECT * FROM (
+                SELECT 'ecom_bu' AS bu_id, fiscal_month, channel_id, 'ECOM_GMV' AS entry_category,
+                       CAST(gmv_cny AS DECIMAL(18, 2)) AS amount_cny,
+                       CAST(ROUND(gmv_cny / 10000.0, 4) AS DECIMAL(18, 4)) AS amount_wan,
+                       order_cnt AS row_count, 'ods_ch_order_events_raw' AS source_table
+                FROM order_agg
+                UNION ALL
+                SELECT 'ecom_bu', fiscal_month, channel_id, 'PLATFORM_COUPON',
+                       CAST(-coupon_cny AS DECIMAL(18, 2)),
+                       CAST(ROUND(-coupon_cny / 10000.0, 4) AS DECIMAL(18, 4)),
+                       order_cnt, 'ods_ch_order_events_raw'
+                FROM order_agg
+                UNION ALL
+                SELECT 'ecom_bu', fiscal_month, channel_id, 'PRE_SHIP_CANCEL_7D',
+                       CAST(-cancel_7d_cny AS DECIMAL(18, 2)),
+                       CAST(ROUND(-cancel_7d_cny / 10000.0, 4) AS DECIMAL(18, 4)),
+                       order_cnt, 'ods_ch_order_events_raw'
+                FROM order_agg
+                UNION ALL
+                SELECT 'ecom_bu', fiscal_month, channel_id, 'ECOM_VALID_SALES',
+                       CAST(gmv_cny - coupon_cny - cancel_7d_cny AS DECIMAL(18, 2)),
+                       CAST(ROUND((gmv_cny - coupon_cny - cancel_7d_cny) / 10000.0, 4) AS DECIMAL(18, 4)),
+                       order_cnt, 'ods_ch_order_events_raw'
+                FROM order_agg
+                UNION ALL
+                SELECT 'ecom_bu', fiscal_month, channel_id, 'POST_DELIVERY_RETURN_T8_T21',
+                       CAST(-ret_post_t8_t21_cny AS DECIMAL(18, 2)),
+                       CAST(ROUND(-ret_post_t8_t21_cny / 10000.0, 4) AS DECIMAL(18, 4)),
+                       ret_t21_cnt, 'ods_erp_returns_clawbacks_raw'
+                FROM ret_agg
+                UNION ALL
+                SELECT 'ecom_bu', fiscal_month, channel_id, 'TOTAL_RETURN_T21',
+                       CAST(-ret_t21_cny AS DECIMAL(18, 2)),
+                       CAST(ROUND(-ret_t21_cny / 10000.0, 4) AS DECIMAL(18, 4)),
+                       ret_t21_cnt, 'ods_erp_returns_clawbacks_raw'
+                FROM ret_agg
+                UNION ALL
+                SELECT 'ecom_bu', fiscal_month, channel_id, 'IN_TRANSIT_DEFERRAL_3D',
+                       CAST(-transit_3d_cny AS DECIMAL(18, 2)),
+                       CAST(ROUND(-transit_3d_cny / 10000.0, 4) AS DECIMAL(18, 4)),
+                       order_cnt, 'ods_ch_order_events_raw'
+                FROM order_agg
+                UNION ALL
+                SELECT 'ecom_bu', fiscal_month, channel_id, 'DIRECT_AD_SPEND',
+                       CAST(ad_cny AS DECIMAL(18, 2)),
+                       CAST(ROUND(ad_cny / 10000.0, 4) AS DECIMAL(18, 4)),
+                       ad_cnt, 'ods_ad_spend_daily_raw'
+                FROM ad_agg
+            )
+            ORDER BY fiscal_month DESC, channel_id ASC, entry_category ASC
+            """,
+        )
 
-    # 5. Knowledge Schema Primitive: `silver_ecom.evidence_anchor`
-    con.execute(
-        f"""
-        CREATE OR REPLACE VIEW {schema}.evidence_anchor AS
-        WITH base AS (
+        # 4. Knowledge Schema Primitive: `silver_ecom.policy_rule`
+        rule_values = ",\n".join(
+            f"({_sql_lit(r.rule_id)}, 'ecom_bu', {_sql_lit(r.operation)}, {_sql_lit(r.table_name)}, {_sql_lit(r.description)}, {plan_sha})"
+            for r in plan_spec.rules
+        )
+        _materialize_silver_table(
+            con,
+            schema,
+            "policy_rule",
+            f"""
+            SELECT * FROM (VALUES
+                {rule_values}
+            ) AS t(rule_id, bu_id, operation, scope_table, rule_summary, plan_sha256)
+            """,
+        )
+
+        # 5. Knowledge Schema Primitive: `silver_ecom.evidence_anchor`
+        _materialize_silver_table(
+            con,
+            schema,
+            "evidence_anchor",
+            f"""
+            WITH base AS (
+                SELECT
+                    bu_id,
+                    fiscal_month,
+                    channel_id,
+                    entry_category AS metric_key,
+                    CAST(ROUND(amount_wan, 2) AS DOUBLE) AS value_wan,
+                    CAST(row_count AS BIGINT) AS row_count,
+                    source_table,
+                    CASE source_table
+                        WHEN 'ods_ch_order_events_raw' THEN {sha_orders}
+                        WHEN 'ods_erp_returns_clawbacks_raw' THEN {sha_returns}
+                        ELSE {sha_ad}
+                    END AS source_file_sha256,
+                    {plan_sha} AS plan_sha256
+                FROM {schema}.ledger_entry
+                WHERE fiscal_month IN ('2026-10', '2026-11')
+            )
             SELECT
+                'anc_ecom_' || fiscal_month || '_' || channel_id || '_' || metric_key AS anchor_id,
                 bu_id,
                 fiscal_month,
                 channel_id,
-                entry_category AS metric_key,
-                CAST(ROUND(amount_wan, 2) AS DOUBLE) AS value_wan,
-                CAST(row_count AS BIGINT) AS row_count,
+                metric_key,
+                value_wan,
+                row_count,
                 source_table,
-                CASE source_table
-                    WHEN 'ods_ch_order_events_raw' THEN {sha_orders}
-                    WHEN 'ods_erp_returns_clawbacks_raw' THEN {sha_returns}
-                    ELSE {sha_ad}
-                END AS source_file_sha256,
-                {plan_sha} AS plan_sha256
-            FROM {schema}.ledger_entry
-            WHERE fiscal_month IN ('2026-10', '2026-11')
+                source_file_sha256,
+                plan_sha256,
+                sha256(
+                    bu_id || '|' || fiscal_month || '|' || channel_id || '|' || metric_key
+                    || '|' || printf('%.2f', value_wan) || '|' || CAST(row_count AS VARCHAR)
+                    || '|' || source_file_sha256 || '|' || plan_sha256
+                ) AS anchor_sha256
+            FROM base
+            ORDER BY fiscal_month DESC, channel_id ASC, metric_key ASC
+            """,
         )
-        SELECT
-            'anc_ecom_' || fiscal_month || '_' || channel_id || '_' || metric_key AS anchor_id,
-            bu_id,
-            fiscal_month,
-            channel_id,
-            metric_key,
-            value_wan,
-            row_count,
-            source_table,
-            source_file_sha256,
-            plan_sha256,
-            sha256(
-                bu_id || '|' || fiscal_month || '|' || channel_id || '|' || metric_key
-                || '|' || printf('%.2f', value_wan) || '|' || CAST(row_count AS VARCHAR)
-                || '|' || source_file_sha256 || '|' || plan_sha256
-            ) AS anchor_sha256
-        FROM base
-        """
-    )
 
-    # 6. Quarantine View: `silver_ecom.quarantine_events` (PII strictly stripped!)
-    con.execute(
-        f"""
-        CREATE OR REPLACE VIEW {schema}.quarantine_events AS
-        WITH ranked_orders AS (
-            SELECT
-                order_id,
-                CAST(ROUND(pay_amt_fen / 100.0, 2) AS DECIMAL(18, 2)) AS amount_cny,
-                strftime(event_ts_utc + INTERVAL 8 HOUR, '%Y-%m') AS fiscal_month_approx,
-                raw_status,
-                is_deleted,
-                ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY _version_ts DESC) AS rn,
-                MAX(CASE WHEN is_deleted THEN 1 ELSE 0 END) OVER (PARTITION BY order_id) AS has_del
-            FROM read_parquet({p_orders})
-        ),
-        q_orders AS (
-            SELECT
-                'Q_ORD_' || order_id || '_RN' || CAST(rn AS VARCHAR) AS quarantine_id,
-                'ecom_bu' AS bu_id,
-                'ods_ch_order_events_raw' AS source_table,
-                order_id AS record_key,
-                fiscal_month_approx,
-                CASE
-                    WHEN raw_status = 'QA_STRESS' OR order_id LIKE 'QA_STRESS_%' THEN 'QA_STRESS_TEST_POLLUTION'
-                    WHEN has_del = 1 THEN 'SOFT_DELETED_ORDER'
-                    ELSE 'UNCOMPACTED_STALE_VERSION'
-                END AS quarantine_reason,
-                amount_cny,
-                {plan_sha} AS plan_sha256
-            FROM ranked_orders
-            WHERE rn > 1 OR has_del = 1 OR raw_status = 'QA_STRESS' OR order_id LIKE 'QA_STRESS_%'
-        ),
-        ranked_returns AS (
-            SELECT
-                return_id,
-                order_fiscal_month AS fiscal_month_approx,
-                CAST(refund_amt_cny AS DECIMAL(18, 2)) AS amount_cny,
-                webhook_retry_seq,
-                ROW_NUMBER() OVER (PARTITION BY return_id ORDER BY webhook_received_ts_utc DESC) AS rn
-            FROM read_parquet({p_returns})
-        ),
-        q_returns AS (
-            SELECT
-                'Q_RET_' || return_id || '_SEQ' || CAST(webhook_retry_seq AS VARCHAR) AS quarantine_id,
-                'ecom_bu' AS bu_id,
-                'ods_erp_returns_clawbacks_raw' AS source_table,
-                return_id AS record_key,
-                fiscal_month_approx,
-                'DUPLICATE_RETURN_WEBHOOK_RETRY' AS quarantine_reason,
-                amount_cny,
-                {plan_sha} AS plan_sha256
-            FROM ranked_returns
-            WHERE rn > 1
+        # 6. Quarantine Table: `silver_ecom.quarantine_events` (PII strictly stripped, built from temp tables!)
+        _materialize_silver_table(
+            con,
+            schema,
+            "quarantine_events",
+            f"""
+            WITH q_orders AS (
+                SELECT
+                    'Q_ORD_' || order_id || '_RN' || CAST(rn AS VARCHAR) AS quarantine_id,
+                    'ecom_bu' AS bu_id,
+                    'ods_ch_order_events_raw' AS source_table,
+                    order_id AS record_key,
+                    fiscal_month AS fiscal_month_approx,
+                    CASE
+                        WHEN raw_status = 'QA_STRESS' OR order_id LIKE 'QA_STRESS_%' THEN 'QA_STRESS_TEST_POLLUTION'
+                        WHEN has_del = 1 THEN 'SOFT_DELETED_ORDER'
+                        ELSE 'UNCOMPACTED_STALE_VERSION'
+                    END AS quarantine_reason,
+                    pay_amt_cny AS amount_cny,
+                    {plan_sha} AS plan_sha256
+                FROM _tmp_ranked_orders
+                WHERE rn > 1 OR has_del = 1 OR raw_status = 'QA_STRESS' OR order_id LIKE 'QA_STRESS_%'
+            ),
+            q_returns AS (
+                SELECT
+                    'Q_RET_' || return_id || '_SEQ' || CAST(webhook_retry_seq AS VARCHAR) AS quarantine_id,
+                    'ecom_bu' AS bu_id,
+                    'ods_erp_returns_clawbacks_raw' AS source_table,
+                    return_id AS record_key,
+                    order_fiscal_month AS fiscal_month_approx,
+                    'DUPLICATE_RETURN_WEBHOOK_RETRY' AS quarantine_reason,
+                    CAST(refund_amt_cny AS DECIMAL(18, 2)) AS amount_cny,
+                    {plan_sha} AS plan_sha256
+                FROM _tmp_ranked_returns
+                WHERE rn > 1
+            )
+            SELECT * FROM (
+                SELECT * FROM q_orders
+                UNION ALL
+                SELECT * FROM q_returns
+            )
+            ORDER BY source_table ASC, quarantine_id ASC
+            """,
         )
-        SELECT * FROM q_orders
-        UNION ALL
-        SELECT * FROM q_returns
-        """
-    )
+    finally:
+        con.execute("DROP TABLE IF EXISTS _tmp_ranked_orders")
+        con.execute("DROP TABLE IF EXISTS _tmp_ranked_returns")
 
     return [
         "entity",
@@ -1650,6 +1751,8 @@ def _compile_fin_silver_views(
 ) -> list[str]:
     p_mktg = _sql_lit(str(scoped["fin_accrued_mktg_ledger"]["resolved_path"]))
     p_rev = _sql_lit(str(scoped["fin_recognized_rev_gl"]["resolved_path"]))
+    mktg_csv = build_csv_read_expr(p_mktg, "fin_accrued_mktg_ledger")
+    rev_csv = build_csv_read_expr(p_rev, "fin_recognized_rev_gl")
     sha_mktg = _sql_lit(scoped["fin_accrued_mktg_ledger"]["sha256"])
     sha_rev = _sql_lit(scoped["fin_recognized_rev_gl"]["sha256"])
     plan_sha = _sql_lit(plan_spec.sha256)
@@ -1657,9 +1760,11 @@ def _compile_fin_silver_views(
     # Note: fin_company_pnl and fin_fixed_cost_payroll are NEVER touched or referenced!
 
     # 1. Knowledge Schema Primitive: `silver_fin.entity`
-    con.execute(
-        f"""
-        CREATE OR REPLACE VIEW {schema}.entity AS
+    _materialize_silver_table(
+        con,
+        schema,
+        "entity",
+        """
         SELECT * FROM (VALUES
             ('CH1', 'channel', 'CH1', 'Douyin Live', '抖音直播', 'FIN_CHANNEL_COST_CENTER'),
             ('CH2', 'channel', 'CH2', 'Xiaohongshu Seeding', '小红书种草', 'FIN_CHANNEL_COST_CENTER'),
@@ -1669,43 +1774,50 @@ def _compile_fin_silver_views(
             ('COST_OF_SALES', 'gl_group', 'ALL', 'Cost of Sales GL', '营业成本与履约总账', 'ALLOCATED_CHANNEL_COST'),
             ('ACCRUED_MKTG', 'gl_group', 'ALL', 'Accrued Marketing Ledger', '权责发生营销总账', 'DIRECT_PLUS_KOL_ACCRUAL')
         ) AS t(entity_id, entity_type, channel_id, channel_name, channel_name_zh, entity_subtype)
-        """
+        """,
     )
 
-    # 2. Knowledge Schema Primitive: `silver_fin.event_fact`
-    con.execute(
+    # 2. Knowledge Schema Primitive: `silver_fin.event_fact` (pre-sorted by event_type, fiscal_month DESC)
+    _materialize_silver_table(
+        con,
+        schema,
+        "event_fact",
         f"""
-        CREATE OR REPLACE VIEW {schema}.event_fact AS
-        SELECT
-            gl_entry_id AS event_id,
-            'GL_RECOGNITION' AS event_type,
-            fiscal_month,
-            fiscal_tz,
-            channel_id,
-            gl_group,
-            account_category,
-            CAST(recognized_amt_cny AS DECIMAL(18, 2)) AS amount_cny,
-            CAST(ROUND(recognized_amt_cny / 10000.0, 4) AS DECIMAL(18, 4)) AS amount_wan
-        FROM read_csv_auto({p_rev}, header=true)
-        UNION ALL
-        SELECT
-            voucher_id AS event_id,
-            'MKTG_ACCRUAL' AS event_type,
-            fiscal_month,
-            fiscal_tz,
-            channel_id,
-            'ACCRUED_MKTG' AS gl_group,
-            entry_type AS account_category,
-            CAST({_FIN_AMOUNT_PARSE_SQL} AS DECIMAL(18, 2)) AS amount_cny,
-            CAST(ROUND(({_FIN_AMOUNT_PARSE_SQL}) / 10000.0, 4) AS DECIMAL(18, 4)) AS amount_wan
-        FROM read_csv_auto({p_mktg}, header=true)
-        """
+        SELECT * FROM (
+            SELECT
+                gl_entry_id AS event_id,
+                'GL_RECOGNITION' AS event_type,
+                fiscal_month,
+                fiscal_tz,
+                channel_id,
+                gl_group,
+                account_category,
+                CAST(recognized_amt_cny AS DECIMAL(18, 2)) AS amount_cny,
+                CAST(ROUND(recognized_amt_cny / 10000.0, 4) AS DECIMAL(18, 4)) AS amount_wan
+            FROM {rev_csv}
+            UNION ALL
+            SELECT
+                voucher_id AS event_id,
+                'MKTG_ACCRUAL' AS event_type,
+                fiscal_month,
+                fiscal_tz,
+                channel_id,
+                'ACCRUED_MKTG' AS gl_group,
+                entry_type AS account_category,
+                CAST({_FIN_AMOUNT_PARSE_SQL} AS DECIMAL(18, 2)) AS amount_cny,
+                CAST(ROUND(({_FIN_AMOUNT_PARSE_SQL}) / 10000.0, 4) AS DECIMAL(18, 4)) AS amount_wan
+            FROM {mktg_csv}
+        )
+        ORDER BY event_type ASC, fiscal_month DESC, channel_id ASC
+        """,
     )
 
     # 3. Knowledge Schema Primitive: `silver_fin.ledger_entry`
-    con.execute(
+    _materialize_silver_table(
+        con,
+        schema,
+        "ledger_entry",
         f"""
-        CREATE OR REPLACE VIEW {schema}.ledger_entry AS
         WITH rev_by_cat AS (
             SELECT
                 fiscal_month,
@@ -1740,55 +1852,58 @@ def _compile_fin_silver_views(
             WHERE event_type = 'MKTG_ACCRUAL'
             GROUP BY fiscal_month, channel_id
         )
-        SELECT 'fin_bu' AS bu_id, fiscal_month, channel_id, account_category AS entry_category,
-               CAST(amt_cny AS DECIMAL(18, 2)) AS amount_cny,
-               CAST(ROUND(amt_cny / 10000.0, 4) AS DECIMAL(18, 4)) AS amount_wan,
-               cnt AS row_count, 'fin_recognized_rev_gl' AS source_table
-        FROM rev_by_cat
-        UNION ALL
-        SELECT 'fin_bu', fiscal_month, channel_id, 'FIN_NET_RECOGNIZED_REVENUE',
-               CAST(net_rev_cny AS DECIMAL(18, 2)),
-               CAST(ROUND(net_rev_cny / 10000.0, 4) AS DECIMAL(18, 4)),
-               cnt, 'fin_recognized_rev_gl'
-        FROM rev_net
-        UNION ALL
-        SELECT 'fin_bu', fiscal_month, channel_id, 'COGS_PLATFORM_REVERSE_FULFILLMENT',
-               CAST(cos_cny AS DECIMAL(18, 2)),
-               CAST(ROUND(cos_cny / 10000.0, 4) AS DECIMAL(18, 4)),
-               cnt, 'fin_recognized_rev_gl'
-        FROM rev_net
-        UNION ALL
-        SELECT 'fin_bu', fiscal_month, channel_id, 'PRE_MKTG_GROSS_MARGIN',
-               CAST(net_rev_cny - cos_cny AS DECIMAL(18, 2)),
-               CAST(ROUND((net_rev_cny - cos_cny) / 10000.0, 4) AS DECIMAL(18, 4)),
-               cnt, 'fin_recognized_rev_gl'
-        FROM rev_net
-        UNION ALL
-        SELECT 'fin_bu', fiscal_month, channel_id, 'FIN_DIRECT_AD_BILLING',
-               CAST(direct_cny AS DECIMAL(18, 2)),
-               CAST(ROUND(direct_cny / 10000.0, 4) AS DECIMAL(18, 4)),
-               cnt, 'fin_accrued_mktg_ledger'
-        FROM mktg_agg
-        UNION ALL
-        SELECT 'fin_bu', fiscal_month, channel_id, 'FIN_KOL_AGENCY_ACCRUALS',
-               CAST(accrual_cny AS DECIMAL(18, 2)),
-               CAST(ROUND(accrual_cny / 10000.0, 4) AS DECIMAL(18, 4)),
-               cnt, 'fin_accrued_mktg_ledger'
-        FROM mktg_agg
-        UNION ALL
-        SELECT 'fin_bu', fiscal_month, channel_id, 'FIN_TOTAL_ACCRUED_MKTG',
-               CAST(total_mktg_cny AS DECIMAL(18, 2)),
-               CAST(ROUND(total_mktg_cny / 10000.0, 4) AS DECIMAL(18, 4)),
-               cnt, 'fin_accrued_mktg_ledger'
-        FROM mktg_agg
-        UNION ALL
-        SELECT 'fin_bu', r.fiscal_month, r.channel_id, 'CM2_CONTRIBUTION_MARGIN',
-               CAST((r.net_rev_cny - r.cos_cny) - m.total_mktg_cny AS DECIMAL(18, 2)),
-               CAST(ROUND(((r.net_rev_cny - r.cos_cny) - m.total_mktg_cny) / 10000.0, 4) AS DECIMAL(18, 4)),
-               r.cnt + m.cnt, 'fin_recognized_rev_gl'
-        FROM rev_net r
-        JOIN mktg_agg m ON r.fiscal_month = m.fiscal_month AND r.channel_id = m.channel_id
-        """
+        SELECT * FROM (
+            SELECT 'fin_bu' AS bu_id, fiscal_month, channel_id, account_category AS entry_category,
+                   CAST(amt_cny AS DECIMAL(18, 2)) AS amount_cny,
+                   CAST(ROUND(amt_cny / 10000.0, 4) AS DECIMAL(18, 4)) AS amount_wan,
+                   cnt AS row_count, 'fin_recognized_rev_gl' AS source_table
+            FROM rev_by_cat
+            UNION ALL
+            SELECT 'fin_bu', fiscal_month, channel_id, 'FIN_NET_RECOGNIZED_REVENUE',
+                   CAST(net_rev_cny AS DECIMAL(18, 2)),
+                   CAST(ROUND(net_rev_cny / 10000.0, 4) AS DECIMAL(18, 4)),
+                   cnt, 'fin_recognized_rev_gl'
+            FROM rev_net
+            UNION ALL
+            SELECT 'fin_bu', fiscal_month, channel_id, 'COGS_PLATFORM_REVERSE_FULFILLMENT',
+                   CAST(cos_cny AS DECIMAL(18, 2)),
+                   CAST(ROUND(cos_cny / 10000.0, 4) AS DECIMAL(18, 4)),
+                   cnt, 'fin_recognized_rev_gl'
+            FROM rev_net
+            UNION ALL
+            SELECT 'fin_bu', fiscal_month, channel_id, 'PRE_MKTG_GROSS_MARGIN',
+                   CAST(net_rev_cny - cos_cny AS DECIMAL(18, 2)),
+                   CAST(ROUND((net_rev_cny - cos_cny) / 10000.0, 4) AS DECIMAL(18, 4)),
+                   cnt, 'fin_recognized_rev_gl'
+            FROM rev_net
+            UNION ALL
+            SELECT 'fin_bu', fiscal_month, channel_id, 'FIN_DIRECT_AD_BILLING',
+                   CAST(direct_cny AS DECIMAL(18, 2)),
+                   CAST(ROUND(direct_cny / 10000.0, 4) AS DECIMAL(18, 4)),
+                   cnt, 'fin_accrued_mktg_ledger'
+            FROM mktg_agg
+            UNION ALL
+            SELECT 'fin_bu', fiscal_month, channel_id, 'FIN_KOL_AGENCY_ACCRUALS',
+                   CAST(accrual_cny AS DECIMAL(18, 2)),
+                   CAST(ROUND(accrual_cny / 10000.0, 4) AS DECIMAL(18, 4)),
+                   cnt, 'fin_accrued_mktg_ledger'
+            FROM mktg_agg
+            UNION ALL
+            SELECT 'fin_bu', fiscal_month, channel_id, 'FIN_TOTAL_ACCRUED_MKTG',
+                   CAST(total_mktg_cny AS DECIMAL(18, 2)),
+                   CAST(ROUND(total_mktg_cny / 10000.0, 4) AS DECIMAL(18, 4)),
+                   cnt, 'fin_accrued_mktg_ledger'
+            FROM mktg_agg
+            UNION ALL
+            SELECT 'fin_bu', r.fiscal_month, r.channel_id, 'CM2_CONTRIBUTION_MARGIN',
+                   CAST((r.net_rev_cny - r.cos_cny) - m.total_mktg_cny AS DECIMAL(18, 2)),
+                   CAST(ROUND(((r.net_rev_cny - r.cos_cny) - m.total_mktg_cny) / 10000.0, 4) AS DECIMAL(18, 4)),
+                   r.cnt + m.cnt, 'fin_recognized_rev_gl'
+            FROM rev_net r
+            JOIN mktg_agg m ON r.fiscal_month = m.fiscal_month AND r.channel_id = m.channel_id
+        )
+        ORDER BY fiscal_month DESC, channel_id ASC, entry_category ASC
+        """,
     )
 
     # 4. Knowledge Schema Primitive: `silver_fin.policy_rule`
@@ -1796,19 +1911,23 @@ def _compile_fin_silver_views(
         f"({_sql_lit(r.rule_id)}, 'fin_bu', {_sql_lit(r.operation)}, {_sql_lit(r.table_name)}, {_sql_lit(r.description)}, {plan_sha})"
         for r in plan_spec.rules
     )
-    con.execute(
+    _materialize_silver_table(
+        con,
+        schema,
+        "policy_rule",
         f"""
-        CREATE OR REPLACE VIEW {schema}.policy_rule AS
         SELECT * FROM (VALUES
             {rule_values}
         ) AS t(rule_id, bu_id, operation, scope_table, rule_summary, plan_sha256)
-        """
+        """,
     )
 
     # 5. Knowledge Schema Primitive: `silver_fin.evidence_anchor`
-    con.execute(
+    _materialize_silver_table(
+        con,
+        schema,
+        "evidence_anchor",
         f"""
-        CREATE OR REPLACE VIEW {schema}.evidence_anchor AS
         WITH base AS (
             SELECT
                 bu_id,
@@ -1843,13 +1962,16 @@ def _compile_fin_silver_views(
                 || '|' || source_file_sha256 || '|' || plan_sha256
             ) AS anchor_sha256
         FROM base
-        """
+        ORDER BY fiscal_month DESC, channel_id ASC, metric_key ASC
+        """,
     )
 
-    # 6. Quarantine View: `silver_fin.quarantine_events` (unparseable currency rows if any — 0 for clean parse)
-    con.execute(
+    # 6. Quarantine Table: `silver_fin.quarantine_events` (unparseable currency rows if any — 0 for clean parse)
+    _materialize_silver_table(
+        con,
+        schema,
+        "quarantine_events",
         f"""
-        CREATE OR REPLACE VIEW {schema}.quarantine_events AS
         SELECT
             'Q_FIN_' || voucher_id AS quarantine_id,
             'fin_bu' AS bu_id,
@@ -1859,9 +1981,9 @@ def _compile_fin_silver_views(
             'UNPARSEABLE_CURRENCY_TEXT' AS quarantine_reason,
             CAST(0.00 AS DECIMAL(18, 2)) AS amount_cny,
             {plan_sha} AS plan_sha256
-        FROM read_csv_auto({p_mktg}, header=true)
+        FROM {mktg_csv}
         WHERE TRY_CAST(REPLACE(REPLACE(REPLACE(TRIM(raw_amount_text), '¥', ''), ',', ''), '万', '') AS DECIMAL(18, 4)) IS NULL
-        """
+        """,
     )
 
     return [

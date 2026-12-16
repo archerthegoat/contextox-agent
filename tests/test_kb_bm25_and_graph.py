@@ -509,10 +509,11 @@ class EnterpriseKbV2Bm25AndGraphTests(unittest.TestCase):
                     self.assertIn(expected_kind, edge_kinds)
 
                 join_labels = {e["label_zh"] for e in gf["edges"] if e["kind"] == "join_key"}
-                self.assertIn("via channel_id · fiscal_month", join_labels)
-                self.assertIn("via order_key", join_labels)
-                self.assertIn("via campaign_id", join_labels)
-                self.assertIn("via channel_id · month", join_labels)
+                self.assertIn("按 渠道/月份 关联", join_labels)
+                self.assertIn("按 订单号 关联", join_labels)
+                self.assertIn("按 投放活动 关联", join_labels)
+                self.assertIn("按 订单号/SKU 关联", join_labels)
+                self.assertIn("按 SKU 关联", join_labels)
                 self.assertTrue(
                     all(e["dashed"] for e in gf["edges"] if e["kind"] == "restricted_boundary")
                 )
@@ -743,6 +744,109 @@ class EnterpriseKbV2Bm25AndGraphTests(unittest.TestCase):
                     focus_by_tool["kb_get_knowledge_graph"]["highlight_node_id"],
                     "table:ods_ch_order_events_raw",
                 )
+
+    def test_06_kb_asset_full_read_pep_catalog_lightweight_revision_and_zero_write_locks(self) -> None:
+        from contextox.data_seed import seed_finance_ecom_v2
+        from contextox.store import GovernanceStore, StoreNotFoundError, StorePermissionError
+
+        with tempfile.TemporaryDirectory(prefix="cantir_kb_perf_gov_") as td:
+            store = GovernanceStore(Path(td))
+            try:
+                ws = store.create_workspace(name="Perf & Gov Test")
+                ws_id = ws.workspace_id
+                rev0 = store.get_workspace_revision(ws_id)
+                self.assertEqual(rev0, 1)
+
+                ds_dir = store.workspace_dataset_dir(ws_id)
+                manifest = seed_finance_ecom_v2(ds_dir, seed=42)
+                store.register_seed_manifest(ws_id, ds_dir, manifest)
+                rev1 = store.get_workspace_revision(ws_id)
+                self.assertGreater(rev1, rev0)
+
+                # 1. get_kb_asset returns FULL content_md (V5/V6 table + Q4 Memo) & sanitized SVG
+                vip = store.get_kb_asset(
+                    ws_id, "kba_glossary_vip_v5_v6", actor_bu="federation_mediator", actor_role="bu_analyst"
+                )
+                self.assertIn("资深露营家", vip.content_md)
+                self.assertIn("黑金装备官", vip.content_md)
+                self.assertIn("41%", vip.content_md)
+                self.assertIn("T+30 退货豁免", vip.content_md)
+
+                memo = store.get_kb_asset(
+                    ws_id, "kba_doc_q4_budget_memo", actor_bu="fin_bu", actor_role="bu_analyst"
+                )
+                self.assertIn("15%–20%", memo.content_md)
+                self.assertIn("25%", memo.content_md)
+                self.assertIn("跨部门协同", memo.content_md)
+
+                arch = store.get_kb_asset(
+                    ws_id, "kba_multimodal_channel_arch", actor_bu="ecom_bu", actor_role="bu_analyst"
+                )
+                self.assertIn("<svg", arch.media_svg)
+                self.assertNotIn("<script", arch.media_svg.lower())
+
+                with self.assertRaises(StoreNotFoundError):
+                    store.get_kb_asset(ws_id, "kba_does_not_exist")
+
+                # 2. Strict PEP on PRIVATE_NEVER_CROSS asset via get_kb_asset
+                priv = store.create_kb_asset(
+                    workspace_id=ws_id,
+                    title_zh="财务绝密现金流红线",
+                    asset_kind="glossary",
+                    library_scope="fin_bu",
+                    summary_zh="绝密条款",
+                    content_md="CFO_CONFIDENTIAL_RUNWAY_FLOOR_999",
+                    access_tier="PRIVATE_NEVER_CROSS",
+                    owner_bu="fin_bu",
+                )
+                rev2 = store.get_workspace_revision(ws_id)
+                self.assertGreater(rev2, rev1)
+
+                # Owner BU and super_admin can read full content
+                owner_read = store.get_kb_asset(ws_id, priv.asset_id, actor_bu="fin_bu", actor_role="bu_analyst")
+                self.assertIn("CFO_CONFIDENTIAL_RUNWAY_FLOOR_999", owner_read.content_md)
+                sa_read = store.get_kb_asset(ws_id, priv.asset_id, actor_bu="ecom_bu", actor_role="super_admin")
+                self.assertIn("CFO_CONFIDENTIAL_RUNWAY_FLOOR_999", sa_read.content_md)
+
+                # Cross-BU & federation_mediator MUST fail closed with StorePermissionError!
+                for bad_bu in ("ecom_bu", "federation_mediator"):
+                    with self.assertRaises(StorePermissionError):
+                        store.get_kb_asset(ws_id, priv.asset_id, actor_bu=bad_bu, actor_role="bu_analyst")
+
+                # 3. get_kb_catalog(include_content=False) omits bulky content_md/media_svg while default preserves them
+                cat_full = store.get_kb_catalog(ws_id, actor_bu="federation_mediator", include_content=True)
+                cat_lite = store.get_kb_catalog(ws_id, actor_bu="federation_mediator", include_content=False)
+                self.assertEqual(len(cat_full.glossary_assets), len(cat_lite.glossary_assets))
+                self.assertEqual(len(cat_full.doc_multimodal_assets), len(cat_lite.doc_multimodal_assets))
+                self.assertTrue(any(len(a.content_md) > 100 for a in cat_full.glossary_assets))
+                self.assertTrue(any("<svg" in a.media_svg for a in cat_full.doc_multimodal_assets))
+                self.assertTrue(all(a.content_md == "" and a.media_svg == "" for a in cat_lite.glossary_assets))
+                self.assertTrue(all(a.content_md == "" and a.media_svg == "" for a in cat_lite.doc_multimodal_assets))
+
+                # 4. Steady-state GET read paths MUST perform ZERO SQLite write transactions (`_tx`) and NOT bump revision!
+                orig_tx = store._tx
+                tx_calls: list[bool] = []
+
+                def _guarded_tx(*, immediate: bool = False):
+                    tx_calls.append(immediate)
+                    return orig_tx(immediate=immediate)
+
+                store._tx = _guarded_tx  # type: ignore[method-assign]
+                try:
+                    store.get_kb_catalog(ws_id, actor_bu="federation_mediator")
+                    store.list_kb_entries(ws_id)
+                    store.get_kb_entry(ws_id, "kbe_baseline_rev_recognition")
+                    store.search_kb_bm25(ws_id, query="V5 V6 会员", actor_bu="federation_mediator")
+                    store.build_org_overview(ws_id)
+                    store.build_kb_graph(ws_id, actor_bu="fin_bu", include_fields=True)
+                    store.get_kb_asset(ws_id, "kba_glossary_vip_v5_v6", actor_bu="ecom_bu")
+                    store.get_kb_pipeline_state(ws_id)
+                finally:
+                    store._tx = orig_tx  # type: ignore[method-assign]
+                self.assertEqual(tx_calls, [], msg="Steady-state read paths must NOT acquire SQLite write locks!")
+                self.assertEqual(store.get_workspace_revision(ws_id), rev2)
+            finally:
+                store.close()
 
 
 if __name__ == "__main__":
