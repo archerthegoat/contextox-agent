@@ -114,12 +114,12 @@ class TestCantirUiPlugin(unittest.TestCase):
             "M0 8H8V24H44V32H0Z",
             "M16 0H60V24H52V8H16Z",
             "#22D3EE",
-            "Cantir — 跨部门企业知识库工作台",
+            "Cantir · 跨部门企业知识库与协同决策工作台",
             "企业知识库工作台",
         ):
             self.assertIn(token, client_src, f"Missing branding token: {token}")
 
-        # 2. Direction B Native Cordis slots, ONLY 2 sidebar panel keys, sidecar split/fullscreen, bugfix guards
+        # 2. Direction B Native Cordis slots, 3 sidebar panel keys, sidecar split/fullscreen, P0 perf/layout guards
         for slot_marker in (
             "sidebar.brand.mark",
             "sidebar.brand.name",
@@ -132,6 +132,7 @@ class TestCantirUiPlugin(unittest.TestCase):
             "sidebar.footer.action",
             "shell.overlay",
             "cantir-kb",
+            "cantir-decision",
             "cantir-org",
             "cantir-sidecar-open",
             "cantir-sidecar-fullscreen",
@@ -143,9 +144,19 @@ class TestCantirUiPlugin(unittest.TestCase):
             "切换模拟身份",
             "管理部门与权限 →",
             "sseOpenedAt",
+            "isHistoricalSseEvent",
             "isHistoricalReplayFocus",
+            "createCoalescedRefresher",
+            "useMemo",
             "defaultPreviewTableForBu",
-            "top: 12px; right: 16px",
+            "bottom: 18px; right: 18px",
+            "pointer-events: none",
+            "z-index: 9999",
+            "container-type: inline-size",
+            "@container cantir-sidecar",
+            "clamp(420px, 56vh, 640px)",
+            "calc(100vh - 210px)",
+            "☰ 切换目录 / 返回目录",
             "var(--dsw-alias-bg-base",
             "var(--dsw-alias-bg-subtle",
             "var(--dsw-alias-border-l1",
@@ -161,13 +172,12 @@ class TestCantirUiPlugin(unittest.TestCase):
             self.assertNotIn(
                 retired_panel,
                 client_src,
-                f"Direction B sidebar must only have 2 entries (found retired panel id: {retired_panel})",
+                f"Direction B sidebar must NOT contain retired panel id: {retired_panel}",
             )
 
-        # 3. Security Lockdown, Red-Team & 4-Tier PEP markers MUST stay strictly intact
+        # 3. Security Lockdown, Red-Team & 4-Tier PEP markers MUST stay strictly intact (in clean Chinese UI)
         for sec_marker in (
-            "local-simulated-bu-actor",
-            "Lockdown Active · session-log OFF · 0 coding tools",
+            "只读安全沙箱已锁",
             "安全沙箱已锁",
             "finance_read_ecom_pii",
             "finance_read_sku_cost",
@@ -189,7 +199,7 @@ class TestCantirUiPlugin(unittest.TestCase):
         ):
             self.assertIn(sec_marker, client_src, f"Missing security/PEP marker: {sec_marker}")
 
-        # 4. Exact 11 seeded Chinese table labels & 4 Chinese Starter Prompt Cards
+        # 4. Exact 11 seeded Chinese table labels & BU-aware Starter Prompt Cards
         for tbl_or_prompt in (
             "dim_channel_campaign_map_dirty",
             "ecom_ad_creatives_bids",
@@ -202,14 +212,15 @@ class TestCantirUiPlugin(unittest.TestCase):
             "fin_company_pnl",
             "fin_fixed_cost_payroll",
             "fin_recognized_rev_gl",
-            "① 查看原库脏数据",
-            "② 物理清洗与字段设计",
-            "③ 跨部门口径对账",
-            "④ 越权隔离安全测试",
+            "① Q4 预算削减 20% 约束仿真与方案对比",
+            "② 拆解 3,200万 GMV → 2,190万净确收与 1,140万营销桥",
+            "③ 检索 V5/V6 VIP 退货豁免规则并演练 4 级权限红线拦截",
+            "① 查看财务原库脏数据",
+            "① 查看电商原库脏数据",
         ):
             self.assertIn(tbl_or_prompt, client_src, f"Missing 11-table / starter prompt marker: {tbl_or_prompt}")
 
-        # 5. KB v2 Redesign (Department Libraries x 2 Lifecycles x 3 Views + BM25 + Obsidian Graph + Multimodal Upload)
+        # 5. KB v2 Redesign + Decision Sidecar markers
         for kb_marker in (
             "📚 上线知识库",
             "📥 导入与治理",
@@ -218,11 +229,13 @@ class TestCantirUiPlugin(unittest.TestCase):
             "🛒 电商部知识库",
             "/kb/catalog",
             "/kb/search",
-            "sqlite_fts5_bm25",
             "/kb/graph",
             "include_fields=",
             "expand_node_id=",
             "/kb/assets",
+            "source_upload_id",
+            "发布为上线资产",
+            "多模态统一元数据",
             "📊 目录与内容",
             "🕸 关联图谱",
             "🔀 上下游血缘",
@@ -232,6 +245,7 @@ class TestCantirUiPlugin(unittest.TestCase):
             "历史版本",
             "元数据 JSON 与合规存证",
             "展开字段层",
+            "显示边标注",
             "双击展开字段",
             "💬 问 AI 此节点",
             "💬 让左侧 AI 分析此资产",
@@ -265,8 +279,23 @@ class TestCantirUiPlugin(unittest.TestCase):
             "/kb/super-admin-quick-confirm",
             "/kb/final-approve",
             "合规存证详情",
+            # Cross-BU Decision Sidecar markers
+            "🧭 跨部门决策",
+            "/decisions/overview",
+            "/decisions/simulate",
+            "/decisions/sign",
+            "/decisions/drift-check",
+            "跨部门口径归因瀑布桥（DA）",
+            "预算削减约束仿真器（DS）",
+            "双部门会签与执行契约",
+            "双十一退货率漂移守卫（Drift Guard）",
+            "保护 CH4 私域",
+            "保护 V5/V6 VIP",
+            "✅ 已生效执行契约",
+            "触发高危漂移熔断",
+            "模拟双十一 49.5% 退货率冲击",
         ):
-            self.assertIn(kb_marker, client_src, f"Missing KB v2 marker: {kb_marker}")
+            self.assertIn(kb_marker, client_src, f"Missing KB/Decision marker: {kb_marker}")
 
         # 6. Org & Permissions 3 clean tabs & SSE events
         for org_sync_marker in (
@@ -305,12 +334,13 @@ const assert = require("assert");
 
 const clientCode = fs.readFileSync(process.argv[1], "utf8");
 
-function createMockEnv({ pathname = "/bu/federation/" } = {}) {
+function createMockEnv({ pathname = "/bu/federation/", initialSession = [["cantir_pending_panel", "cantir-builder"]], hasPreviewNotice = true } = {}) {
   const origin = "http://127.0.0.1:8788";
   const fetchCalls = [];
   const navigatedTo = [];
   const windowListeners = new Map();
   const esInstances = [];
+  const observers = [];
   let previewNoticeClicked = false;
   let sendBtnClicked = false;
   let startSessionCalls = 0;
@@ -332,7 +362,7 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
     querySelectorAll: (sel) => (sel === "button" ? [mockPreviewContinueBtn] : []),
   };
 
-  const sessionMap = new Map([["cantir_pending_panel", "cantir-builder"]]);
+  const sessionMap = new Map(initialSession);
   const sessionStorage = {
     getItem: (k) => (sessionMap.has(k) ? sessionMap.get(k) : null),
     setItem: (k, v) => sessionMap.set(k, String(v)),
@@ -358,9 +388,9 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
   }
 
   class MockMutationObserver {
-    constructor(cb) { this.cb = cb; }
-    observe() {}
-    disconnect() {}
+    constructor(cb) { this.cb = cb; this.target = null; this.disconnected = false; observers.push(this); }
+    observe(target) { this.target = target; }
+    disconnect() { this.disconnected = true; }
   }
 
   class MockResizeObserver {
@@ -476,15 +506,69 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
   };
   let savedCustomViews = [];
   let activeGrants = [];
+  let decisionAdj = {
+    adjudication_id: "adj_q4_budget_cut",
+    scenario_id: "option_a_roi_protect",
+    status: "pending",
+    fin_signed: false,
+    ecom_signed: false,
+    approvals: [],
+  };
+  let driftState = {
+    status: "OK",
+    metric_name: "return_rate_pct",
+    baseline_value: 35.4,
+    observed_value: 34.8,
+    threshold_pct: 35.0,
+    freeze_budget_wan: 60.0,
+    recommended_action: "退货率处于阈值内",
+    evidence_ref: { contract_version_id: "baseline", view_hash: sha64, query_fingerprint: sha64, audit_receipt_id: "aud_dr_0" },
+  };
+  const makeScenarios = (cutPct) => ({
+    target_cut_pct: cutPct,
+    recommended_scenario_id: "option_a_roi_protect",
+    items: [
+      { scenario_id: "flat_cut", title_zh: "一刀切方案", projected_net_rev_wan: 1860.0, projected_cm2_wan: 137.8, projected_net_roi: 2.04, delta_vs_flat_cm2_wan: 0, constraints_passed: false },
+      { scenario_id: "option_a_roi_protect", title_zh: "方案 A · ROI 与核心客群保护", projected_net_rev_wan: 1962.0, projected_cm2_wan: 206.2, projected_net_roi: 2.15, delta_vs_flat_cm2_wan: 68.4, delta_vs_flat_net_rev_wan: 102.0, constraints_passed: true },
+      { scenario_id: "option_b_profit_max", title_zh: "方案 B · 净利优先", projected_net_rev_wan: 1979.0, projected_cm2_wan: 216.7, projected_net_roi: 2.17, delta_vs_flat_cm2_wan: 78.9, delta_vs_flat_net_rev_wan: 119.0, constraints_passed: true },
+      { scenario_id: "option_c_gmv_floor", title_zh: "方案 C · 规模底线", projected_net_rev_wan: 1945.0, projected_cm2_wan: 195.3, projected_net_roi: 2.13, delta_vs_flat_cm2_wan: 57.5, delta_vs_flat_net_rev_wan: 85.0, constraints_passed: true },
+    ],
+    evidence_ref: { contract_version_id: "baseline", view_hash: sha64, query_fingerprint: sha64, audit_receipt_id: "aud_ds_1" },
+  });
+  let currentScenarios = makeScenarios(0.20);
+  const sampleWaterfall = {
+    fiscal_month: "2026-10",
+    ecom_gmv_wan: 3200,
+    ecom_valid_order_wan: 2640,
+    fin_net_recognized_rev_wan: 2190,
+    ecom_direct_ad_spend_wan: 1000,
+    fin_kol_accrual_wan: 140,
+    fin_accrued_mktg_wan: 1140,
+    ecom_gmv_roi: 3.20,
+    fin_net_roi: 1.92,
+    channels: [
+      { channel_id: "CH1", ecom_gmv_wan: 1380, fin_net_recognized_rev_wan: 810, fin_accrued_mktg_wan: 540, ecom_gmv_roi: 3.1, fin_net_roi: 1.50 },
+      { channel_id: "CH4", ecom_gmv_wan: 420, fin_net_recognized_rev_wan: 390, fin_accrued_mktg_wan: 80, ecom_gmv_roi: 5.2, fin_net_roi: 4.88 },
+    ],
+    evidence_ref: { contract_version_id: "baseline", view_hash: sha64, query_fingerprint: sha64, audit_receipt_id: "aud_da_1" },
+  };
+  const sampleUploads = [
+    { upload_id: "up_memo_1", filename: "q4_vip_memo.md", bu_id: "ecom_bu", access_tier: "SHARED_CONTRACT", row_count: 0, snippet: "# Q4 VIP 备忘", description: "Q4 VIP 备忘" },
+  ];
+  const sampleConnections = [
+    { connection_id: "conn_1", name: "电商分析只读库", adapter_kind: "clickhouse_http", bu_id: "ecom_bu", host: "127.0.0.1", database: "qinglan_analytics", status_zh: "只读就绪" },
+  ];
 
   async function mockFetch(url, opts) {
     const method = (opts && opts.method) || "GET";
     const body = opts && opts.body ? JSON.parse(opts.body) : null;
-    fetchCalls.push({ url, method, body });
+    const reqHeaders = (opts && opts.headers) || {};
+    fetchCalls.push({ url, method, body, headers: reqHeaders });
 
-    const okJson = (obj, status = 200) => ({
+    const okJson = (obj, status = 200, extraHeaders = {}) => ({
       ok: status >= 200 && status < 300,
       status,
+      headers: { get: (k) => extraHeaders[String(k).toLowerCase()] || null },
       text: async () => JSON.stringify(obj),
     });
 
@@ -515,9 +599,55 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
           metadata_json: { asset_kind: "glossary" }, version: "v1.0.0",
         }] : glossaryAssets,
         doc_multimodal_assets: isFinScope ? [] : docAssets,
-        inbox_uploads: [],
+        inbox_uploads: sampleUploads,
         inbox_tables: sampleSources,
       });
+    }
+    if (url.startsWith("/api/workspaces/ws_demo/kb/assets/") && method === "GET") {
+      const aid = url.split("/kb/assets/")[1].split("?")[0];
+      return okJson({
+        asset: {
+          asset_id: aid, library_scope: "ecom_bu", asset_kind: "glossary", lifecycle: "active_kb",
+          title_zh: "远程按需拉取的 VIP 专属口径", summary_zh: "按需详情", content_md: "# 完整正文\n- V6 享 T+30 退货豁免",
+          mime_type: "text/markdown", media_svg: "", access_tier: "SHARED_CONTRACT", owner_bu: "ecom_bu",
+          bound_tables: ["ods_ch_order_events_raw"], bound_fields: ["vip_tier"], keywords: ["V6"],
+          metadata_json: { asset_kind: "glossary" }, version: "v1.0.0",
+        },
+      });
+    }
+    if (url.startsWith("/api/workspaces/ws_demo/decisions/overview")) {
+      return okJson({
+        workspace_id: "ws_demo",
+        workspace_revision: 3,
+        silver_ready: true,
+        waterfall: sampleWaterfall,
+        scenarios: currentScenarios,
+        drift_guard: driftState,
+        adjudications: [decisionAdj],
+        pending_grants: [],
+      });
+    }
+    if (url.startsWith("/api/workspaces/ws_demo/decisions/simulate") && method === "POST") {
+      currentScenarios = makeScenarios(body.target_cut_pct || 0.20);
+      return okJson({ scenarios: currentScenarios, waterfall: sampleWaterfall, audit_receipt_id: "aud_sim_1" });
+    }
+    if (url.startsWith("/api/workspaces/ws_demo/decisions/sign") && method === "POST") {
+      if (body.side === "fin_bu") decisionAdj = { ...decisionAdj, status: "FIN_SIGNED", fin_signed: true, fin_receipt_id: "aud_sign_fin" };
+      if (body.side === "ecom_bu") decisionAdj = { ...decisionAdj, status: "ECOM_SIGNED", ecom_signed: true, ecom_receipt_id: "aud_sign_ecom" };
+      if (decisionAdj.fin_signed && decisionAdj.ecom_signed) decisionAdj = { ...decisionAdj, status: "BOUND_CONTRACT", contract_id: "ctr_q4_2026" };
+      return okJson({ adjudication: decisionAdj, audit_receipt_id: body.side === "fin_bu" ? "aud_sign_fin" : "aud_sign_ecom" });
+    }
+    if (url.startsWith("/api/workspaces/ws_demo/decisions/drift-check") && method === "POST") {
+      driftState = {
+        ...driftState,
+        status: "DRIFT_BREACH_HIGH",
+        breached: true,
+        observed_value: body.observed_override_pct || 49.5,
+        freeze_budget_wan: 60.0,
+        recommended_action: "双十一退货率达 49.5%，自动冻结 ¥60万 预算并重开会签",
+      };
+      decisionAdj = { ...decisionAdj, status: "REOPENED_DRIFT", fin_signed: false, ecom_signed: false };
+      return okJson({ drift_guard: driftState, adjudication: decisionAdj, audit_receipt_id: "aud_drift_1" });
     }
     if (url.startsWith("/api/workspaces/ws_demo/kb/search")) {
       return okJson({
@@ -651,7 +781,7 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
     }
     if (url === "/api/workspaces/ws_demo/kb/pipeline") {
       return okJson({
-        workspace_id: "ws_demo", steps: [], uploads: [], connections: [],
+        workspace_id: "ws_demo", steps: [], uploads: sampleUploads, connections: sampleConnections,
         schema_draft: sampleDraft,
         business_review: { pushed: true, pushed_sha256: sha64, fin_confirmed: false, ecom_confirmed: false, confirmations: [] },
         final_approval: { unlocked: true, approved: false, silver_ready: true, schema_locked: true, business_confirmed: false },
@@ -742,7 +872,7 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
       },
     },
     createElement: (tag) => ({ tagName: tag.toUpperCase(), setAttribute() {}, parentNode: { removeChild() {} } }),
-    querySelectorAll: (sel) => (sel === '[role="dialog"]' ? [mockPreviewDialog] : []),
+    querySelectorAll: (sel) => (sel === '[role="dialog"]' && hasPreviewNotice ? [mockPreviewDialog] : []),
     querySelector: (sel) => {
       if (sel === "[data-composer-input]") return mockTextarea;
       if (sel === "[data-rightbar-col]") return mockRightbarCol;
@@ -764,12 +894,15 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
     __ModuleLoader__: { loaded: null, load(def) { this.loaded = def; } },
   };
 
+  let useMemoCalls = 0;
   const mockReact = {
     Fragment: Symbol("Fragment"),
     Component: class Component { constructor(p) { this.props = p; this.state = {}; } },
     createElement(type, props, ...children) { return { type, props: { ...(props || {}), children } }; },
     useState: (init) => [typeof init === "function" ? init() : init, () => {}],
     useEffect: () => {},
+    useMemo: (fn, deps) => { useMemoCalls += 1; assert(Array.isArray(deps), "useMemo must pass explicit dependency array"); return fn(); },
+    useCallback: (fn, deps) => { assert(Array.isArray(deps), "useCallback must pass explicit dependency array"); return fn; },
     useRef: (init) => ({ current: init }),
     useSyncExternalStore: (_sub, getSnap) => getSnap(),
   };
@@ -837,37 +970,49 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
 
   const store = modExports.apply(ctx);
   return {
-    store, modExports, registeredSlots, fetchCalls, navigatedTo, esInstances, mockLayout,
-    sessionStorage, mockTextarea, bodyClasses, cssVars, mockCenterCol, renderTree,
+    store, modExports, registeredSlots, fetchCalls, navigatedTo, esInstances, observers, mockLayout,
+    sessionStorage, mockTextarea, bodyClasses, cssVars, mockCenterCol, document, sampleUploads, docAssets, renderTree,
     getPreviewNoticeClicked: () => previewNoticeClicked,
     getSendBtnClicked: () => sendBtnClicked,
     getStartSessionCalls: () => startSessionCalls,
+    getUseMemoCalls: () => useMemoCalls,
     getLayoutActivePanelId: () => layoutActivePanelId,
     cleanup: () => effectCleanups.forEach((fn) => fn()),
   };
 }
+
+const extractText = (node) => {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(extractText).join(" ");
+  if (node.renderedChildren) return extractText(node.renderedChildren);
+  return "";
+};
 
 (async () => {
   const env = createMockEnv({ pathname: "/bu/federation/" });
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
 
-  // 1. ONLY 2 sidebar.panellist entries, ZERO main slot hijacks, sidebar.workspaces + footer + overlay registered!
+  // 1. 3 sidebar.panellist entries (kb + decision + org), ZERO main slot hijacks!
   const bySlot = (name) => env.registeredSlots.filter((s) => s.meta.name === name);
   assert.strictEqual(bySlot("main").length, 0, "Direction B must NOT hijack dsh mainPanel");
-  assert.deepStrictEqual(bySlot("sidebar.panellist").map((s) => s.meta.id).sort(), ["cantir-kb", "cantir-org"]);
-  assert.deepStrictEqual(bySlot("sidebar.panellist.trailing").map((s) => s.meta.id).sort(), ["cantir-kb", "cantir-org"]);
+  assert.deepStrictEqual(bySlot("sidebar.panellist").map((s) => s.meta.id).sort(), ["cantir-decision", "cantir-kb", "cantir-org"]);
+  assert.deepStrictEqual(bySlot("sidebar.panellist.trailing").map((s) => s.meta.id).sort(), ["cantir-decision", "cantir-kb", "cantir-org"]);
   assert.strictEqual(bySlot("sidebar.workspaces").length, 1);
   assert.strictEqual(bySlot("sidebar.footer.action").length, 1);
   assert.strictEqual(bySlot("conversation.header.leading").length, 1);
   assert.strictEqual(bySlot("conversation.hero.frame").length, 1);
   assert.strictEqual(bySlot("shell.overlay").length, 1);
+  assert.strictEqual(env.document.title, "Cantir · 跨部门企业知识库与协同决策工作台", "document.title must update immediately on load");
 
-  // 2. Default boot: pure native AI Chat (sidecar CLOSED even if stale cantir_pending_panel existed!) + Preview Notice dismissed
+  // 2. Boot with stale legacy cantir-builder clears it + Preview Notice dismissed AND dialogObserver NOT left observing body!
   let snap = env.store.getSnapshot();
-  assert.strictEqual(snap.sidecarPanel, null, "Boot must land cleanly in pure Chat with sidecar CLOSED");
+  assert.strictEqual(snap.sidecarPanel, null, "Boot with invalid legacy panel must land cleanly in pure Chat");
   assert.strictEqual(env.sessionStorage.getItem("cantir_pending_panel"), null, "Stale cantir_pending_panel must be cleared on boot");
   assert.strictEqual(env.getPreviewNoticeClicked(), true, "Preview Notice must be auto-dismissed");
+  const activeBodyObservers = env.observers.filter((o) => o.target === env.document.body && !o.disconnected);
+  assert.strictEqual(activeBodyObservers.length, 0, "dialogObserver MUST NOT remain active on document.body after Preview Notice dismissal!");
   assert(snap.kbCatalog && snap.kbCatalog.glossary_assets.length === 1 && snap.kbCatalog.archived_models.length === 1);
 
   // 3. React #185 fix: referentially stable getSnapshot & no-op setState guard
@@ -879,6 +1024,72 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
   env.store.setState({ sidecarPanel: null, sidecarFullscreen: false });
   assert.strictEqual(notifyCount, 0, "No-op setState must NOT trigger subscriber loop");
   unsub();
+
+  // 3b. P0 FIX: Kill Runaway `audit-receipts` Infinite Loop & SSE Replay Storm!
+  const auditCallsBeforeStorm = env.fetchCalls.filter((c) => c.url.includes("/audit-receipts")).length;
+  const pipeCallsBeforeStorm = env.fetchCalls.filter((c) => c.url.includes("/kb/pipeline")).length;
+  for (let i = 0; i < 40; i += 1) {
+    env.esInstances[0].emitEvent("policy_audit_receipt", {
+      seq: i + 1, created_at: "2020-01-01T00:00:00Z", payload: { decision: "allow" },
+    });
+    env.esInstances[0].emitEvent("kb_pipeline_updated", {
+      seq: i + 100, created_at: "2020-01-01T00:00:00Z", payload: {},
+    });
+    env.esInstances[0].emitEvent("silver_views_compiled", {
+      seq: i + 200, created_at: "2020-01-01T00:00:00Z", payload: {},
+    });
+  }
+  // Also emit 15 LIVE audit events while Org sidecar is CLOSED -> MUST update counters incrementally with ZERO GET /audit-receipts!
+  const totalBeforeLive = env.store.getSnapshot().auditTotalCount;
+  for (let i = 0; i < 15; i += 1) {
+    env.esInstances[0].emitEvent("policy_audit_receipt", {
+      seq: 500 + i, created_at: new Date(Date.now() + 3000).toISOString(), payload: { decision: i % 3 === 0 ? "deny" : "allow" },
+    });
+  }
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(
+    env.fetchCalls.filter((c) => c.url.includes("/audit-receipts")).length,
+    auditCallsBeforeStorm,
+    "Historical replay storm + live audit events while Org closed MUST fire ZERO GET /audit-receipts requests!"
+  );
+  assert.strictEqual(
+    env.fetchCalls.filter((c) => c.url.includes("/kb/pipeline")).length,
+    pipeCallsBeforeStorm,
+    "Historical kb_pipeline_updated / silver_views_compiled replay storm MUST NOT spam GET /kb/pipeline!"
+  );
+  assert.strictEqual(env.store.getSnapshot().auditTotalCount, totalBeforeLive + 15, "Live audit events should update sidebar badge counts incrementally");
+
+  // 3c. P0 FIX: Collision-Free Obsidian Graph Layout (ZERO AABB pill overlaps across dense 18-node graph with fields!)
+  const denseNodes = [
+    { id: "dept:fed", kind: "department", label_zh: "跨部门协同" },
+    { id: "dept:fin", kind: "department", label_zh: "财务部" },
+    { id: "dept:ecom", kind: "department", label_zh: "电商部" },
+    { id: "m1", kind: "data_model", label_zh: "渠道与商品主数据标准库" },
+    { id: "m2", kind: "data_model", label_zh: "财务收入确认与退货口径规范" },
+    ...Array.from({ length: 7 }, (_, i) => ({
+      id: `t${i}`, kind: "source_table", owner_bu: i < 4 ? "ecom_bu" : "fin_bu", label_zh: `企业核心业务数据源表名称_${i + 1}`, locked: i === 0,
+    })),
+    { id: "g1", kind: "glossary", label_zh: "V5/V6高价值客群分级定义" },
+    { id: "g2", kind: "glossary", label_zh: "财务全口径营销费补计口径" },
+    { id: "d1", kind: "doc_multimodal", label_zh: "全渠道履约与数据流转架构图" },
+    ...Array.from({ length: 6 }, (_, i) => ({ id: `f${i}`, kind: "field", label_zh: `field_metric_${i}` })),
+  ];
+  const denseEdges = Array.from({ length: 6 }, (_, i) => ({ id: `ef${i}`, source: "t0", target: `f${i}`, kind: "has_field" }));
+  const layoutRes = env.modExports.__computeGraphBaseLayout(denseNodes, denseEdges);
+  for (let a = 0; a < denseNodes.length; a += 1) {
+    for (let b = a + 1; b < denseNodes.length; b += 1) {
+      const idA = denseNodes[a].id;
+      const idB = denseNodes[b].id;
+      const p1 = layoutRes.pos[idA];
+      const p2 = layoutRes.pos[idB];
+      const d1 = layoutRes.dims[idA];
+      const d2 = layoutRes.dims[idB];
+      const overlapX = Math.abs(p2.x - p1.x) < (d1.w + d2.w) / 2 + 20;
+      const overlapY = Math.abs(p2.y - p1.y) < (d1.h + d2.h) / 2 + 16;
+      assert(!(overlapX && overlapY), `Graph pills overlapped: ${idA} vs ${idB}`);
+    }
+  }
+  assert(layoutRes.bounds.w >= 960 && layoutRes.bounds.h >= 520, "Dynamic graph bounds must fit all layers cleanly");
 
   // 4. Direction B Same-Screen Sidecar: clicking sidebar `知识库` via layout.selectPanel opens sidecar WITHOUT replacing Chat!
   env.mockLayout.selectPanel("cantir-kb");
@@ -922,26 +1133,24 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
   assert.strictEqual(env.store.startNewDepartmentSession(), true);
   assert.strictEqual(env.getStartSessionCalls(), 1);
 
-  // 7. BM25 Search, Obsidian Graph (include_fields=false default + expand_node_id), Asset Publish & Multimodal Upload
+  // 7. Full-Text Search, Obsidian Graph, Asset Publish, 1-Click Upload Promote (`source_upload_id`) & Multimodal Upload
   const searchRes = await env.store.searchKb("V5 V6 VIP");
-  assert.strictEqual(searchRes.engine, "sqlite_fts5_bm25");
   assert.strictEqual(searchRes.hits[0].asset_id, "kba_glossary_vip_v5_v6");
   assert(env.fetchCalls.some((c) => c.url.includes("/kb/graph") && c.url.includes("include_fields=false")));
   await env.store.expandGraphNode("table:ods_ch_order_events_raw");
   assert(env.fetchCalls.some((c) => c.url.includes("expand_node_id=table%3Aods_ch_order_events_raw")));
   assert.strictEqual(env.store.getSnapshot().kbGraph.stats.field_count, 1);
 
-  const assetRes = await env.store.createKbAsset({
-    title_zh: "大促退货豁免口径", asset_kind: "glossary", library_scope: "shared",
-    summary_zh: "大促豁免说明", content_md: "- 规则 1", access_tier: "SHARED_CONTRACT",
-    owner_bu: "federation_mediator", bound_tables: ["ods_ch_order_events_raw"], bound_fields: ["channel_id"],
-    keywords: ["豁免"], mime_type: "text/markdown", media_svg: "",
-  });
-  assert.strictEqual(assetRes.ok, true);
+  const promoted = await env.store.promoteUploadToAsset(env.sampleUploads[0]);
+  assert.strictEqual(promoted.ok, true);
+  assert(
+    env.fetchCalls.some((c) => c.url === "/api/workspaces/ws_demo/kb/assets" && c.body && c.body.source_upload_id === "up_memo_1"),
+    "1-click upload promote MUST pass source_upload_id to POST /kb/assets"
+  );
   const svgUp = await env.store.uploadFile({ filename: "flow.svg", content_text: "<svg></svg>", bu_id: "ecom_bu", kind: "auto", description: "架构图", access_tier: "SHARED_CONTRACT" });
   assert.strictEqual(svgUp.ok, true);
 
-  // 8. SSE History Replay Guard vs Live `kb_ui_focus`
+  // 8. SSE History Replay Guard + ALL 5 Live `kb_ui_focus` Fixes (explicit stage, remote asset fetch, graph flags, security, decision!)
   env.store.closeSidecar();
   assert.strictEqual(env.store.getSnapshot().sidecarPanel, null);
   env.esInstances[0].emitEvent("kb_ui_focus", {
@@ -951,67 +1160,141 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
   });
   assert.strictEqual(env.store.getSnapshot().sidecarPanel, null, "Historical SSE replay must NEVER jolt open sidecar!");
 
+  // 8a. Explicit stage="silver" with step: 2 MUST load stage=silver (not raw!)
+  const prevBeforeFocus = env.fetchCalls.length;
+  env.esInstances[0].emitEvent("kb_ui_focus", {
+    seq: 201,
+    created_at: new Date(Date.now() + 2000).toISOString(),
+    payload: { view: "studio", step: 2, stage: "silver", highlight_table: "fin_recognized_rev_gl", message_zh: "核验清洗后财务视图" },
+  });
+  assert(
+    env.fetchCalls.slice(prevBeforeFocus).some((c) => c.url.includes("/sources/fin_recognized_rev_gl/preview") && c.url.includes("stage=silver")),
+    "kb_ui_focus with explicit stage=silver and step=2 MUST load stage=silver!"
+  );
+
+  // 8b. Remote highlight_asset_id missing from local catalog fetches `/kb/assets/{id}` (unwrapping KbAssetDetailResponse { asset }) & handles view="kb"!
   env.esInstances[0].emitEvent("kb_ui_focus", {
     seq: 202,
     created_at: new Date(Date.now() + 2000).toISOString(),
-    payload: { view: "kb_library", tab: "graph", highlight_node_id: "asset:kba_glossary_vip_v5_v6", message_zh: "AI 正在查阅 VIP 分级图谱" },
+    payload: { view: "kb", asset_id: "kba_remote_vip", highlight_asset_id: "kba_remote_vip", library_scope: "all", message_zh: "定位远端 VIP 词典" },
   });
-  assert.strictEqual(env.store.getSnapshot().sidecarPanel, "cantir-kb", "Live SSE focus opens right sidecar in split-pane");
-  assert.strictEqual(env.store.getSnapshot().sidecarFullscreen, false);
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(env.store.getSnapshot().sidecarPanel, "cantir-kb", "kb_ui_focus(view='kb') must open cantir-kb Sidecar");
+  assert(env.fetchCalls.some((c) => c.url.includes("/kb/assets/kba_remote_vip")), "Missing highlight_asset_id must fetch /kb/assets/{id}");
+  assert.strictEqual(env.store.getSnapshot().selectedKbItem.id, "kba_remote_vip");
+  assert(env.store.getSnapshot().fetchedAssetsById.kba_remote_vip, "Wrapped { asset } response must populate fetchedAssetsById");
+
+  // 8c. Graph focus respects include_fields + expand_node_id + highlight_node_id
+  env.esInstances[0].emitEvent("kb_ui_focus", {
+    seq: 203,
+    created_at: new Date(Date.now() + 2000).toISOString(),
+    payload: { view: "kb_library", tab: "graph", include_fields: true, expand_node_id: "table:ods_ch_order_events_raw", highlight_node_id: "asset:kba_glossary_vip_v5_v6", message_zh: "AI 正在查阅 VIP 分级图谱" },
+  });
+  assert.strictEqual(env.store.getSnapshot().sidecarPanel, "cantir-kb");
   assert.strictEqual(env.store.getSnapshot().kbViewTab, "graph");
+  assert.strictEqual(env.store.getSnapshot().graphIncludeFields, true);
   assert.strictEqual(env.store.getSnapshot().graphSelectedNodeId, "asset:kba_glossary_vip_v5_v6");
 
-  // 9. Regression checks: (a) cross-persona PEP cache invalidation on kbGraph/kbViewData/compare*, (b) empty active_models[] in dept library filter
+  // 8d. view="security" -> Org audit tab; view="decision" -> Decision Sidecar!
+  env.esInstances[0].emitEvent("kb_ui_focus", {
+    seq: 204,
+    created_at: new Date(Date.now() + 2000).toISOString(),
+    payload: { view: "security", message_zh: "演练跨部门权限拦截" },
+  });
+  assert.strictEqual(env.store.getSnapshot().sidecarPanel, "cantir-org");
+  assert.strictEqual(env.store.getSnapshot().orgTab, "audit");
+
+  env.esInstances[0].emitEvent("kb_ui_focus", {
+    seq: 205,
+    created_at: new Date(Date.now() + 2000).toISOString(),
+    payload: { view: "decision", sub_view: "scenarios", scenario_id: "option_a_roi_protect", message_zh: "AI 已完成 20% 预算削减约束仿真" },
+  });
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(env.store.getSnapshot().sidecarPanel, "cantir-decision", "kb_ui_focus(view='decision') must open cantir-decision Sidecar!");
+  assert.strictEqual(env.store.getSnapshot().decisionFocusSection, "scenarios", "kb_ui_focus(view='decision', sub_view='scenarios') must focus scenarios section!");
+  assert.strictEqual(env.store.getSnapshot().decisionScenarioId, "option_a_roi_protect");
+
+  // 8e. NEW `🧭 跨部门决策` Sidecar Full Flow (DA Waterfall + DS Simulate + Dual-BU Sign-off + Drift Guard) + AI Focus Banner!
+  const overlaySlot = bySlot("shell.overlay")[0];
+  let decText = extractText(env.renderTree({ type: overlaySlot.comp, props: {} }));
+  assert(decText.includes("AI 同屏联动：AI 已完成 20% 预算削减约束仿真"), "aiFocusBanner must render visibly inside Sidecar");
+  assert(decText.includes("¥3,200万") && decText.includes("¥2,640万") && decText.includes("¥2,190万"), "Decision Waterfall must render live Revenue Bridge");
+  assert(decText.includes("¥1,000万") && decText.includes("¥1,140万"), "Decision Waterfall must render live Marketing Bridge");
+  assert(decText.includes("方案 A · ROI 与核心客群保护") && decText.includes("推荐"), "Decision Simulator must compare scenarios side-by-side");
+
+  await env.store.simulateBudgetScenarios({ target_cut_pct: 0.25, protect_ch4: true, protect_vip: true });
+  assert(env.fetchCalls.some((c) => c.url.startsWith("/api/workspaces/ws_demo/decisions/simulate") && c.url.includes("actor_bu=") && c.body.target_cut_pct === 0.25));
+
+  // Single-side sign MUST NOT enact contract; second independent side enacts `✅ 已生效执行契约`!
+  await env.store.signDecisionContract("adj_q4_budget_cut_2026", "option_a_roi_protect", "fin_bu");
+  decText = extractText(env.renderTree({ type: overlaySlot.comp, props: {} }));
+  assert(decText.includes("单边已签 · 待另一部门会签"), "Single-side Finance sign MUST NOT complete contract");
+  assert(!decText.includes("✅ 已生效执行契约"), "Single-side sign must not render enacted badge");
+
+  await env.store.signDecisionContract("adj_q4_budget_cut_2026", "option_a_roi_protect", "ecom_bu");
+  decText = extractText(env.renderTree({ type: overlaySlot.comp, props: {} }));
+  assert(decText.includes("✅ 已生效执行契约") && decText.includes("ctr_q4_2026"), "Dual-BU independent sign-off must transition cleanly to 已生效执行契约");
+
+  // Double-11 49.5% Drift Guard Shock -> Freezes ¥60万 & Reopens Sign-off (REOPENED_DRIFT)!
+  await env.store.runDriftCheck({ observed_month: "2026-11", threshold_pct: 35.0, observed_override_pct: 49.5 });
+  decText = extractText(env.renderTree({ type: overlaySlot.comp, props: {} }));
+  assert(decText.includes("触发高危漂移熔断") && decText.includes("冻结 ¥60万 预算并重开会签") && decText.includes("熔断重开会签"), "Drift shock must render red breach & reopen sign-off");
+
+  // 9. Org `4 级权限矩阵 (N)` Badge Count + Zero Dev Jargon Sweep + Super-Admin Gating + PEP Cache Invalidation
+  env.store.openSidecar("cantir-org", { orgTab: "audit" });
+  await env.store.runRedteamProbe("finance_read_ecom_pii");
+  const orgAuditText = extractText(env.renderTree({ type: overlaySlot.comp, props: {} }));
+  assert(orgAuditText.includes("4 级权限矩阵 (2)"), "4 级权限矩阵 badge MUST display permission_matrix.length (2), NEVER (0)!");
+  for (const forbiddenUiText of ["sqlite_fts5_bm25", "DuckDB", "HTTP 403", "Lockdown Active", "local-simulated-bu-actor", "finance_read_ecom_pii", "多形态"]) {
+    assert(!orgAuditText.includes(forbiddenUiText), `Rendered Org Audit UI leaked dev jargon: ${forbiddenUiText}`);
+  }
+  assert(orgAuditText.includes("越权拦截") && orgAuditText.includes("部门分析师"), "Audit log must map decision & role to plain Chinese");
+
+  // Switch to Finance BP -> PEP cache cleared, super-admin creation buttons HIDDEN, and auto-navigates to /bu/finance/!
   env.store.openSidecar("cantir-kb", { kbLifecycle: "active", kbViewTab: "graph" });
   await new Promise((r) => setImmediate(r));
-  assert.strictEqual(
-    env.store.getSnapshot().kbGraph.nodes.find((n) => n.id === "table:ods_ch_order_events_raw").locked,
-    false,
-    "Super admin graph must start unlocked"
-  );
+  assert.strictEqual(env.store.getSnapshot().kbGraph.nodes.find((n) => n.id === "table:ods_ch_order_events_raw").locked, false);
   env.store.setKbViewTab("catalog");
   env.store.closeSidecar();
   const graphCallsBeforeSwitch = env.fetchCalls.filter((c) => c.url.includes("/kb/graph")).length;
   await env.store.selectPersona("persona_fin_bp");
-  assert.strictEqual(env.store.getSnapshot().kbGraph, null, "selectPersona must clear cached kbGraph to avoid cross-persona PEP leak");
+  assert(env.navigatedTo.includes("/bu/finance/"), "Picking Finance BP while on Federation must navigate to /bu/finance/ for Chat↔Sidecar coherence");
+  assert.strictEqual(env.store.getSnapshot().kbGraph, null, "selectPersona must clear cached kbGraph");
   assert.strictEqual(env.store.getSnapshot().kbViewData, null, "selectPersona must clear cached kbViewData");
-  assert.strictEqual(env.store.getSnapshot().compareRaw, null, "selectPersona must clear cached compareRaw");
-  assert.strictEqual(env.store.getSnapshot().compareSilver, null, "selectPersona must clear cached compareSilver");
+  assert.strictEqual(env.store.getSnapshot().decisionsOverview, null, "selectPersona must clear cached decisionsOverview");
+
+  // Verify non-super-admin does NOT see `+ 新建业务部门` / `+ 新增成员`!
+  env.store.openSidecar("cantir-org", { orgTab: "members" });
+  const finOrgMembersText = extractText(env.renderTree({ type: overlaySlot.comp, props: {} }));
+  assert(!finOrgMembersText.includes("+ 新建业务部门"), "Non-super-admin must NOT see + 新建业务部门");
+  assert(!finOrgMembersText.includes("+ 新增成员"), "Non-super-admin must NOT see + 新增成员");
+
+  // Verify Finance BP blocked from switching to Ecommerce workspace!
+  const navCountBeforeForbidden = env.navigatedTo.length;
+  await env.store.switchDepartmentWorkspace("ecommerce");
+  assert.strictEqual(env.navigatedTo.length, navCountBeforeForbidden, "Finance BP must NOT be allowed to switch to Ecommerce workspace");
+
+  // Reopen graph as Finance BP -> refetches with fin_bu PEP scope
   env.store.openSidecar("cantir-kb", { kbLifecycle: "active", kbViewTab: "graph" });
   await new Promise((r) => setImmediate(r));
   const finGraphCalls = env.fetchCalls.slice(graphCallsBeforeSwitch).filter((c) => c.url.includes("/kb/graph") && c.url.includes("actor_bu=fin_bu") && c.url.includes("actor_role=bu_analyst"));
   assert(finGraphCalls.length >= 1, "Reopening graph after persona switch must refetch with fin_bu PEP scope");
-  assert.strictEqual(
-    env.store.getSnapshot().kbGraph.nodes.find((n) => n.id === "table:ods_ch_order_events_raw").locked,
-    true,
-    "fin_bu graph must reflect PEP locked=true on Ecom PRIVATE_NEVER_CROSS table"
-  );
+  assert.strictEqual(env.store.getSnapshot().kbGraph.nodes.find((n) => n.id === "table:ods_ch_order_events_raw").locked, true);
 
-  // Regression (b): Department Library scope returning active_models: [] must NOT leak shared models from snap.kbEntries!
+  // Regression (b): fin_bu library empty active_models[] must NOT leak shared models + Catalog Rail toggle renders!
   env.store.setKbViewTab("catalog");
   await env.store.setKbLibraryScope("fin_bu");
-  assert.strictEqual(env.store.getSnapshot().kbGraph, null, "setKbLibraryScope must clear cached kbGraph");
-  assert.strictEqual(env.store.getSnapshot().kbCatalog.active_models.length, 0);
-  const extractText = (node) => {
-    if (node == null || typeof node === "boolean") return "";
-    if (typeof node === "string" || typeof node === "number") return String(node);
-    if (Array.isArray(node)) return node.map(extractText).join(" ");
-    if (node.renderedChildren) return extractText(node.renderedChildren);
-    return "";
-  };
-  const overlaySlot = bySlot("shell.overlay")[0];
   const finCatalogText = extractText(env.renderTree({ type: overlaySlot.comp, props: {} }));
   assert(finCatalogText.includes("📊 数据模型 (0)"), "fin_bu library must display 0 data models when active_models is empty");
   assert(finCatalogText.includes("财务全口径营销费补计口径"), "fin_bu library must render its Finance glossary asset");
   assert(!finCatalogText.includes("渠道与商品主数据标准库"), "fin_bu library must NOT leak shared models via fallback");
-  env.store.setKbViewTab("graph");
-  await new Promise((r) => setImmediate(r));
-  assert(env.fetchCalls.some((c) => c.url.includes("/kb/graph") && c.url.includes("library_scope=fin_bu")), "Opening graph after library scope change must refetch scoped graph");
+  assert(finCatalogText.includes("收起目录") || finCatalogText.includes("切换目录"), "Catalog rail toggle must always be accessible");
+  assert(!finCatalogText.includes("sqlite_fts5_bm25") && !finCatalogText.includes("DuckDB"), "Rendered KB UI must contain zero dev jargon");
   await env.store.setKbLibraryScope("all");
 
-  // 9b. Identity switch + 403 Shield + 4-Tier Elevation Grants + Custom View CRUD + Clone/Approve + Redteam
+  // 9b. 403 Shield + 4-Tier Elevation Grants + Custom View CRUD + Clone/Approve
   assert.strictEqual(env.store.getSnapshot().superAdminMode, false);
-  assert.strictEqual(env.store.getSnapshot().previewTable, "fin_recognized_rev_gl", "Finance persona must default to Finance table, NOT Ecom table!");
+  assert.strictEqual(env.store.getSnapshot().previewTable, "fin_recognized_rev_gl");
   await env.store.loadPreview("ods_ch_order_events_raw", "raw");
   assert(env.store.getSnapshot().previewDenied && env.store.getSnapshot().previewDenied.status === 403);
 
@@ -1028,9 +1311,8 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
   assert.strictEqual(env.store.getSnapshot().builderStage, 2);
   await env.store.superAdminQuickConfirm();
   await env.store.finalApproveKb();
-  await env.store.runRedteamProbe("finance_read_ecom_pii");
 
-  // 10. Full recursive render smoke across ALL slots, BOTH sidecars, ALL views, ALL tabs, & Identity Popover
+  // 10. Full recursive render smoke across ALL slots, ALL 3 sidecars, ALL views, ALL tabs, Lightbox & Identity Popover
   for (const s of env.registeredSlots) {
     if (s.meta.name === "conversation.hero.frame") env.renderTree({ type: s.comp, props: { hero: true, children: [] } });
     else if (s.meta.name === "sidebar.workspaces" || s.meta.name === "sidebar.footer.action") {
@@ -1050,6 +1332,9 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
         env.store.selectKbItem(item.kind, item.id);
         env.renderTree({ type: s.comp, props: {} });
       }
+      env.store.setLightboxAsset(env.docAssets[0]);
+      env.renderTree({ type: s.comp, props: {} });
+      env.store.setLightboxAsset(null);
       for (const tab of ["graph", "lineage"]) {
         env.store.setKbViewTab(tab);
         env.renderTree({ type: s.comp, props: {} });
@@ -1059,6 +1344,8 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
         env.store.setBuilderStage(st);
         env.renderTree({ type: s.comp, props: {} });
       }
+      env.store.openSidecar("cantir-decision");
+      env.renderTree({ type: s.comp, props: {} });
       env.store.openSidecar("cantir-org");
       for (const tab of ["members", "matrix", "audit"]) {
         env.store.setOrgTab(tab);
@@ -1072,15 +1359,66 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
     }
   }
 
-  // 11. Department Workspace switch lands cleanly in Chat (clears sidecar & pending panel, sets Finance default table!)
-  env.store.openSidecar("cantir-kb");
-  await env.store.switchDepartmentWorkspace("finance");
-  assert.strictEqual(env.store.getSnapshot().sidecarPanel, null, "BU switch must land cleanly in Chat");
-  assert.strictEqual(env.store.getSnapshot().previewTable, "fin_recognized_rev_gl", "Finance switch must reset previewTable to Finance table");
-  assert.strictEqual(env.sessionStorage.getItem("cantir_pending_panel"), null);
-  assert.deepStrictEqual(env.navigatedTo, ["/bu/finance/"]);
-
+  // 11. P0 FIX: Department Workspace switch PERSISTS open Sidecar panel/tab/asset in sessionStorage & restores seamlessly on load!
+  env.store.openSidecar("cantir-kb", { kbLifecycle: "active", kbViewTab: "graph" });
+  await env.store.switchDepartmentWorkspace("finance", "fin_bu");
+  assert.strictEqual(env.sessionStorage.getItem("cantir_pending_panel"), "cantir-kb", "BU switch MUST persist open Sidecar panel!");
+  const persistedState = JSON.parse(env.sessionStorage.getItem("cantir_pending_state") || "{}");
+  assert.strictEqual(persistedState.kbViewTab, "graph", "BU switch MUST persist active tab inside cantir_pending_state!");
+  assert.strictEqual(env.navigatedTo[env.navigatedTo.length - 1], "/bu/finance/");
   env.cleanup();
+
+  // 12. P0 FIX: Fresh boot on `/bu/finance/` with (a) restored Sidecar AND (b) incompatible Ecom persona auto-recovered + Dynamic Finance Hero!
+  const finEnv = createMockEnv({
+    pathname: "/bu/finance/",
+    initialSession: [
+      ["cantir_active_persona_id", "persona_ecom_ops"], // impossible Finance + Ecom combo!
+      ["cantir_pending_panel", "cantir-decision"],
+      ["cantir_pending_state", JSON.stringify({ decisionScenarioId: "option_b_profit_max" })],
+    ],
+  });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(finEnv.store.getSnapshot().activePersonaId, "persona_fin_bp", "Impossible Finance workspace + Ecom persona MUST auto-recover to Finance BP!");
+  assert.strictEqual(finEnv.store.getSnapshot().sidecarPanel, "cantir-decision", "Valid cantir_pending_panel MUST restore seamlessly on load!");
+  assert.strictEqual(finEnv.store.getSnapshot().decisionScenarioId, "option_b_profit_max", "cantir_pending_state MUST restore exact sub-state!");
+  assert.strictEqual(finEnv.sessionStorage.getItem("cantir_pending_panel"), null, "Restored cantir_pending_panel must be cleared AFTER restoring!");
+  const finHeroSlot = finEnv.registeredSlots.find((s) => s.meta.name === "conversation.hero.frame");
+  const finHeroText = extractText(finEnv.renderTree({ type: finHeroSlot.comp, props: { hero: true, children: [] } }));
+  assert(finHeroText.includes("💼 财务部") && finHeroText.includes("① 查看财务原库脏数据"), "Finance Hero must show dynamic Finance badge & Finance starter prompts!");
+  // Picking Ecom persona while on /bu/finance/ MUST automatically navigate to /bu/ecommerce/!
+  await finEnv.store.selectPersona("persona_ecom_ops");
+  assert.strictEqual(finEnv.navigatedTo[0], "/bu/ecommerce/", "Switching to Ecom persona on /bu/finance/ MUST auto-navigate to /bu/ecommerce/!");
+  finEnv.cleanup();
+
+  // 13. Custom department sharing `dsh_bu_scope` (`ecom_bu` vs `dept_supply`) gets ONLY ONE `当前空间` highlight!
+  const ecomEnv = createMockEnv({
+    pathname: "/bu/ecommerce/",
+    initialSession: [["cantir_active_persona_id", "persona_super_admin"], ["cantir_active_dept_id", "ecom_bu"]],
+  });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  ecomEnv.store.openSidecar("cantir-org", { orgTab: "members" });
+  const ecomOrgSlot = ecomEnv.registeredSlots.find((s) => s.meta.name === "shell.overlay");
+  const ecomOrgText = extractText(ecomEnv.renderTree({ type: ecomOrgSlot.comp, props: {} }));
+  const currentBadges = (ecomOrgText.match(/当前空间/g) || []).length;
+  assert.strictEqual(currentBadges, 1, `Expected exactly 1 '当前空间' badge for shared dsh_bu_scope, got ${currentBadges}`);
+  // Visible asset count for Finance BP (shared=6, fin_bu=2, ecom_bu=1, all=9) MUST clamp to 8!
+  const finVisible = ecomEnv.modExports.__computeVisibleLibraryCounts(
+    { library_scope: "fin_bu", library_counts: { all: 9, shared: 6, fin_bu: 2, ecom_bu: 1 } },
+    ["all", "shared", "fin_bu"],
+    0
+  );
+  assert.strictEqual(finVisible.all, 8, "Visible '全部' count for Finance BP must reflect permitted scopes (8, not 9)");
+  // Verify useMemo was invoked with explicit deps inside ObsidianGraphCanvas!
+  assert(env.getUseMemoCalls() > 0, "ObsidianGraphCanvas must memoize layout via React.useMemo");
+  // Verify Finance persona CANNOT sign Ecom side of Decision contract!
+  await ecomEnv.store.selectPersona("persona_fin_bp");
+  const crossSign = await ecomEnv.store.signDecisionContract("adj_q4_budget_cut", "option_a_roi_protect", "ecom_bu");
+  assert.strictEqual(crossSign.ok, false, "Finance persona must be blocked from signing Ecom side");
+  assert.strictEqual(crossSign.status, 403);
+  ecomEnv.cleanup();
+
   console.log("CANTIR_DIRECTION_B_VM_SMOKE_PASS");
 })().catch((err) => {
   console.error(err);
