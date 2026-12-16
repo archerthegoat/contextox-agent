@@ -3,334 +3,505 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="ContextOx Demo 1.0.0: start with three answers, clarify how a business definition forms, compare ContextOx with adjacent tools, and see how to try it">
-  <title>ContextOx dynamic product introduction</title>
+  <meta name="description" content="Cantir (ContextOx v2) interactive showcase: Cross-BU Enterprise Knowledge Base & Federated Decision Harness — no heavy middle platform, no blind Vector RAG.">
+  <title>Cantir (ContextOx v2) · Interactive Showcase</title>
   <link rel="icon" href="assets/favicon.svg">
-  <link rel="stylesheet" href="styles.css?v=4">
+  <link rel="stylesheet" href="styles.css?v=5">
   <style>.motion-reduced *, .motion-reduced *::before, .motion-reduced *::after { animation: none !important; transition: none !important; } .motion-reduced .reveal { opacity: 1; transform: none; }</style>
 </head>
 <body class="deck-body">
-  <main class="deck" aria-label="ContextOx project dynamic introduction">
-    <section class="slide slide--stage slide--opening" tabindex="-1" aria-hidden="true" data-title="Three answers">
+  <main class="deck" aria-label="Cantir (ContextOx v2) interactive product showcase">
+    <!-- Slide 1: Opening Stage -->
+    <section class="slide slide--stage slide--opening" tabindex="-1" aria-hidden="true" data-title="One month, three numbers">
       <div class="slide__inner">
-        <p class="slide__kicker reveal" style="--order:0">A real question about numbers · public synthetic data</p>
-        <h1 class="reveal" style="--order:1">The same order data,<br>why does it have<br class="mobile-only-break">three answers?</h1>
-        <div class="answer-numbers" aria-label="three possible answers">
-          <div class="answer-number reveal" style="--order:2"><strong>689</strong><span>CNY</span><small>add every record</small></div>
-          <div class="answer-number reveal" style="--order:3"><strong>440</strong><span>CNY</span><small>count paid orders only</small></div>
-          <div class="answer-number answer-number--focus reveal" style="--order:4"><strong>390</strong><span>CNY</span><small>paid minus refunds</small></div>
+        <p class="slide__kicker reveal" style="--order:0">A real cross-BU deadlock · Qinglan Outdoor public synthetic dataset (505,600 rows / 11 dirty tables)</p>
+        <h1 class="reveal" style="--order:1">Why does one month of revenue read<br>¥32M, ¥26.4M, or ¥21.9M<br class="mobile-only-break"> across teams?</h1>
+        <div class="answer-numbers" aria-label="Three conflicting 2026-10 revenue answers">
+          <div class="answer-number reveal" style="--order:2"><strong>¥32.0M</strong><span>GMV</span><small>E-commerce · Paid checkout total before returns &amp; coupons</small></div>
+          <div class="answer-number reveal" style="--order:3"><strong>¥26.4M</strong><span>Valid Sales</span><small>Operations · Minus platform coupons &amp; 7d pre-ship cancels</small></div>
+          <div class="answer-number answer-number--focus reveal" style="--order:4"><strong>¥21.9M</strong><span>Net Revenue</span><small>Finance GL · ASC 606 after T+21 returns &amp; in-transit deferral</small></div>
         </div>
-        <p class="stage-answer reveal" style="--order:5">All three numbers can be calculated. What is missing is the rule: what counts, how refunds are handled, and which time to use.</p>
-        <p class="slide__disclosure">数契 ContextOx · Demo 1.0.0</p>
+        <p class="stage-answer reveal" style="--order:5">Every number computes cleanly from the exact same 505,600 raw rows. What stalls quarterly budget decisions are the business rules trapped across siloed tables, memos, and tribal knowledge.</p>
+        <p class="slide__disclosure">Cantir (ContextOx v2) · Public synthetic scenario · 2026-10 Finance budget cut × E-commerce execution</p>
       </div>
     </section>
 
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="How the three answers are calculated">
+    <!-- Slide 2: Cross-BU Disagreement + Hidden Business Context -->
+    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Revenue bridge, marketing ROI & hidden rules">
       <div class="slide__inner slide__inner--top">
-        <p class="slide__kicker">01 / How the three answers are calculated</p>
-        <div class="slide-title-row">
+        <p class="slide__kicker">01 / Cross-BU Disagreement &amp; Hidden Context</p>
+        <div class="slide-title-row slide-title-row--compact">
           <div>
-            <h2>One dataset, three calculations</h2>
-            <p class="lead">These six orders are from the public synthetic example. First see the rows, then see how each rule changes the East China total.</p>
+            <h2>Beyond the ¥10.1M revenue gap: marketing accruals &amp; the V6 red line</h2>
+            <p class="lead">Grounded in the reproducible 505,600-row / 11-table Qinglan Outdoor synthetic dataset, three conflicts collide inside one budget review.</p>
           </div>
-          <span class="data-badge">Public synthetic data</span>
+          <span class="data-badge data-badge--cyan">Public synthetic · 505,600 rows</span>
         </div>
-        <div class="data-story">
-          <div class="data-table-wrap reveal" style="--order:1">
-            <table class="data-table">
-              <thead><tr><th>Order</th><th>Region</th><th>Amount</th><th>Status</th></tr></thead>
-              <tbody>
-                <tr class="row-paid"><td>O001</td><td>East China</td><td>120.00</td><td><span>paid</span></td></tr>
-                <tr class="row-paid"><td>O002</td><td>South China</td><td>80.50</td><td><span>paid</span></td></tr>
-                <tr class="row-refunded"><td>O003</td><td>East China</td><td>50.00</td><td><span>refunded</span></td></tr>
-                <tr class="row-pending"><td>O004</td><td>East China</td><td>199.00</td><td><span>pending</span></td></tr>
-                <tr class="row-paid"><td>O005</td><td>South China</td><td>60.00</td><td><span>paid</span></td></tr>
-                <tr class="row-paid"><td>O006</td><td>East China</td><td>320.00</td><td><span>paid</span></td></tr>
-              </tbody>
-            </table>
-            <p class="table-note">Region comes from <code>customer_id</code> joining the customers table</p>
-          </div>
-          <div class="calculation-stack">
-            <div class="calculation reveal" style="--order:2"><small>Calculation A · add all records</small><strong>120 + 50 + 199 + 320</strong><b>689 CNY</b></div>
-            <div class="calculation reveal" style="--order:3"><small>Calculation B · paid only</small><strong>120 + 320</strong><b>440 CNY</b></div>
-            <div class="calculation calculation--focus reveal" style="--order:4"><small>Calculation C · paid minus refunded</small><strong>120 + 320 − 50</strong><b>390 CNY</b></div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="The rule is unclear">
-      <div class="slide__inner">
-        <p class="slide__kicker">02 / Why the rework keeps coming back</p>
-        <h2>The formula is easy; the rule is still in everyone's head</h2>
-        <p class="lead">“Report order amounts by region” sounds clear. Once work starts, three people may silently fill in three different rules.</p>
-        <div class="friction-flow" aria-label="One request produces three different results">
-          <div class="friction-request reveal" style="--order:1"><small>One request</small><strong>Report order amounts by region</strong></div>
-          <div class="friction-branches">
-            <div class="friction-branch reveal" style="--order:2"><span>Business</span><strong>Include pending orders</strong><b>689</b></div>
-            <div class="friction-branch reveal" style="--order:3"><span>Analyst</span><strong>Look at paid orders only</strong><b>440</b></div>
-            <div class="friction-branch reveal" style="--order:4"><span>Finance</span><strong>Subtract refunds from paid</strong><b>390</b></div>
-          </div>
-          <div class="friction-result reveal" style="--order:5"><small>The question left behind</small><strong>Who is wrong? Where is the evidence? Which rule should we use next time?</strong></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="slide slide--stage slide--product-intro" tabindex="-1" aria-hidden="true" data-title="What ContextOx does">
-      <div class="slide__inner">
-        <img class="stage-mark reveal" style="--order:0" src="assets/contextox-mark-white.svg" alt="">
-        <p class="slide__kicker reveal" style="--order:1">数契 ContextOx</p>
-        <h1 class="reveal" style="--order:2">Make the business meaning clear,<br>before delivery starts</h1>
-        <div class="product-promise reveal" style="--order:3">
-          <span>Bring the sources in and say what you need to understand</span>
-          <span>The Agent finds evidence and asks about rules that could change the result</span>
-          <span>A person confirms the key rules and leaves a candidate definition that can be revisited</span>
-        </div>
-        <p class="slide__disclosure">Agent finds evidence · people confirm business facts</p>
-      </div>
-    </section>
-
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Select sources">
-      <div class="slide__inner slide__inner--top">
-        <p class="slide__kicker">03 / Step one</p>
-        <div class="slide-title-row slide-title-row--compact">
-          <div><h2>Tell it which sources to use this time</h2><p class="lead">Set the source boundary first, so the Agent knows what this round can rely on.</p></div>
-          <span class="simulation-badge">Walk-through simulation · mirrors the current Workbench</span>
-        </div>
-        <div class="workbench reveal" style="--order:1" aria-label="Walk-through simulation for selecting sources and entering a goal">
-          <aside class="workbench__nav">
-            <div class="wb-brand"><img src="assets/contextox-mark.svg" alt=""><strong>数契</strong></div>
-            <button class="wb-new">New conversation</button>
-            <small>Sources</small>
-            <ul class="wb-sources">
-              <li class="is-selected">✓ orders.csv</li>
-              <li class="is-selected">✓ customers.csv</li>
-              <li class="is-selected">✓ notes.md</li>
+        <div class="cantir-conflict-grid">
+          <article class="conflict-card conflict-card--blue reveal" style="--order:1">
+            <span class="conflict-card__eyebrow">Revenue Bridge · 2026-10</span>
+            <h3>Three-Number Revenue Bridge</h3>
+            <ul class="bridge-list">
+              <li><span>E-com Paid GMV (deduped, fen → CNY)</span><b>¥32.00M</b></li>
+              <li class="is-deduct"><span>Platform coupons + 7d pre-ship cancels</span><b>−¥5.60M</b></li>
+              <li><span>Business Valid Orders</span><b>¥26.40M</b></li>
+              <li class="is-deduct"><span>Post-ship T+8..21 returns + 3d in-transit</span><b>−¥4.50M</b></li>
+              <li class="is-result"><span>Finance ASC 606 Net Recognized Rev</span><b>¥21.90M</b></li>
             </ul>
-            <p>3 sources selected for this round</p>
-          </aside>
-          <div class="workbench__center">
-            <small class="wb-label">Current progress</small>
-            <h3>Start with one question</h3>
-            <div class="wb-progress"><b class="is-active">1 Set the goal</b><span>2 Understand sources</span><span>3 Clarify rules</span><span>4 Organize the result</span></div>
-            <div class="wb-summary"><span>What is happening<strong>Waiting for your goal</strong></span><span>What we need from you<strong>Say what you want to understand</strong></span><span>What we have<strong>3 sources are in this round</strong></span></div>
-            <div class="wb-canvas"><small>Task workspace</small><strong>Sources are selected</strong><p>Orders, customers and the notes will enter this analysis together.</p></div>
-          </div>
-          <aside class="workbench__agent">
-            <div class="wb-agent-title"><strong>ContextOx Agent</strong><span>Work through the question together</span></div>
-            <div class="wb-message">What do you want to understand from these three sources?</div>
-            <div class="wb-compose"><p>I want to report order amounts by region.</p><div><span>Sources · 3</span><button>Send</button></div></div>
-          </aside>
-          <div class="cursor cursor--send" aria-hidden="true"></div>
+            <p class="conflict-card__foot">Total T+21 cross-period returns reach −¥6.95M, compressing recognized revenue.</p>
+          </article>
+
+          <article class="conflict-card reveal" style="--order:2">
+            <span class="conflict-card__eyebrow">Marketing Bridge · ROI</span>
+            <h3>Marketing Bridge: 3.20x vs 1.92x</h3>
+            <ul class="bridge-list">
+              <li><span>Direct Ad Spend (platform billing)</span><b>¥10.00M</b></li>
+              <li><span>E-com GMV ROI (32.0 / 10.0)</span><b>3.20x</b></li>
+              <li class="is-add"><span>Finance accruals (KOL slots &amp; agencies)</span><b>+¥1.40M</b></li>
+              <li><span>Finance Full-Accrual Marketing</span><b>¥11.40M</b></li>
+              <li class="is-result"><span>Finance Net Recognized ROI (21.9 / 11.4)</span><b>1.92x</b></li>
+            </ul>
+            <p class="conflict-card__foot">E-commerce sees a green light to scale; Finance sees negative margin and mandates a cut.</p>
+          </article>
+
+          <article class="conflict-card conflict-card--alert reveal" style="--order:3">
+            <span class="conflict-card__eyebrow">Hidden Context · V5 / V6 VIP</span>
+            <h3>Rule Conflict: T+30 vs T+21</h3>
+            <ul class="bridge-list">
+              <li><span>V5 Senior Camper (≥ 3 orders/12m)</span><b>≥ ¥5,000</b></li>
+              <li><span>V6 Black-Gold Gear Officer (≥ 6 orders)</span><b>≥ ¥15,000</b></li>
+              <li class="is-add"><span>V6 policy entitlement (memo rule)</span><b>T+30 return waiver</b></li>
+              <li><span>Unified data model return cutoff</span><b>T+21 window</b></li>
+            </ul>
+            <div class="rule-alert-box">
+              <strong>Decision trap:</strong> Evaluating V6 cohorts on the unified <strong>T+21</strong> model undercounts V6 returns; blanket budget cuts risk breaking retention for V5/V6 tiers that drive <strong>41%</strong> of repeat net revenue.
+            </div>
+          </article>
         </div>
       </div>
     </section>
 
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Agent Ask questions">
-      <div class="slide__inner slide__inner--top">
-        <p class="slide__kicker">04 / Step two</p>
-        <div class="slide-title-row slide-title-row--compact">
-          <div><h2>The Agent asks the questions that can change the result</h2><p class="lead">It does not guess business facts for you. Each question explains why it needs an answer now.</p></div>
-          <span class="simulation-badge">Walk-through simulation · public synthetic sources</span>
+    <!-- Slide 3: Why Heavy Middle Platforms & Blind Vector RAG Fail -->
+    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Why middle platforms & Vector RAG fail">
+      <div class="slide__inner">
+        <p class="slide__kicker">02 / Why Legacy Approaches Break Down</p>
+        <h2>Heavy middle platforms bottleneck BUs; blind Vector RAG shreds exact rules</h2>
+        <p class="lead">Enterprises do not lack warehouses or chatbots—they lack a lightweight coordination layer that preserves exact rules and BU autonomy without centralized ETL.</p>
+        <div class="cantir-failure-grid">
+          <article class="failure-card reveal" style="--order:1">
+            <span class="failure-card__tag">Centralized Data Middle Platform</span>
+            <h3>Forces data migration and stalls BU autonomy</h3>
+            <ul class="failure-points">
+              <li><strong>Slow, brittle centralization:</strong> Copying ClickHouse, Finance GL, and ops spreadsheets into one monolithic warehouse takes quarters while campaign rules change weekly.</li>
+              <li><strong>BUs refuse to surrender private economics:</strong> E-commerce will not centralize creator floor prices, supplier costs, or ad bids (<code>PRIVATE_NEVER_CROSS</code>), leaving gaps permanent.</li>
+              <li><strong>Docs drift from tables:</strong> SQL lives in orchestrators while Q4 budget memos and VIP rules live in PDFs and chat threads.</li>
+            </ul>
+          </article>
+
+          <article class="failure-card failure-card--rag reveal" style="--order:2">
+            <span class="failure-card__tag">Blind Chunked Vector RAG</span>
+            <h3>Fuzzy chunk retrieval breaks exact thresholds &amp; boundaries</h3>
+            <ul class="failure-points">
+              <li><strong>Shreds precise business clauses:</strong> Fixed-size chunking splits <code>V5 ≥ ¥5,000</code>, <code>V6 ≥ ¥15,000</code>, and <code>T+30 return waiver</code> across fragments; Top-K similarity misses policy conflicts.</li>
+              <li><strong>No field-level lineage or unified metadata:</strong> Embeddings cannot deterministically tie a memo sentence back to physical source tables, cleansing rules, and owning BUs.</li>
+              <li><strong>No process-level Policy Enforcement Point:</strong> Mixing BU documents into one vector index risks leaking restricted records during prompt assembly.</li>
+            </ul>
+          </article>
         </div>
-        <div class="question-workbench">
-          <div class="question-context reveal" style="--order:1">
-            <div class="wb-progress wb-progress--large"><b>1 Set the goal</b><b>2 Understand sources</b><b class="is-active">3 Clarify rules</b><span>4 Organize the result</span></div>
-            <div class="source-findings">
-              <small>Already found in the sources</small>
-              <p><strong>Order status: </strong>paid、refunded、pending</p>
-              <p><strong>Join fields: </strong>orders.customer_id and customers.customer_id</p>
-              <p><strong>Time field: </strong>paid_at; pending orders are empty</p>
+        <div class="handoff-note handoff-note--cyan reveal" style="--order:3">
+          <strong>Design shift: Lightweight federated coordination over data centralization</strong>
+          <span>Read-only source autonomy · Unified Metadata JSON + SQLite FTS5 BM25 + Obsidian Graph + Python PEP</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 4: Product Reveal Stage -->
+    <section class="slide slide--stage slide--product-intro" tabindex="-1" aria-hidden="true" data-title="Introducing Cantir (ContextOx v2)">
+      <div class="slide__inner">
+        <img class="stage-mark stage-mark--cantir reveal" style="--order:0" src="assets/cantir-mark-white.svg" alt="Cantir Twin-L emblem">
+        <p class="slide__kicker reveal" style="--order:1">CANTIR · CONTEXTOX V2</p>
+        <h1 class="reveal" style="--order:2">Cross-BU Enterprise Knowledge Base &amp;<br>Federated Decision Harness</h1>
+        <p class="stage-answer reveal" style="--order:3">No heavy middle platform. No blind Vector RAG. AI-native governance, reconciliation, and zero-leakage isolation built directly inside DeepSeek Harness.</p>
+        <div class="product-promise reveal" style="--order:4">
+          <span>Direction B AI-Native Workspace: Live DeepSeek Harness Chat ⇄ Same-Screen Right Sidecar KB &amp; Graph — zero teleporting, zero iframes</span>
+          <span>Deterministic Multimodal Knowledge Core: Standardized Metadata JSON + SQLite FTS5 BM25 + Obsidian Knowledge Graph — zero Vector DB</span>
+          <span>Process-Level Zero-Leakage Isolation: 3 OS-isolated dsh subprocesses + Loopback Python PEP &amp; 16 MCP tools + immutable audit receipts</span>
+        </div>
+        <p class="slide__disclosure">Cantir Twin-L · Autonomous business units bridged by one verifiable contract line</p>
+      </div>
+    </section>
+
+    <!-- Slide 5: Direction B AI-Native Workbench (Real Live Screenshot!) -->
+    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Direction B AI-Native Workbench">
+      <div class="slide__inner slide__inner--top">
+        <p class="slide__kicker">03 / Direction B · Real Live Workbench Capture</p>
+        <div class="slide-title-row slide-title-row--compact">
+          <div>
+            <h2>Live DeepSeek-V4.1-Flash flags V6 conflict beside the 23-node graph</h2>
+            <p class="lead">Built as a native <code>cantir-ui</code> Cordis plugin inside <code>dsh --profile web</code>: zero outer wrapper, zero iframes, zero context teleporting.</p>
+          </div>
+          <span class="data-badge data-badge--cyan">Live Capture · DeepSeek-V4.1-Flash</span>
+        </div>
+        <div class="cantir-workbench-split">
+          <figure class="live-capture-frame reveal" style="--order:1">
+            <img src="assets/cantir-v2-workbench.png" alt="Live Cantir v2 Direction B Workbench screenshot showing DeepSeek-V4.1-Flash flagging the V6 T+30 vs T+21 conflict alongside the 23-node, 68-edge Obsidian Knowledge Graph">
+            <figcaption class="live-capture-caption">
+              <span>Qinglan Outdoor (synthetic) · Same-screen live run</span>
+              <code>DeepSeek-V4.1-Flash ⇄ 23 nodes · 68 edges</code>
+            </figcaption>
+          </figure>
+          <div class="capture-callouts">
+            <article class="capture-callout reveal" style="--order:2">
+              <span>01</span>
+              <div>
+                <strong>2-Entry Sidebar &amp; Permitted Dept Workspaces</strong>
+                <p>Only 2 native top entries (Knowledge Base, Org &amp; Permissions), permission-filtered department workspaces (Cross-BU, Finance, E-commerce), and a persistent bottom-left actor card.</p>
+              </div>
+            </article>
+            <article class="capture-callout reveal" style="--order:3">
+              <span>02</span>
+              <div>
+                <strong>Live Model Catches V6 T+30 vs T+21 Conflict</strong>
+                <p><code>DeepSeek-V4.1-Flash</code> invokes BM25 <code>kb_search_knowledge</code>, explicitly warning not to score V6 returns using the unified T+21 model and citing <code>2026-Q4 (v1.0.0)</code> governance rules.</p>
+              </div>
+            </article>
+            <article class="capture-callout reveal" style="--order:4">
+              <span>03</span>
+              <div>
+                <strong>Same-Screen Right Sidecar · Zero Teleporting</strong>
+                <p>Resizable drawer with Fullscreen / Split-Pane toggle; clicking “Ask AI” on any asset or graph node returns to split-pane and injects the exact context into live Chat on the left.</p>
+              </div>
+            </article>
+            <article class="capture-callout reveal" style="--order:5">
+              <span>04</span>
+              <div>
+                <strong>PEP-Scoped Libraries &amp; Live Graph Views</strong>
+                <p>Switch seamlessly between Catalog, Obsidian Graph, and Field Lineage inside the same drawer—all filtered by the active persona’s Python PEP permissions.</p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 6: Unified Metadata JSON + SQLite FTS5 BM25 + Multimodal KB -->
+    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Metadata JSON, BM25 & Multimodal KB">
+      <div class="slide__inner slide__inner--top">
+        <p class="slide__kicker">04 / Deterministic Knowledge Core · Zero Vector DB</p>
+        <div class="slide-title-row slide-title-row--compact">
+          <div>
+            <h2>Three asset shapes in Metadata JSON, searched via SQLite FTS5 BM25</h2>
+            <p class="lead">Decouple the published Online KB from the Import &amp; Governance Pool with department-scoped libraries and single-active versioning.</p>
+          </div>
+          <span class="data-badge">SQLite FTS5 BM25 · Zero Vector DB</span>
+        </div>
+        <div class="kb-zone-bar reveal" style="--order:1">
+          <div class="kb-zone-flow">
+            <span class="kb-zone-pill">Online KB (Single-Active Published)</span>
+            <span>⇄</span>
+            <span class="kb-zone-pill kb-zone-pill--muted">Import &amp; Governance Pool (Staging)</span>
+          </div>
+          <div class="kb-dept-pills" aria-label="Department-scoped knowledge libraries">
+            <span>Shared Library</span>
+            <span>Finance Library</span>
+            <span>E-commerce Library</span>
+          </div>
+        </div>
+        <div class="cantir-asset-grid">
+          <article class="asset-card reveal" style="--order:2">
+            <small>SHAPE 01 · STRUCTURED MODELS</small>
+            <h3>Structured Models &amp; Cleansing Views</h3>
+            <p>Read-only <code>SourceAdapter</code> connections layered with deterministic 8-class physical cleansing views (zero source DB writes) and live DuckDB previews.</p>
+            <div class="chip-row">
+              <code>ClickHouse</code><code>PostgreSQL</code><code>DuckDB</code><code>8-Class Cleansing</code>
+            </div>
+          </article>
+          <article class="asset-card reveal" style="--order:3">
+            <small>SHAPE 02 · BUSINESS GLOSSARY</small>
+            <h3>Business Glossary &amp; Contracts</h3>
+            <p>Authoritative entries for V5/V6 VIP tiers, the 3-number revenue bridge, marketing accruals, and dirty-data rules—exact BM25 hits on <code>T+21</code>, <code>T+30</code>, and <code>V6</code>.</p>
+            <div class="chip-row">
+              <code>V5 / V6 VIP</code><code>Revenue Bridge</code><code>T+21 / T+30</code><code>Owner Dept</code>
+            </div>
+          </article>
+          <article class="asset-card reveal" style="--order:4">
+            <small>SHAPE 03 · DOCS &amp; MULTIMODAL</small>
+            <h3>Docs &amp; Multimodal Assets</h3>
+            <p>Ingest memos, diagrams, spreadsheets, and PDFs into standardized Metadata JSON; SVG uploads strip scripts and block XXE for safe pure-React rendering.</p>
+            <div class="chip-row">
+              <code>.md / .txt</code><code>.pdf / .svg</code><code>.png / .webp</code><code>.csv / .xlsx</code>
+            </div>
+          </article>
+        </div>
+        <div class="kb-gov-strip reveal" style="--order:5">
+          <div><strong>Single-Active Versioning</strong><span>Approving a new release archives the prior version automatically; history stays collapsible and traceable.</span></div>
+          <div><strong>SQLite Monotonic Triggers</strong><span>Database triggers reject silent overwrites, rollbacks, or deletion of governed versions.</span></div>
+          <div><strong>Audited BM25 Retrieval</strong><span>Every <code>/kb/search</code> and MCP lookup writes an immutable <code>PolicyAuditReceipt</code>—no black-box recall.</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 7: Interactive Obsidian Knowledge Graph + Field-Level Lineage -->
+    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Obsidian Graph & Field Lineage">
+      <div class="slide__inner slide__inner--top">
+        <p class="slide__kicker">05 / Interactive Graph &amp; 4-Column Lineage</p>
+        <div class="slide-title-row slide-title-row--compact">
+          <div>
+            <h2>Explore context like Obsidian, trace 4-column field-level lineage</h2>
+            <p class="lead">One PEP-protected graph links physical tables, join keys, business concepts (V5/V6), multimodal docs, and owning departments.</p>
+          </div>
+          <span class="data-badge data-badge--cyan">23 nodes · 68 edges · Pure SVG</span>
+        </div>
+        <div class="cantir-graph-split">
+          <div class="graph-panel reveal" style="--order:1">
+            <div class="graph-panel__head">
+              <strong>Bidirectional Obsidian Knowledge Graph</strong>
+              <span>include_fields=false clean default</span>
+            </div>
+            <svg class="graph-schematic" viewBox="0 0 560 270" role="img" aria-label="Cantir bidirectional knowledge graph connecting departments, V5/V6 concepts, budget memo, physical tables, and PEP-locked private table">
+              <!-- Edges -->
+              <g stroke="#334155" stroke-width="1.4" fill="none">
+                <line x1="94" y1="42" x2="98" y2="96"/>
+                <line x1="280" y1="42" x2="98" y2="96"/>
+                <line x1="280" y1="42" x2="280" y2="96" stroke="#22D3EE" stroke-width="1.8"/>
+                <line x1="280" y1="42" x2="462" y2="96"/>
+                <line x1="466" y1="42" x2="280" y2="96" stroke="#22D3EE" stroke-width="1.5"/>
+                <line x1="466" y1="42" x2="462" y2="96"/>
+                <line x1="98" y1="130" x2="100" y2="194" stroke="#38BDF8"/>
+                <line x1="98" y1="130" x2="280" y2="194" stroke="#38BDF8"/>
+                <line x1="280" y1="130" x2="280" y2="194" stroke="#22D3EE" stroke-width="1.8"/>
+                <line x1="462" y1="130" x2="280" y2="96" stroke="#F59E0B" stroke-dasharray="4 3"/>
+                <line x1="466" y1="42" x2="460" y2="194" stroke="#EF4444" stroke-dasharray="4 3"/>
+                <line x1="182" y1="211" x2="198" y2="211" stroke="#22D3EE" stroke-width="2"/>
+              </g>
+              <!-- Departments -->
+              <rect x="34" y="14" width="120" height="28" rx="6" fill="#1E293B" stroke="#475569"/>
+              <text x="94" y="32" fill="#E2E8F0" font-size="11.5" font-weight="600" text-anchor="middle">Finance BU</text>
+              <rect x="215" y="14" width="130" height="28" rx="6" fill="#0F2942" stroke="#38BDF8"/>
+              <text x="280" y="32" fill="#BAE6FD" font-size="11.5" font-weight="700" text-anchor="middle">Shared Federation</text>
+              <rect x="406" y="14" width="120" height="28" rx="6" fill="#1E293B" stroke="#475569"/>
+              <text x="466" y="32" fill="#E2E8F0" font-size="11.5" font-weight="600" text-anchor="middle">E-commerce BU</text>
+              <!-- Concepts & Docs -->
+              <rect x="20" y="96" width="156" height="34" rx="6" fill="#132A3E" stroke="#38BDF8"/>
+              <text x="98" y="117" fill="#E0F2FE" font-size="11.5" font-weight="600" text-anchor="middle">Revenue Bridge (T+21)</text>
+              <rect x="202" y="96" width="156" height="34" rx="6" fill="#083344" stroke="#22D3EE" stroke-width="1.8"/>
+              <text x="280" y="117" fill="#ECFEFF" font-size="11.5" font-weight="700" text-anchor="middle">V5/V6 VIP (T+30)</text>
+              <rect x="384" y="96" width="156" height="34" rx="6" fill="#2A1F0D" stroke="#F59E0B"/>
+              <text x="462" y="117" fill="#FEF3C7" font-size="11.5" font-weight="600" text-anchor="middle">Q4 Budget Memo (Doc)</text>
+              <!-- Physical Tables & Locked -->
+              <rect x="18" y="194" width="164" height="34" rx="6" fill="#111C2D" stroke="#64748B"/>
+              <text x="100" y="215" fill="#CBD5E1" font-size="11" font-family="monospace" text-anchor="middle">fin_recognized_rev_gl</text>
+              <rect x="198" y="194" width="164" height="34" rx="6" fill="#111C2D" stroke="#22D3EE"/>
+              <text x="280" y="215" fill="#CFFAFE" font-size="11" font-family="monospace" text-anchor="middle">ods_ch_order_events</text>
+              <rect x="378" y="194" width="164" height="34" rx="6" fill="#2A1215" stroke="#EF4444" stroke-dasharray="4 3"/>
+              <text x="460" y="215" fill="#FECACA" font-size="11" font-family="monospace" text-anchor="middle">🔒 ecom_sku_cost (403)</text>
+              <!-- Join key pill -->
+              <rect x="135" y="242" width="290" height="20" rx="10" fill="#0F172A" stroke="#334155"/>
+              <text x="280" y="255" fill="#67E8F9" font-size="10.5" font-family="monospace" text-anchor="middle">Join Keys: order_id · channel_id · sku_key</text>
+            </svg>
+            <div class="graph-chips">
+              <span>Pure-SVG drag / pan / zoom</span>
+              <span>Double-click expand_node_id</span>
+              <span>1-hop neighborhood highlight</span>
+              <span>Restricted BU tables locked (403)</span>
             </div>
           </div>
-          <div class="question-list">
-            <article class="question-item reveal" style="--order:2"><span>01</span><div><strong>Should pending orders count?</strong><p>This decides whether the East China 199 CNY enters the result.</p></div><b>Changes the population</b></article>
-            <article class="question-item reveal" style="--order:3"><span>02</span><div><strong>How should refunds be handled?</strong><p>Excluding refunds and subtracting them from paid amounts produce different answers.</p></div><b>Changes the amount rule</b></article>
-            <article class="question-item reveal" style="--order:4"><span>03</span><div><strong>Which time should assign the order?</strong><p>The sources have payment time; refunds and pending records need a separate rule.</p></div><b>Changes the time window</b></article>
+
+          <div class="lineage-panel reveal" style="--order:2">
+            <small>4-COLUMN PHYSICAL-TO-SEMANTIC LINEAGE</small>
+            <h3>Trace every KPI down to raw physical columns</h3>
+            <div class="lineage-steps">
+              <div class="lineage-step">
+                <b>01</b>
+                <div>
+                  <strong>Zone 0 · Read-Only Dirty Source Tables</strong>
+                  <p>11 heterogeneous raw tables including <code>ods_ch_order_events_raw</code> and <code>fin_accrued_mktg_raw</code>—never mutated.</p>
+                </div>
+              </div>
+              <div class="lineage-step">
+                <b>02</b>
+                <div>
+                  <strong>Zone 1 · Deterministic 8-Class Cleansing Views</strong>
+                  <p>Strips stress-test rows, deduplicates versions, converts <code>pay_amt_fen</code> to CNY, aligns <code>Asia/Shanghai</code>, and normalizes currency text.</p>
+                </div>
+              </div>
+              <div class="lineage-step">
+                <b>03</b>
+                <div>
+                  <strong>Semantic Metric Fields</strong>
+                  <p>Maps cleanly to <code>gmv_paid_wan</code>, <code>valid_order_wan</code>, <code>t21_return_wan</code>, and <code>fin_net_revenue_wan</code>.</p>
+                </div>
+              </div>
+              <div class="lineage-step">
+                <b>04</b>
+                <div>
+                  <strong>Governance Docs &amp; Dual-BU Contracts</strong>
+                  <p>Clicking any field highlights upstream source columns alongside linked V5/V6 glossaries, Q4 memos, and signed approvals.</p>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Human confirms rules">
+    <!-- Slide 8: Zero-Leakage Security Architecture -->
+    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Zero-Leakage Security Architecture">
       <div class="slide__inner slide__inner--top">
-        <p class="slide__kicker">05 / Step three</p>
-        <div class="slide-title-row slide-title-row--compact">
-          <div><h2>A person makes the decision in plain language</h2><p class="lead">The Agent turns the answers into rules. A person checks them before the next round.</p></div>
-          <span class="simulation-badge">Walk-through simulation · used only after human confirmation</span>
-        </div>
-        <div class="answer-review reveal" style="--order:1">
-          <div class="answer-review__intro">
-            <span class="status-pill">Awaiting confirmation</span>
-            <h3>I organized your answers into 3 rules</h3>
-            <p>Please confirm that the wording below matches your meaning.</p>
-            <div class="answer-impact"><small>After confirmation, update</small><strong>Net order amount by region</strong><strong>Order–customer relationship</strong></div>
-          </div>
-          <div class="answer-review__rules">
-            <label class="rule-answer"><span>Which orders count</span><strong>Count paid orders only</strong><small>Pending does not enter the amount</small></label>
-            <label class="rule-answer"><span>How refunds are handled</span><strong>Subtract from paid amount in the original order region</strong><small>Treat refunded as a deduction</small></label>
-            <label class="rule-answer"><span>Which time to use</span><strong>Assign by payment time</strong><small>Pending orders have no payment time</small></label>
-            <div class="review-actions"><button>Edit answer</button><button class="is-primary">Confirm and continue</button></div>
-          </div>
-          <div class="cursor cursor--confirm" aria-hidden="true"></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Candidate definition updates">
-      <div class="slide__inner slide__inner--top">
-        <p class="slide__kicker">06 / What the answers change</p>
-        <div class="slide-title-row slide-title-row--compact">
-          <div><h2>After the answers, the definition really changes</h2><p class="lead">ContextOx does not present 390 CNY as a computed result. It first writes down a candidate definition for how to calculate it later.</p></div>
-          <span class="simulation-badge">Walk-through simulation · candidate result</span>
-        </div>
-        <div class="result-workbench reveal" style="--order:1">
-          <div class="result-summary">
-            <small>Updated this round</small>
-            <h3>Net order amount by region</h3>
-            <p>Aggregate paid amounts by customer region, then subtract refunds from that same region.</p>
-            <div class="result-counts"><span><b>1</b> candidate field</span><span><b>1</b> candidate relationship</span><span><b>3</b> confirmed rules</span></div>
-          </div>
-          <div class="result-detail">
-            <div class="result-line"><span>Included records</span><strong>status = paid</strong><em>Confirmed</em></div>
-            <div class="result-line"><span>Refund handling</span><strong>Subtract from the original order region amount</strong><em>Confirmed</em></div>
-            <div class="result-line"><span>Time assignment</span><strong>paid_at · China Standard Time</strong><em>Confirmed</em></div>
-            <div class="result-line"><span>Source relationship</span><strong>orders.customer_id = customers.customer_id</strong><em>Evidence linked</em></div>
-            <div class="evidence-chip">notes.md · line 7: inclusion, refunds and time need business confirmation</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Review and hand off">
-      <div class="slide__inner">
-        <p class="slide__kicker">07 / The record left behind</p>
-        <h2>What remains is more than an AI reply</h2>
-        <p class="lead">Sources, questions, human answers and the candidate result are kept separately. A new owner can see where the conclusion came from and what is still open.</p>
-        <div class="readback-chain" aria-label="Traceable path from sources to candidate definition">
-          <div class="readback-step reveal" style="--order:1"><span>01</span><small>Sources this round</small><strong>3 public synthetic files</strong></div>
-          <div class="readback-step reveal" style="--order:2"><span>02</span><small>Why we asked</small><strong>Which choices change the result</strong></div>
-          <div class="readback-step reveal" style="--order:3"><span>03</span><small>Who decided</small><strong>Human answer and confirmation</strong></div>
-          <div class="readback-step reveal" style="--order:4"><span>04</span><small>What changed this round</small><strong>Fields, relationships and rules</strong></div>
-          <div class="readback-step reveal" style="--order:5"><span>05</span><small>What is still unknown</small><strong>Open items stay visible</strong></div>
-        </div>
-        <div class="handoff-note reveal" style="--order:6"><strong>Review without guessing again</strong><span>Evidence, answers and changes can be traced through the same record</span></div>
-      </div>
-    </section>
-
-    <section class="slide slide--comparison" tabindex="-1" aria-hidden="true" data-title="What different tools solve">
-      <div class="slide__inner slide__inner--top">
-        <p class="slide__kicker">08 / Where it fits</p>
+        <p class="slide__kicker">06 / Security Core · Enforced Outside the Prompt</p>
         <div class="slide-title-row slide-title-row--compact">
           <div>
-            <h2>Different tools solve different stages</h2>
-            <p class="lead">ContextOx focuses on the stage where the business definition is still unclear. It does not replace general Agents, enterprise data platforms or BI tools.</p>
+            <h2>Zero-leakage isolation via OS subprocesses &amp; Python PEP</h2>
+            <p class="lead">The authoritative Policy Enforcement Point lives in Python / SQLite / DuckDB—fail-closed from process boundaries to every MCP call.</p>
           </div>
-          <span class="data-badge">Choose by task</span>
+          <span class="data-badge">Fail-Closed · Zero Leakage</span>
         </div>
-        <div class="tool-fit" aria-label="ContextOx and general Agent、Comparison of where general Agents, enterprise data platforms and BI tools fit">
-          <div class="tool-fit__head"><span>What you want to do</span><span>A better-fit tool</span><span>ContextOx's place</span></div>
+        <div class="sec-pillars">
+          <article class="sec-pillar reveal" style="--order:1">
+            <small>PILLAR 01 · OS ISOLATION</small>
+            <h3>3 OS-Isolated dsh Subprocesses</h3>
+            <p><code>bu-finance</code>, <code>bu-ecommerce</code>, and <code>federation-mediator</code> run with isolated <code>DSH_HOME</code> paths and ephemeral <code>HMAC-SHA256</code> env tokens.</p>
+          </article>
+          <article class="sec-pillar reveal" style="--order:2">
+            <small>PILLAR 02 · LOCKDOWN PATCH</small>
+            <h3>95 Disabled Plugins · All 5 Telemetry OFF</h3>
+            <p>Declarative Lockdown disables all 95 Web/Shell/FS/coding plugins and turns OFF all <strong>5 telemetry plugins</strong> (incl. <code>session-log-deepseek</code> &amp; <code>otel</code>).</p>
+          </article>
+          <article class="sec-pillar reveal" style="--order:3">
+            <small>PILLAR 03 · LOOPBACK PEP</small>
+            <h3>Loopback PEP &amp; 16 MCP Tools</h3>
+            <p>Bound strictly to <code>127.0.0.1/mcp/{bu_scope}</code>; missing token <code>401</code>, cross-BU spoof <code>403</code>, zero <code>super_admin</code> MCP bypass, immutable SQLite audit receipts.</p>
+          </article>
+        </div>
+        <div class="sec-tiers" aria-label="Four-tier data access permission matrix">
+          <article class="sec-tier sec-tier--private reveal" style="--order:4">
+            <code>PRIVATE_NEVER_CROSS</code>
+            <strong>Hard 403 · Never Crosses</strong>
+            <p>Creator floor prices, supplier costs, executive payroll, and employee PII never leave the owning BU; cannot be elevated.</p>
+          </article>
+          <article class="sec-tier sec-tier--elevation reveal" style="--order:5">
+            <code>ELEVATION_GATED</code>
+            <strong>Audited Temporary Grants</strong>
+            <p>Fail-closed 403 by default; requires explicit scoped grant and supports instant revocation (<code>403 → 201 → 200 → revoke → 403</code>).</p>
+          </article>
+          <article class="sec-tier sec-tier--aggregate reveal" style="--order:6">
+            <code>BOUNDARY_AGGREGATE</code>
+            <strong>k-Anonymity (k ≥ 10)</strong>
+            <p>Cross-BU queries only expose sanitized aggregates enforcing <code>HAVING COUNT(*) &gt;= 10</code>.</p>
+          </article>
+          <article class="sec-tier sec-tier--contract reveal" style="--order:7">
+            <code>SHARED_CONTRACT</code>
+            <strong>Dual-BU Approved</strong>
+            <p>Cross-BU KPIs, lineage, and glossaries published only after dual-BU cryptographic approval receipts.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 9: Honest Differentiation & Boundaries -->
+    <section class="slide slide--comparison" tabindex="-1" aria-hidden="true" data-title="Differentiation & Honest Boundaries">
+      <div class="slide__inner slide__inner--top">
+        <p class="slide__kicker">07 / Honest Differentiation &amp; Demo v2 Boundaries</p>
+        <div class="slide-title-row slide-title-row--compact">
+          <div>
+            <h2>How Cantir differs from adjacent categories—and what it is not</h2>
+            <p class="lead">Clear category positioning paired with explicit local-first engineering boundaries on one page.</p>
+          </div>
+          <span class="data-badge">Honest Scope</span>
+        </div>
+        <div class="tool-fit" aria-label="Comparison of Cantir v2 vs Heavy Middle Platform, Vector RAG, Generic Coding Agents, and BI Tools">
+          <div class="tool-fit__head"><span>Category</span><span>Best at</span><span>Cantir (ContextOx v2) role</span></div>
           <article class="tool-fit__row reveal" style="--order:1">
-            <strong>Complete coding, research or making work</strong>
-            <span>General Agent, such as Codex</span>
-            <p>Once the business definition is clear, hand execution to it</p>
+            <strong>Heavy Data Middle Platform</strong>
+            <span>Centralized monolithic ETL &amp; warehouses</span>
+            <p>Read-only <code>SourceAdapter</code> with zero migration and zero source DB writes</p>
           </article>
           <article class="tool-fit__row reveal" style="--order:2">
-            <strong>Build catalogs, lineage, permissions and enterprise context</strong>
-            <span>Atlan, DataHub</span>
-            <p>Can be connected later; no need to rebuild the enterprise data foundation</p>
+            <strong>Traditional Vector RAG</strong>
+            <span>Fuzzy retrieval over unstructured prose</span>
+            <p>Metadata JSON + SQLite FTS5 BM25 + Obsidian Graph preserving exact V5/V6 &amp; T+21/T+30 rules</p>
           </article>
           <article class="tool-fit__row reveal" style="--order:3">
-            <strong>Ask questions on an existing semantic model</strong>
-            <span>BI and data-question tools</span>
-            <p>ContextOx handles the step before the rule is settled</p>
+            <strong>Generic Coding Agents</strong>
+            <span>Open shell, filesystem, and code generation</span>
+            <p>Declarative Lockdown disables 95 coding/shell/fs plugins for governed enterprise decisions</p>
           </article>
           <article class="tool-fit__row tool-fit__row--focus reveal" style="--order:4">
-            <strong>One business request has several possible meanings</strong>
-            <span>ContextOx focus today</span>
-            <p>Find gaps, ask a person to decide, and leave a reviewable candidate definition</p>
+            <strong>BI &amp; ChatBI Tools</strong>
+            <span>Charting &amp; Q&amp;A over clean semantic marts</span>
+            <p>Resolves cross-BU metric conflicts, 8-class dirty data, and dual-BU approval before BI consumption</p>
           </article>
         </div>
-        <div class="comparison-summary reveal" style="--order:5">
-          <p><strong>ContextOx's current bet</strong>Start with a set of sources and one concrete disagreement. Ask a person about the choices that change the result, then keep the decision, evidence and unknowns in one candidate definition.</p>
-          <p><strong>How to read “advantage”</strong>This is a product choice, not an absolute advantage validated in real business. It still needs a like-for-like comparison with a well-configured general Agent.</p>
-        </div>
-        <p class="comparison-sources">Public product-positioning references (2026-09-13): <a href="https://openai.com/index/introducing-the-codex-app/" target="_blank" rel="noopener">Codex</a> · <a href="https://atlan.com/context-engineering-studio/" target="_blank" rel="noopener">Atlan</a> · <a href="https://datahub.com/products/context-platform/" target="_blank" rel="noopener">DataHub</a> · <a href="https://learn.microsoft.com/en-us/power-bi/create-reports/copilot-ask-data-question" target="_blank" rel="noopener">Power BI</a></p>
-      </div>
-    </section>
-
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Capabilities and boundaries">
-      <div class="slide__inner">
-        <p class="slide__kicker">09 / Demo 1.0.0</p>
-        <h2>What it can do now—and what it cannot</h2>
-        <div class="boundary-compare">
-          <section class="boundary-column boundary-column--can reveal" style="--order:1">
-            <small>You can try now</small>
-            <ul>
-              <li><strong>Have a continuous conversation with an Agent</strong><span>No need to learn complex run concepts first</span></li>
-              <li><strong>Set the source boundary for this round</strong><span>Use only the public or local sources you selected</span></li>
-              <li><strong>Ask about and confirm key rules</strong><span>Human decisions are not silently replaced</span></li>
-              <li><strong>Review candidate fields, relationships and evidence</strong><span>Changes and unknowns stay reviewable</span></li>
-            </ul>
-          </section>
-          <section class="boundary-column boundary-column--not reveal" style="--order:2">
-            <small>Do not interpret it as</small>
-            <ul>
-              <li><strong>A candidate is not a formal approval</strong><span>Key business definitions still need human review</span></li>
-              <li><strong>It does not write to production databases</strong><span>The Demo does not run SQL or external business writes</span></li>
-              <li><strong>There is no cloud multi-user collaboration</strong><span>The current workspace and state stay on this machine</span></li>
-              <li><strong>Customer value still needs real-case validation</strong><span>Engineering checks do not replace business outcomes</span></li>
-            </ul>
-          </section>
+        <div class="cantir-boundary-grid" aria-label="Explicit Demo v2 engineering boundaries">
+          <div class="boundary-chip-card reveal" style="--order:5">
+            <strong>Localhost 127.0.0.1 Only</strong>
+            <span>Single-host loopback runtime—no cloud hosting, remote sync, or multi-tenant deployment.</span>
+          </div>
+          <div class="boundary-chip-card reveal" style="--order:6">
+            <strong>Local Simulated Actors</strong>
+            <span><code>local-simulated-bu-actor</code> supports single-host role walkthroughs, not enterprise SSO.</span>
+          </div>
+          <div class="boundary-chip-card reveal" style="--order:7">
+            <strong>505,600-Row Synthetic Dataset</strong>
+            <span>Reproducible Qinglan Outdoor generator—no private customer data or live enterprise case study claims.</span>
+          </div>
+          <div class="boundary-chip-card reveal" style="--order:8">
+            <strong>Separate Evidence Lanes</strong>
+            <span>Automated tests and browser checks stay distinct from human acceptance and business value proof.</span>
+          </div>
         </div>
       </div>
     </section>
 
-    <section class="slide slide--stage slide--cta" tabindex="-1" aria-hidden="true" data-title="Try ContextOx">
+    <!-- Slide 10: Quickstart & Links -->
+    <section class="slide slide--stage slide--cta" tabindex="-1" aria-hidden="true" data-title="Quickstart & Links">
       <div class="slide__inner">
-        <img class="stage-mark stage-mark--large reveal" style="--order:0" src="assets/contextox-mark-white.svg" alt="ContextOx mark">
-        <p class="slide__kicker reveal" style="--order:1">数契 ContextOx · Demo 1.0.0</p>
-        <h1 class="reveal" style="--order:2">Bring a business definition that never quite matches,<br>and make it clear with ContextOx</h1>
-        <p class="stage-answer reveal" style="--order:3">Start with the public synthetic example, or bring a redacted set of sources for one round.</p>
-        <div class="stage-actions reveal" style="--order:4">
-          <a class="button button--inverse" href="https://github.com/archerthegoat/contextox-agent/issues" target="_blank" rel="noopener">Discuss a question or request a trial</a>
-          <a class="button button--ghost" href="https://github.com/archerthegoat" target="_blank" rel="noopener">Contact @archerthegoat</a>
+        <img class="stage-mark stage-mark--cantir stage-mark--cantir-large reveal" style="--order:0" src="assets/cantir-mark-white.svg" alt="Cantir Twin-L emblem">
+        <p class="slide__kicker reveal" style="--order:1">CANTIR (CONTEXTOX V2) · LOCAL QUICKSTART</p>
+        <h1 class="reveal" style="--order:2">Three commands to launch<br>Cantir locally on 127.0.0.1</h1>
+        <div class="stage-code-block reveal" style="--order:3" aria-label="Local launch commands">
+<pre><span class="cmd-prompt">$ </span>uv sync --frozen
+<span class="cmd-prompt">$ </span>uv run cantir doctor
+<span class="cmd-prompt">$ </span>uv run cantir start --host 127.0.0.1 --port 8765</pre>
         </div>
-        <div class="stage-contact reveal" style="--order:5">
-          <a href="downloads/contextox-demo-1.0.0-product-film-en.mp4" target="_blank">Play the 45-second product film</a>
-          <a href="downloads/contextox-demo-1.0.0-presentation-en.pdf" target="_blank">Read the 12-page PDF offline</a>
-          <a href="https://github.com/archerthegoat/contextox-agent" target="_blank" rel="noopener">View the public source</a>
+        <p class="stage-code-note reveal" style="--order:4">Open <code>http://127.0.0.1:8765/</code> to explore the KB, Obsidian Graph, and PEP probes deterministically without an API key; pass <code>--env-file .env</code> for live <code>DeepSeek-V4.1-Flash</code> coordination.</p>
+        <div class="stage-actions reveal" style="--order:5">
+          <a class="button button--inverse" href="https://github.com/archerthegoat/contextox-agent" target="_blank" rel="noopener">View GitHub Repository</a>
+          <a class="button button--ghost" href="https://github.com/archerthegoat/contextox-agent/blob/main/README.en.md" target="_blank" rel="noopener">Read README.en.md</a>
         </div>
-        <p class="slide__disclosure">Public source · public synthetic Demo · candidate results checked by people</p>
+        <div class="stage-contact reveal" style="--order:6">
+          <a href="https://github.com/archerthegoat/contextox-agent/blob/main/README.md" target="_blank" rel="noopener">简体中文 README</a>
+          <a href="https://github.com/archerthegoat/contextox-agent/tree/v1.0.0" target="_blank" rel="noopener">Historical v1.0.0 Baseline</a>
+          <a href="https://github.com/archerthegoat/contextox-agent/issues" target="_blank" rel="noopener">Open an Issue</a>
+        </div>
+        <p class="slide__disclosure">MIT License · 127.0.0.1 loopback only · Public synthetic data · Separate verification lanes</p>
       </div>
     </section>
   </main>
 
   <div class="deck-top-actions">
-    <a href="downloads/contextox-demo-1.0.0-product-film-en.mp4" target="_blank">45-second film</a>
-    <a class="language-link" data-language-switch href="presentation.html#1" lang="zh-CN" aria-label="Switch to Chinese">Chinese</a>
+    <a href="https://github.com/archerthegoat/contextox-agent" target="_blank" rel="noopener">GitHub</a>
+    <a class="language-link" data-language-switch href="presentation.html#1" lang="zh-CN" aria-label="Switch to Chinese">简体中文</a>
     <button type="button" data-motion aria-pressed="false">Reduce motion</button>
     <button type="button" data-fullscreen>Fullscreen</button>
     <button type="button" data-menu-toggle aria-expanded="false" aria-controls="slide-menu">Contents</button>
   </div>
 
-  <nav class="slide-menu" id="slide-menu" data-menu hidden aria-label="Page contents">
-    <button type="button" data-slide-index>01 · Three answers</button>
-    <button type="button" data-slide-index>02 · Three calculations</button>
-    <button type="button" data-slide-index>03 · The rule is unclear</button>
-    <button type="button" data-slide-index>04 · What ContextOx does</button>
-    <button type="button" data-slide-index>05 · Select sources</button>
-    <button type="button" data-slide-index>06 · Agent asks</button>
-    <button type="button" data-slide-index>07 · Human confirms</button>
-    <button type="button" data-slide-index>08 · Candidate definition updates</button>
-    <button type="button" data-slide-index>09 · Review and hand off</button>
-    <button type="button" data-slide-index>10 · Different tool roles</button>
-    <button type="button" data-slide-index>11 · Capabilities and boundaries</button>
-    <button type="button" data-slide-index>12 · Contact and try</button>
+  <nav class="slide-menu" id="slide-menu" data-menu hidden aria-label="Slide contents">
+    <button type="button" data-slide-index>01 · One month, three numbers</button>
+    <button type="button" data-slide-index>02 · Revenue bridge, ROI &amp; V6 conflict</button>
+    <button type="button" data-slide-index>03 · Why middle platforms &amp; Vector RAG fail</button>
+    <button type="button" data-slide-index>04 · Introducing Cantir (ContextOx v2)</button>
+    <button type="button" data-slide-index>05 · Direction B live workbench</button>
+    <button type="button" data-slide-index>06 · Metadata JSON, BM25 &amp; Multimodal KB</button>
+    <button type="button" data-slide-index>07 · Obsidian Graph &amp; field lineage</button>
+    <button type="button" data-slide-index>08 · Zero-leakage security architecture</button>
+    <button type="button" data-slide-index>09 · Differentiation &amp; honest boundaries</button>
+    <button type="button" data-slide-index>10 · Quickstart &amp; links</button>
   </nav>
 
   <div class="deck-chrome" aria-label="Presentation controls">
-    <div class="deck-brand"><img src="assets/contextox-mark.svg" alt=""><span>数契 ContextOx</span></div>
+    <div class="deck-brand"><img src="assets/cantir-mark.svg" alt=""><span>Cantir · ContextOx v2</span></div>
     <div class="deck-progress" data-progress aria-live="polite"></div>
     <div class="deck-actions">
       <button class="deck-control" type="button" data-previous aria-label="Previous slide">←</button>

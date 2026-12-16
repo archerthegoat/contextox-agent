@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-labelledby="title desc">
+  <title id="title">Cantir Emblem</title>
+  <desc id="desc">Opposing Twin-L cantilever beams joined by a cyan contract line on a dark slate badge.</desc>
+  <rect x="2" y="2" width="92" height="92" rx="22" fill="#0F172A" stroke="#1E293B" stroke-width="2"/>
+  <g transform="translate(18 32)">
+    <path d="M0 8H8V24H44V32H0Z" fill="#F8FAFC"/>
+    <path d="M16 0H60V24H52V8H16Z" fill="#F8FAFC"/>
+    <rect x="16" y="15" width="28" height="2" fill="#22D3EE"/>
+  </g>
+</svg>

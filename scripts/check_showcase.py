@@ -1,21 +1,45 @@
 #!/usr/bin/env python3
-"""Validate the static ContextOx showcase package without third-party deps."""
+"""Validate the static Cantir (ContextOx v2) showcase package and README links."""
 
 from __future__ import annotations
 
-import csv
-from decimal import Decimal
 from hashlib import sha256
 from html.parser import HTMLParser
 import json
 from pathlib import Path
+import re
 import sys
 from urllib.parse import urlsplit
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
-DEMO = ROOT / "src" / "contextox" / "demo"
+EXPECTED_SLIDES = 10
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+TWIN_L_TOKENS = (
+    "M0 8H8V24H44V32H0Z",
+    "M16 0H60V24H52V8H16Z",
+    "#22D3EE",
+)
+REQUIRED_DECK_HOOKS = (
+    "data-progress",
+    "data-previous",
+    "data-next",
+    "data-menu",
+    "data-menu-toggle",
+    "data-fullscreen",
+    "data-motion",
+    "data-language-switch",
+)
+FORBIDDEN_UNVERIFIED_CLAIMS = (
+    "完全离线",
+    "生产可用",
+    "生产级",
+    "客户案例",
+    "正式 Contract 已发布",
+)
+MARKDOWN_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+HTML_ATTR_RE = re.compile(r"""(?:href|src|srcset)\s*=\s*["']([^"']+)["']""")
 
 
 class ShowcaseParser(HTMLParser):
@@ -23,12 +47,25 @@ class ShowcaseParser(HTMLParser):
         super().__init__()
         self.references: list[str] = []
         self.slides = 0
+        self.slide_titles: list[str] = []
         self.menu_items = 0
         self.ids: set[str] = set()
-        self.videos: list[dict[str, str | None]] = []
+        self.hooks: set[str] = set()
+        self.duplicate_attrs: list[tuple[str, str]] = []
+        self.lang: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        values = dict(attrs)
+        seen: set[str] = set()
+        values: dict[str, str | None] = {}
+        for key, value in attrs:
+            if key in seen:
+                self.duplicate_attrs.append((tag, key))
+            seen.add(key)
+            values[key] = value
+            if key in REQUIRED_DECK_HOOKS:
+                self.hooks.add(key)
+        if tag == "html":
+            self.lang = values.get("lang")
         for key in ("href", "src"):
             value = values.get(key)
             if value:
@@ -39,78 +76,108 @@ class ShowcaseParser(HTMLParser):
         classes = set((values.get("class") or "").split())
         if tag == "section" and "slide" in classes:
             self.slides += 1
+            self.slide_titles.append((values.get("data-title") or "").strip())
         if tag == "button" and "data-slide-index" in values:
             self.menu_items += 1
-        if tag == "video":
-            self.videos.append(values)
 
 
-def compute_east_china_totals() -> tuple[Decimal, Decimal, Decimal]:
-    with (DEMO / "customers.csv").open(encoding="utf-8", newline="") as handle:
-        regions = {
-            row["customer_id"]: row["region"]
-            for row in csv.DictReader(handle)
-        }
-    with (DEMO / "orders.csv").open(encoding="utf-8", newline="") as handle:
-        east_orders = [
-            row
-            for row in csv.DictReader(handle)
-            if regions.get(row["customer_id"]) == "华东"
-        ]
+def strip_markdown_code(text: str) -> str:
+    """Remove fenced code blocks and inline code spans before link extraction."""
+    without_fences = re.sub(r"```[\s\S]*?```", "", text)
+    return re.sub(r"`[^`\n]+`", "", without_fences)
 
-    all_records = sum((Decimal(row["amount"]) for row in east_orders), Decimal("0"))
-    paid_only = sum(
-        (Decimal(row["amount"]) for row in east_orders if row["status"] == "paid"),
-        Decimal("0"),
-    )
-    refunded = sum(
-        (
-            Decimal(row["amount"])
-            for row in east_orders
-            if row["status"] == "refunded"
-        ),
-        Decimal("0"),
-    )
-    return all_records, paid_only, paid_only - refunded
+
+def extract_markdown_local_refs(text: str) -> list[str]:
+    cleaned = strip_markdown_code(text)
+    refs: list[str] = []
+    for match in MARKDOWN_LINK_RE.finditer(cleaned):
+        refs.append(match.group(1).strip("<>"))
+    for match in HTML_ATTR_RE.finditer(cleaned):
+        raw = match.group(1).strip()
+        for part in raw.split(","):
+            candidate = part.strip().split()[0] if part.strip() else ""
+            if candidate:
+                refs.append(candidate)
+    return refs
+
+
+def validate_markdown_links(markdown_path: Path, errors: list[str]) -> int:
+    if not markdown_path.is_file():
+        errors.append(f"missing markdown file: {markdown_path.relative_to(ROOT)}")
+        return 0
+    text = markdown_path.read_text(encoding="utf-8")
+    checked = 0
+    for ref in extract_markdown_local_refs(text):
+        if ref.startswith(("https://", "http://", "mailto:", "tel:", "data:", "#")):
+            continue
+        file_part = urlsplit(ref).path
+        if not file_part:
+            continue
+        checked += 1
+        target = (markdown_path.parent / file_part).resolve()
+        if not target.exists():
+            errors.append(
+                f"broken local link in {markdown_path.relative_to(ROOT)}: {ref}"
+            )
+    return checked
 
 
 def main() -> int:
     errors: list[str] = []
-    required = {
+    required_site_files = {
         "index.html",
         "index-en.html",
         "presentation.html",
         "presentation-en.html",
         "presentation.js",
         "styles.css",
-        "assets/contextox-mark.svg",
-        "assets/contextox-mark-white.svg",
-        "assets/contextox-wordmark.svg",
+        "assets/cantir-mark.svg",
+        "assets/cantir-mark-white.svg",
+        "assets/cantir-wordmark.svg",
         "assets/favicon.svg",
-        "assets/demo-flow.webp",
-        "assets/demo-real.jpg",
-        "assets/demo-preview.jpg",
-        "assets/contextox-product-film-poster.png",
-        "downloads/contextox-demo-1.0.0-product-film.mp4",
-        "downloads/contextox-demo-1.0.0-presentation.pdf",
-        "downloads/contextox-demo-1.0.0-presentation-en.pdf",
-        "downloads/contextox-demo-1.0.0-one-pager-en.pdf",
-        "downloads/contextox-demo-1.0.0-product-film-en.mp4",
-        "downloads/manifest.json",
+        "assets/cantir-v2-workbench.png",
     }
-    for relative in sorted(required):
+    for relative in sorted(required_site_files):
         if not (SITE / relative).is_file():
             errors.append(f"missing required file: site/{relative}")
 
+    # Validate Cantir Twin-L SVG geometry and workbench PNG integrity
+    for svg_rel in (
+        "assets/cantir-mark.svg",
+        "assets/cantir-mark-white.svg",
+        "assets/cantir-wordmark.svg",
+        "assets/favicon.svg",
+    ):
+        svg_path = SITE / svg_rel
+        if svg_path.is_file():
+            svg_text = svg_path.read_text(encoding="utf-8")
+            for token in TWIN_L_TOKENS:
+                if token not in svg_text:
+                    errors.append(f"site/{svg_rel} missing Twin-L brand token: {token}")
+
+    workbench_png = SITE / "assets" / "cantir-v2-workbench.png"
+    if workbench_png.is_file():
+        header = workbench_png.read_bytes()[:8]
+        if header != PNG_SIGNATURE:
+            errors.append("site/assets/cantir-v2-workbench.png is not a valid PNG")
+
+    # Parse HTML pages and validate all local references
     parsed: dict[str, ShowcaseParser] = {}
+    html_texts: dict[str, str] = {}
     for name in ("index.html", "index-en.html", "presentation.html", "presentation-en.html"):
         path = SITE / name
         if not path.is_file():
             continue
-        parser = ShowcaseParser()
         text = path.read_text(encoding="utf-8")
+        html_texts[name] = text
+        parser = ShowcaseParser()
         parser.feed(text)
         parsed[name] = parser
+        for tag, attr in parser.duplicate_attrs:
+            errors.append(f"duplicate attribute '{attr}' on <{tag}> in site/{name}")
+
+    for name, parser in parsed.items():
+        path = SITE / name
         for reference in parser.references:
             if reference.startswith(("https://", "http://", "mailto:", "tel:", "data:", "#")):
                 continue
@@ -119,7 +186,7 @@ def main() -> int:
             fragment = reference_parts.fragment
             target = (path.parent / file_part).resolve() if file_part else path
             if not target.is_file():
-                errors.append(f"broken reference in {name}: {reference}")
+                errors.append(f"broken reference in site/{name}: {reference}")
                 continue
             if fragment and target.suffix == ".html":
                 target_parser = parsed.get(target.name)
@@ -129,150 +196,168 @@ def main() -> int:
                     parsed[target.name] = target_parser
                 if fragment.isdigit():
                     if int(fragment) < 1 or int(fragment) > target_parser.slides:
-                        errors.append(f"out-of-range slide reference in {name}: {reference}")
+                        errors.append(
+                            f"out-of-range slide reference in site/{name}: {reference}"
+                        )
                 elif fragment not in target_parser.ids:
-                    errors.append(f"missing fragment in {name}: {reference}")
+                    errors.append(f"missing fragment in site/{name}: {reference}")
 
-    for name in ("presentation.html", "presentation-en.html"):
+    # Validate entry handoffs
+    entry_zh = parsed.get("index.html")
+    entry_en = parsed.get("index-en.html")
+    if "index.html" in html_texts:
+        if "presentation.html#1" not in html_texts["index.html"]:
+            errors.append("site/index.html must redirect to presentation.html#1")
+        if "index-en.html" not in html_texts["index.html"]:
+            errors.append("site/index.html must expose the English entrypoint")
+        if "assets/cantir-mark.svg" not in html_texts["index.html"]:
+            errors.append("site/index.html must use assets/cantir-mark.svg")
+        if entry_zh and entry_zh.slides:
+            errors.append("site/index.html must stay a technical handoff, not a slide deck")
+    if "index-en.html" in html_texts:
+        if "presentation-en.html#1" not in html_texts["index-en.html"]:
+            errors.append("site/index-en.html must redirect to presentation-en.html#1")
+        if "index.html" not in html_texts["index-en.html"]:
+            errors.append("site/index-en.html must expose the Chinese entrypoint")
+        if "assets/cantir-mark.svg" not in html_texts["index-en.html"]:
+            errors.append("site/index-en.html must use assets/cantir-mark.svg")
+        if entry_en and entry_en.slides:
+            errors.append("site/index-en.html must stay a technical handoff, not a slide deck")
+
+    # Validate ZH & EN interactive decks
+    deck_zh = parsed.get("presentation.html")
+    deck_en = parsed.get("presentation-en.html")
+    for name, expected_lang in (("presentation.html", "zh-CN"), ("presentation-en.html", "en")):
         deck = parsed.get(name)
-        if deck:
-            if deck.slides != 12:
-                errors.append(f"{name} must contain 12 slides, found {deck.slides}")
-            if deck.menu_items != deck.slides:
-                errors.append(
-                    f"{name} menu/slide mismatch: {deck.menu_items}/{deck.slides}"
-                )
-        deck_text = (SITE / name).read_text(encoding="utf-8")
-        if "data-language-switch" not in deck_text:
-            errors.append(f"{name} must expose the browser language switch")
+        if not deck:
+            continue
+        if deck.lang != expected_lang:
+            errors.append(f'site/{name} must declare lang="{expected_lang}", found {deck.lang!r}')
+        if deck.slides != EXPECTED_SLIDES:
+            errors.append(
+                f"site/{name} must contain {EXPECTED_SLIDES} slides, found {deck.slides}"
+            )
+        if deck.menu_items != deck.slides:
+            errors.append(
+                f"site/{name} menu/slide mismatch: {deck.menu_items}/{deck.slides}"
+            )
+        if any(not title for title in deck.slide_titles):
+            errors.append(f"site/{name} has a slide missing non-empty data-title")
+        missing_hooks = sorted(set(REQUIRED_DECK_HOOKS) - deck.hooks)
+        if missing_hooks:
+            errors.append(f"site/{name} missing presentation.js hooks: {', '.join(missing_hooks)}")
 
-    entry_text = (SITE / "index.html").read_text(encoding="utf-8")
-    if "presentation.html#1" not in entry_text:
-        errors.append("root entry must open presentation.html#1")
-    if "index-en.html" not in entry_text:
-        errors.append("root entry must expose the English entrypoint")
-    if "下载物料" in entry_text or "download-grid" in entry_text:
-        errors.append("root entry still exposes the retired material download center")
-    entry = parsed.get("index.html")
-    if entry and entry.slides:
-        errors.append("root entry must stay a technical handoff, not a second presentation")
-    english_entry_text = (SITE / "index-en.html").read_text(encoding="utf-8")
-    if "presentation-en.html#1" not in english_entry_text:
-        errors.append("English entry must open presentation-en.html#1")
-    english_entry = parsed.get("index-en.html")
-    if english_entry and english_entry.slides:
-        errors.append("English entry must stay a technical handoff, not a second presentation")
-
-    all_copy = "\n".join(
-        path.read_text(encoding="utf-8")
-        for path in (SITE / "index.html", SITE / "presentation.html")
-        if path.is_file()
-    )
-    for forbidden in ("完全离线", "生产可用", "生产级", "客户案例", "正式 Contract 已发布"):
-        if forbidden in all_copy:
-            errors.append(f"forbidden unverified claim found: {forbidden}")
-    for required_copy in ("Demo 1.0.0", "公开合成", "候选"):
-        if required_copy not in all_copy:
-            errors.append(f"required disclosure missing: {required_copy}")
-    for required_presentation_copy in (
-        "同一份订单数据，",
-        "为什么会有",
-        "三个答案？",
-        "不同工具解决不同阶段的问题",
-        "通用 Agent，如 Codex",
-        "Atlan、DataHub",
-        "数契当前聚焦",
-        "联系 @archerthegoat",
-        "离线阅读 12 页 PDF",
-    ):
-        if required_presentation_copy not in (SITE / "presentation.html").read_text(encoding="utf-8"):
-            errors.append(f"presentation V2.1 copy missing: {required_presentation_copy}")
-
-    english_presentation_text = (SITE / "presentation-en.html").read_text(encoding="utf-8")
-    for required_english_copy in (
-        "The same order data",
-        "three answers",
-        "Public synthetic data",
-        "General Agent, such as Codex",
-        "Atlan, DataHub",
-        "ContextOx's current bet",
-        "candidate definition",
-        "Chinese",
-    ):
-        if required_english_copy not in english_presentation_text:
-            errors.append(f"English presentation copy missing: {required_english_copy}")
-    if 'lang="en"' not in english_presentation_text:
-        errors.append("English presentation must declare lang=\"en\"")
-    if "Switch to Chinese" not in english_presentation_text:
-        errors.append("English presentation language switch label missing")
-
-    legacy_video = SITE / "downloads" / "contextox-demo-1.0.0-silent-launch.mp4"
-    if legacy_video.exists():
-        errors.append("legacy silent-launch video remains in the distribution package")
-    if "silent-launch" in all_copy:
-        errors.append("legacy silent-launch reference remains in showcase copy")
-
-    totals = compute_east_china_totals()
-    expected_totals = (Decimal("689.00"), Decimal("440.00"), Decimal("390.00"))
-    if totals != expected_totals:
+    if deck_zh and deck_en and deck_zh.slides != deck_en.slides:
         errors.append(
-            "public demo arithmetic drift: "
-            f"expected {expected_totals}, calculated {totals}"
+            f"ZH/EN slide count mismatch: {deck_zh.slides} vs {deck_en.slides}"
         )
-    for value in expected_totals:
-        visible_value = f"{value:.0f}"
-        if visible_value not in all_copy:
-            errors.append(f"public demo total missing from showcase copy: {visible_value}")
 
+    # Validate Cantir v2 domain disclosures and honest boundaries
+    zh_copy = "\n".join(
+        html_texts[k] for k in ("index.html", "presentation.html") if k in html_texts
+    )
+    en_copy = "\n".join(
+        html_texts[k] for k in ("index-en.html", "presentation-en.html") if k in html_texts
+    )
+    for forbidden in FORBIDDEN_UNVERIFIED_CLAIMS:
+        if forbidden in zh_copy:
+            errors.append(f"forbidden unverified claim in Chinese showcase: {forbidden}")
+
+    for required_zh in (
+        "Cantir",
+        "ContextOx v2",
+        "公开合成",
+        "505,600",
+        "¥3,200万",
+        "¥2,640万",
+        "¥2,190万",
+        "¥1,140万",
+        "1.92x",
+        "T+21",
+        "T+30",
+        "V5",
+        "V6",
+        "assets/cantir-v2-workbench.png",
+        "assets/cantir-mark-white.svg",
+        "PRIVATE_NEVER_CROSS",
+        "ELEVATION_GATED",
+        "BOUNDARY_AGGREGATE",
+        "SHARED_CONTRACT",
+        "uv sync --frozen",
+        "uv run cantir doctor",
+        "uv run cantir start --host 127.0.0.1 --port 8765",
+    ):
+        if required_zh not in zh_copy:
+            errors.append(f"Chinese Cantir v2 showcase missing required copy: {required_zh}")
+
+    for required_en in (
+        "Cantir",
+        "ContextOx v2",
+        "synthetic",
+        "505,600",
+        "¥32M",
+        "¥26.4M",
+        "¥21.9M",
+        "1.92x",
+        "T+21",
+        "T+30",
+        "V5",
+        "V6",
+        "assets/cantir-v2-workbench.png",
+        "assets/cantir-mark-white.svg",
+        "PRIVATE_NEVER_CROSS",
+        "ELEVATION_GATED",
+        "BOUNDARY_AGGREGATE",
+        "SHARED_CONTRACT",
+        "uv sync --frozen",
+        "uv run cantir doctor",
+        "uv run cantir start --host 127.0.0.1 --port 8765",
+        "Switch to Chinese",
+    ):
+        if required_en not in en_copy:
+            errors.append(f"English Cantir v2 showcase missing required copy: {required_en}")
+
+    # Preserve historical v1.0.0 downloads manifest integrity if present
     manifest_path = SITE / "downloads" / "manifest.json"
+    manifest_count = 0
     if manifest_path.is_file():
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            manifest_entries = manifest.get("files", [])
-            manifest_names = {entry.get("path") for entry in manifest_entries}
-            expected_video_path = "site/downloads/contextox-demo-1.0.0-product-film.mp4"
-            if expected_video_path not in manifest_names:
-                errors.append("product film missing from manifest")
-            for english_path in (
-                "site/downloads/contextox-demo-1.0.0-presentation-en.pdf",
-                "site/downloads/contextox-demo-1.0.0-one-pager-en.pdf",
-                "site/downloads/contextox-demo-1.0.0-product-film-en.mp4",
-            ):
-                if english_path not in manifest_names:
-                    errors.append(f"English showcase artifact missing from manifest: {english_path}")
-            if any("silent-launch" in str(name) for name in manifest_names):
-                errors.append("legacy silent-launch video remains in manifest")
-            for entry in manifest_entries:
+            for entry in manifest.get("files", []):
                 relative = entry.get("path")
                 if not isinstance(relative, str):
-                    errors.append("manifest entry has no path")
+                    errors.append("historical downloads manifest entry has no path")
                     continue
                 artifact = ROOT / relative
                 if not artifact.is_file():
-                    errors.append(f"manifest target missing: {relative}")
+                    errors.append(f"historical downloads target missing: {relative}")
                     continue
                 if artifact.stat().st_size != entry.get("bytes"):
-                    errors.append(f"manifest byte count drift: {relative}")
-                digest = sha256(artifact.read_bytes()).hexdigest()
-                if digest != entry.get("sha256"):
-                    errors.append(f"manifest sha256 drift: {relative}")
+                    errors.append(f"historical downloads byte drift: {relative}")
+                if sha256(artifact.read_bytes()).hexdigest() != entry.get("sha256"):
+                    errors.append(f"historical downloads sha256 drift: {relative}")
+                manifest_count += 1
         except (json.JSONDecodeError, OSError) as error:
-            errors.append(f"manifest cannot be read: {error}")
+            errors.append(f"historical downloads manifest unreadable: {error}")
+
+    # Validate local image/doc links in README.md and README.en.md
+    readme_zh_links = validate_markdown_links(ROOT / "README.md", errors)
+    readme_en_links = validate_markdown_links(ROOT / "README.en.md", errors)
 
     if errors:
         print("showcase validation: FAIL")
         for error in errors:
             print(f"- {error}")
         return 1
+
     print("showcase validation: PASS")
-    print("- root entry: opens the dynamic presentation without a material download center")
-    print("- presentation: 12 slides and 12 menu entries")
-    print("- English presentation: 12 slides, language switch and English downloads")
-    print("- positioning: Codex, Atlan/DataHub, BI and ContextOx roles are explicit")
-    print("- public demo arithmetic: 华东 689 / 440 / 390")
-    print("- product film: playable artifact link and no legacy file")
-    print("- manifest: byte counts and SHA-256 values verified")
-    print("- asset policy: no missing local dependencies")
+    print("- brand assets: Cantir Twin-L geometry verified across 4 SVGs + live workbench PNG")
+    print(f"- Chinese deck: {EXPECTED_SLIDES} slides, {EXPECTED_SLIDES} menu items, all presentation.js hooks")
+    print(f"- English deck: {EXPECTED_SLIDES} slides, {EXPECTED_SLIDES} menu items, language switch verified")
+    print("- disclosures: 505,600-row synthetic scenario, 4 access tiers, 127.0.0.1 & quickstart verified")
+    print(f"- README links: README.md ({readme_zh_links} local refs) & README.en.md ({readme_en_links} local refs) valid")
+    if manifest_count:
+        print(f"- historical v1.0.0 archive: {manifest_count} download artifacts preserved and SHA-256 verified")
     return 0
 
 

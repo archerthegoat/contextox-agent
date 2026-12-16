@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 32" role="img" aria-labelledby="title desc">
+  <title id="title">Cantir Twin-L Mark</title>
+  <desc id="desc">White opposing cantilever beams bridged by a cyan contract line.</desc>
+  <path d="M0 8H8V24H44V32H0Z" fill="#F8FAFC"/>
+  <path d="M16 0H60V24H52V8H16Z" fill="#F8FAFC"/>
+  <rect x="16" y="15" width="28" height="2" fill="#22D3EE"/>
+</svg>

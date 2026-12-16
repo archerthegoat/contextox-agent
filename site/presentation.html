@@ -3,311 +3,484 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="数契 ContextOx Demo 1.0.0：从三个不同答案开始，讲清业务定义如何形成、数契与同类工具的区别，以及如何联系体验">
-  <title>数契动态介绍</title>
+  <meta name="description" content="Cantir (ContextOx v2) 动态产品介绍：跨部门企业知识库与联邦协同决策工作台，不建重型数据中台，不做盲目向量 RAG。">
+  <title>Cantir (ContextOx v2) · 动态产品介绍</title>
   <link rel="icon" href="assets/favicon.svg">
-  <link rel="stylesheet" href="styles.css?v=4">
+  <link rel="stylesheet" href="styles.css?v=5">
   <style>.motion-reduced *, .motion-reduced *::before, .motion-reduced *::after { animation: none !important; transition: none !important; } .motion-reduced .reveal { opacity: 1; transform: none; }</style>
 </head>
 <body class="deck-body">
-  <main class="deck" aria-label="数契项目动态介绍">
-    <section class="slide slide--stage slide--opening" tabindex="-1" aria-hidden="true" data-title="三个答案">
+  <main class="deck" aria-label="Cantir (ContextOx v2) 动态产品介绍">
+    <!-- Slide 1: Opening Stage -->
+    <section class="slide slide--stage slide--opening" tabindex="-1" aria-hidden="true" data-title="同一份数据，三个数字">
       <div class="slide__inner">
-        <p class="slide__kicker reveal" style="--order:0">一个真实数字问题 · 公开合成数据</p>
-        <h1 class="reveal" style="--order:1">同一份订单数据，<br>为什么会有<br class="mobile-only-break">三个答案？</h1>
-        <div class="answer-numbers" aria-label="三个可能的答案">
-          <div class="answer-number reveal" style="--order:2"><strong>689</strong><span>元</span><small>所有记录都相加</small></div>
-          <div class="answer-number reveal" style="--order:3"><strong>440</strong><span>元</span><small>只统计已支付</small></div>
-          <div class="answer-number answer-number--focus reveal" style="--order:4"><strong>390</strong><span>元</span><small>已支付再扣退款</small></div>
+        <p class="slide__kicker reveal" style="--order:0">跨部门口径撕裂 · 青岚轻户外公开合成数据（505,600 行 / 11 张脏表）</p>
+        <h1 class="reveal" style="--order:1">同一份经营数据，<br>为什么电商说 ¥3,200万、业务说 ¥2,640万、<br>财务只认 ¥2,190万？</h1>
+        <div class="answer-numbers" aria-label="2026-10 同一份经营数据的三个收入答案">
+          <div class="answer-number reveal" style="--order:2"><strong>¥3,200万</strong><span>GMV</span><small>电商部 · 按订单支付归集，未扣退货与补贴</small></div>
+          <div class="answer-number reveal" style="--order:3"><strong>¥2,640万</strong><span>有效成交</span><small>业务口径 · 扣减平台优惠券与发货前 7 天取消</small></div>
+          <div class="answer-number answer-number--focus reveal" style="--order:4"><strong>¥2,190万</strong><span>净确收</span><small>财务总账 · 再扣 T+21 跨期退货与月末在途递延</small></div>
         </div>
-        <p class="stage-answer reveal" style="--order:5">三个数都能算出来。真正没说清的是，哪些算进去、怎么处理、按什么时间。</p>
-        <p class="slide__disclosure">数契 ContextOx · Demo 1.0.0</p>
+        <p class="stage-answer reveal" style="--order:5">三个数字都能从 505,600 行原始数据里算出来。真正导致季度预算停摆的，是散落在各部门源表、制度纪要与口头约定里的业务口径。</p>
+        <p class="slide__disclosure">Cantir (ContextOx v2) · 公开合成场景 · 2026-10 财务削减预算 × 电商执行</p>
       </div>
     </section>
 
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="三个答案怎么算">
+    <!-- Slide 2: Cross-BU Disagreement + Hidden Business Context -->
+    <section class="slide" tabindex="-1" aria-hidden="true" data-title="三数桥、营销口径与隐藏规则">
       <div class="slide__inner slide__inner--top">
-        <p class="slide__kicker">01 / 三个答案怎么算</p>
-        <div class="slide-title-row">
+        <p class="slide__kicker">01 / 跨部门分歧与隐性业务上下文</p>
+        <div class="slide-title-row slide-title-row--compact">
           <div>
-            <h2>同一份数据，三种算法</h2>
-            <p class="lead">下面 6 行订单全部来自公开合成示例。先看数据，再看每种规则怎样改变华东金额。</p>
+            <h2>不止收入差 ¥1,010万，还有营销补计与 V6 退货红线</h2>
+            <p class="lead">在可复现的青岚轻户外 505,600 行 / 11 张脏表公开合成场景中，三层冲突同时叠加在同一次预算决策上。</p>
           </div>
-          <span class="data-badge">公开合成数据</span>
+          <span class="data-badge data-badge--cyan">公开合成数据 · 505,600 行</span>
         </div>
-        <div class="data-story">
-          <div class="data-table-wrap reveal" style="--order:1">
-            <table class="data-table">
-              <thead><tr><th>订单</th><th>地区</th><th>金额</th><th>状态</th></tr></thead>
-              <tbody>
-                <tr class="row-paid"><td>O001</td><td>华东</td><td>120.00</td><td><span>paid</span></td></tr>
-                <tr class="row-paid"><td>O002</td><td>华南</td><td>80.50</td><td><span>paid</span></td></tr>
-                <tr class="row-refunded"><td>O003</td><td>华东</td><td>50.00</td><td><span>refunded</span></td></tr>
-                <tr class="row-pending"><td>O004</td><td>华东</td><td>199.00</td><td><span>pending</span></td></tr>
-                <tr class="row-paid"><td>O005</td><td>华南</td><td>60.00</td><td><span>paid</span></td></tr>
-                <tr class="row-paid"><td>O006</td><td>华东</td><td>320.00</td><td><span>paid</span></td></tr>
-              </tbody>
-            </table>
-            <p class="table-note">地区由 <code>customer_id</code> 连接客户表得到</p>
-          </div>
-          <div class="calculation-stack">
-            <div class="calculation reveal" style="--order:2"><small>算法 A · 全部相加</small><strong>120 + 50 + 199 + 320</strong><b>689 元</b></div>
-            <div class="calculation reveal" style="--order:3"><small>算法 B · 只算 paid</small><strong>120 + 320</strong><b>440 元</b></div>
-            <div class="calculation calculation--focus reveal" style="--order:4"><small>算法 C · paid 再扣 refunded</small><strong>120 + 320 − 50</strong><b>390 元</b></div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="规则没有说清">
-      <div class="slide__inner">
-        <p class="slide__kicker">02 / 为什么总在返工</p>
-        <h2>公式会写，规则还在每个人脑子里</h2>
-        <p class="lead">“按地区统计订单金额”听起来已经很清楚。真正开始做时，三个人可能各自补上一套没有写下来的规则。</p>
-        <div class="friction-flow" aria-label="同一句需求形成三份不同结果">
-          <div class="friction-request reveal" style="--order:1"><small>一句需求</small><strong>按地区统计订单金额</strong></div>
-          <div class="friction-branches">
-            <div class="friction-branch reveal" style="--order:2"><span>业务</span><strong>把待支付也算进去</strong><b>689</b></div>
-            <div class="friction-branch reveal" style="--order:3"><span>分析师</span><strong>只看已支付订单</strong><b>440</b></div>
-            <div class="friction-branch reveal" style="--order:4"><span>财务</span><strong>已支付还要扣退款</strong><b>390</b></div>
-          </div>
-          <div class="friction-result reveal" style="--order:5"><small>最后的问题</small><strong>谁算错了？依据在哪里？下次还用哪套？</strong></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="slide slide--stage slide--product-intro" tabindex="-1" aria-hidden="true" data-title="数契做什么">
-      <div class="slide__inner">
-        <img class="stage-mark reveal" style="--order:0" src="assets/contextox-mark-white.svg" alt="">
-        <p class="slide__kicker reveal" style="--order:1">数契 ContextOx</p>
-        <h1 class="reveal" style="--order:2">先把业务意思说清楚，<br>再开始交付</h1>
-        <div class="product-promise reveal" style="--order:3">
-          <span>把资料放进来，说出你想弄清楚的问题</span>
-          <span>Agent 找出处，把会改变结果的问题问出来</span>
-          <span>人确认关键规则，留下可以回看的候选定义</span>
-        </div>
-        <p class="slide__disclosure">Agent 找证据 · 人确认业务事实</p>
-      </div>
-    </section>
-
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="选择资料">
-      <div class="slide__inner slide__inner--top">
-        <p class="slide__kicker">03 / 第一步</p>
-        <div class="slide-title-row slide-title-row--compact">
-          <div><h2>告诉它，这次看哪些资料</h2><p class="lead">资料范围先说清，Agent 才知道这一轮可以依据什么。</p></div>
-          <span class="simulation-badge">讲解模拟 · 对应当前 Workbench</span>
-        </div>
-        <div class="workbench reveal" style="--order:1" aria-label="选择资料并输入目标的讲解模拟">
-          <aside class="workbench__nav">
-            <div class="wb-brand"><img src="assets/contextox-mark.svg" alt=""><strong>数契</strong></div>
-            <button class="wb-new">新对话</button>
-            <small>资料库</small>
-            <ul class="wb-sources">
-              <li class="is-selected">✓ orders.csv</li>
-              <li class="is-selected">✓ customers.csv</li>
-              <li class="is-selected">✓ notes.md</li>
+        <div class="cantir-conflict-grid">
+          <article class="conflict-card conflict-card--blue reveal" style="--order:1">
+            <span class="conflict-card__eyebrow">Revenue Bridge · 2026-10</span>
+            <h3>收入三数桥：从支付到确收</h3>
+            <ul class="bridge-list">
+              <li><span>电商支付 GMV（去重压测、分转元）</span><b>¥3,200万</b></li>
+              <li class="is-deduct"><span>平台优惠券冲减 + 发货前 7d 取消</span><b>−¥560万</b></li>
+              <li><span>电商有效成交（Valid Orders）</span><b>¥2,640万</b></li>
+              <li class="is-deduct"><span>签收后 T+8..21 退货 + 3d 在途递延</span><b>−¥450万</b></li>
+              <li class="is-result"><span>财务 ASC 606 净确收（总账口径）</span><b>¥2,190万</b></li>
             </ul>
-            <p>本轮已选 3 份资料</p>
-          </aside>
-          <div class="workbench__center">
-            <small class="wb-label">当前进度</small>
-            <h3>从一个问题开始</h3>
-            <div class="wb-progress"><b class="is-active">1 明确目标</b><span>2 理解资料</span><span>3 澄清规则</span><span>4 整理成果</span></div>
-            <div class="wb-summary"><span>正在做什么<strong>等待你的目标</strong></span><span>需要你做什么<strong>说出想弄清楚的问题</strong></span><span>已经得到什么<strong>3 份资料进入本轮</strong></span></div>
-            <div class="wb-canvas"><small>任务工作区</small><strong>资料已经选好</strong><p>订单、客户和说明文档会一起进入这一轮分析。</p></div>
-          </div>
-          <aside class="workbench__agent">
-            <div class="wb-agent-title"><strong>数契 Agent</strong><span>一起把问题弄清楚</span></div>
-            <div class="wb-message">你想从这三份资料里弄清什么？</div>
-            <div class="wb-compose"><p>我想按地区统计订单金额。</p><div><span>资料 · 3</span><button>发送</button></div></div>
-          </aside>
-          <div class="cursor cursor--send" aria-hidden="true"></div>
+            <p class="conflict-card__foot">T+21 跨期退货合计 −¥695万，跨月冲回直接拉低净确收。</p>
+          </article>
+
+          <article class="conflict-card reveal" style="--order:2">
+            <span class="conflict-card__eyebrow">Marketing Bridge · ROI</span>
+            <h3>营销费用桥：3.20x vs 1.92x</h3>
+            <ul class="bridge-list">
+              <li><span>电商直投账单（广告投放明细）</span><b>¥1,000万</b></li>
+              <li><span>电商视角 GMV ROI（3200 / 1000）</span><b>3.20x</b></li>
+              <li class="is-add"><span>财务权责补计（KOL 坑位与代理费）</span><b>+¥140万</b></li>
+              <li><span>财务全口径营销费用</span><b>¥1,140万</b></li>
+              <li class="is-result"><span>财务净确收 ROI（2190 / 1140）</span><b>1.92x</b></li>
+            </ul>
+            <p class="conflict-card__foot">按电商看应扩量投放，按财务看边际转负必须削减预算。</p>
+          </article>
+
+          <article class="conflict-card conflict-card--alert reveal" style="--order:3">
+            <span class="conflict-card__eyebrow">Hidden Context · V5 / V6 VIP</span>
+            <h3>隐藏规则冲突：T+30 vs T+21</h3>
+            <ul class="bridge-list">
+              <li><span>V5 资深露营家（复购 ≥ 3 次 / 92 折）</span><b>≥ ¥5,000</b></li>
+              <li><span>V6 黑金装备官（复购 ≥ 6 次）</span><b>≥ ¥15,000</b></li>
+              <li class="is-add"><span>V6 专属售后权益（文档条款）</span><b>T+30 退货豁免</b></li>
+              <li><span>统一知识模型默认退货回溯窗口</span><b>T+21 冲减</b></li>
+            </ul>
+            <div class="rule-alert-box">
+              <strong>致命口径陷阱：</strong>直接套用统一模型的 <strong>T+21</strong> 去评价 V6 客群退货率，会低估 V6 退货；若一刀切削减 V5/V6 留存预算，将触碰贡献 <strong>41%</strong> 复购净确收的高价值客群红线。
+            </div>
+          </article>
         </div>
       </div>
     </section>
 
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Agent 提出问题">
-      <div class="slide__inner slide__inner--top">
-        <p class="slide__kicker">04 / 第二步</p>
-        <div class="slide-title-row slide-title-row--compact">
-          <div><h2>Agent 把会改变结果的问题问出来</h2><p class="lead">它不替你猜业务事实。每个问题都会说明，为什么现在需要确认。</p></div>
-          <span class="simulation-badge">讲解模拟 · 公开合成资料</span>
+    <!-- Slide 3: Why Heavy Middle Platforms & Blind Vector RAG Fail -->
+    <section class="slide" tabindex="-1" aria-hidden="true" data-title="为什么重中台与向量 RAG 失灵">
+      <div class="slide__inner">
+        <p class="slide__kicker">02 / 传统方案的结构性瓶颈</p>
+        <h2>重型数据中台太慢，切块向量 RAG 会撕碎精确规则</h2>
+        <p class="lead">企业并不缺数据库和聊天框；真正缺的是不强迫各部门搬家、又能精确守住口径规则与权限边界的轻量联邦层。</p>
+        <div class="cantir-failure-grid">
+          <article class="failure-card reveal" style="--order:1">
+            <span class="failure-card__tag">重型数据中台 · Centralized ETL</span>
+            <h3>强迫搬家，卡死部门自治与敏捷迭代</h3>
+            <ul class="failure-points">
+              <li><strong>建设周期长、改口径更慢：</strong>强行把电商 ClickHouse、财务总账与业务表格全量迁入集中数仓，大促与政策变化远快于 ETL 排期。</li>
+              <li><strong>部门拒绝交出核心机密：</strong>达人底价、供应商成本与创意出价（<code>PRIVATE_NEVER_CROSS</code>）无法全量上交中台，导致口径永远不完整。</li>
+              <li><strong>文档与指标长期脱节：</strong>SQL 写在调度平台，预算纪要与 VIP 规则散落在飞书/PDF 里，跨部门对账仍靠人工拉群。</li>
+            </ul>
+          </article>
+
+          <article class="failure-card failure-card--rag reveal" style="--order:2">
+            <span class="failure-card__tag">盲目切片向量 RAG · Chunked Embedding</span>
+            <h3>语义近似检索会撕碎精确数值与边界规则</h3>
+            <ul class="failure-points">
+              <li><strong>规则与阈值被切片打断：</strong>固定长度 chunk 容易把 <code>V5 ≥ ¥5,000</code>、<code>V6 ≥ ¥15,000</code> 与 <code>T+30 退货豁免</code> 拆散，Top-K 无法保证精准命中冲突条款。</li>
+              <li><strong>缺乏字段级血缘与统一元数据：</strong>向量库不知道“纪要里的一句话”绑定了哪张物理表、哪个清洗字段、归属哪个责任部门。</li>
+              <li><strong>没有进程级策略执行点（PEP）：</strong>把多部门文档混进同一个向量索引或 Prompt，极易在检索召回时造成跨部门机密越权泄露。</li>
+            </ul>
+          </article>
         </div>
-        <div class="question-workbench">
-          <div class="question-context reveal" style="--order:1">
-            <div class="wb-progress wb-progress--large"><b>1 明确目标</b><b>2 理解资料</b><b class="is-active">3 澄清规则</b><span>4 整理成果</span></div>
-            <div class="source-findings">
-              <small>资料里已经找到</small>
-              <p><strong>订单状态：</strong>paid、refunded、pending</p>
-              <p><strong>连接字段：</strong>orders.customer_id 和 customers.customer_id</p>
-              <p><strong>时间字段：</strong>paid_at，未支付订单为空</p>
+        <div class="handoff-note handoff-note--cyan reveal" style="--order:3">
+          <strong>破局思路：轻量联邦协同，取代数据搬家与盲目切片</strong>
+          <span>源库保持只读自治 · 统一元数据 JSON + SQLite FTS5 BM25 + 关联图谱 + 进程级 Python PEP</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 4: Product Reveal Stage -->
+    <section class="slide slide--stage slide--product-intro" tabindex="-1" aria-hidden="true" data-title="Cantir (ContextOx v2)">
+      <div class="slide__inner">
+        <img class="stage-mark stage-mark--cantir reveal" style="--order:0" src="assets/cantir-mark-white.svg" alt="Cantir Twin-L 双悬臂标志">
+        <p class="slide__kicker reveal" style="--order:1">CANTIR · CONTEXTOX V2</p>
+        <h1 class="reveal" style="--order:2">跨部门企业知识库与<br>联邦协同决策工作台</h1>
+        <p class="stage-answer reveal" style="--order:3">不建重型数据中台，不做盲目向量 RAG。把 AI 原生知识治理、口径对账与零泄漏隔离，直接装进 DeepSeek Harness。</p>
+        <div class="product-promise reveal" style="--order:4">
+          <span>AI 原生同屏协同（Direction B）：原生 DeepSeek Harness 对话 ⇄ 右侧抽屉知识库与图谱，零跳转、零 iframe</span>
+          <span>确定性多模态知识底座：统一元数据 JSON + SQLite FTS5 BM25 + 双向 Obsidian 图谱，零向量数据库</span>
+          <span>进程级零泄漏安全隔离：3 个 OS 隔离 dsh 子进程 + 回环 Python PEP 与 16 个受控 MCP 工具 + 不可变审计存证</span>
+        </div>
+        <p class="slide__disclosure">Cantir Twin-L · 两端各守边界，中轴一契相通</p>
+      </div>
+    </section>
+
+    <!-- Slide 5: Direction B AI-Native Workbench (Real Live Screenshot!) -->
+    <section class="slide" tabindex="-1" aria-hidden="true" data-title="AI 原生同屏工作台">
+      <div class="slide__inner slide__inner--top">
+        <p class="slide__kicker">03 / Direction B · AI 原生工作台实测真图</p>
+        <div class="slide-title-row slide-title-row--compact">
+          <div>
+            <h2>左侧真模型捕获 V6 冲突，右侧同屏亮起 23 节点图谱</h2>
+            <p class="lead">基于原生 <code>cantir-ui</code> Cordis 插件嵌入 <code>dsh --profile web</code>：无外壳套壳、无 iframe、无页面跳转。</p>
+          </div>
+          <span class="data-badge data-badge--cyan">实测截屏 · DeepSeek-V4.1-Flash</span>
+        </div>
+        <div class="cantir-workbench-split">
+          <figure class="live-capture-frame reveal" style="--order:1">
+            <img src="assets/cantir-v2-workbench.png" alt="Cantir v2 Direction B 实测工作台截屏：左侧 DeepSeek-V4.1-Flash 捕获 V6 T+30 与 T+21 口径冲突，右侧同屏展示 23 节点 68 连线关联图谱">
+            <figcaption class="live-capture-caption">
+              <span>青岚轻户外（公开合成）· 同屏实测</span>
+              <code>DeepSeek-V4.1-Flash ⇄ 23 节点 · 68 连线</code>
+            </figcaption>
+          </figure>
+          <div class="capture-callouts">
+            <article class="capture-callout reveal" style="--order:2">
+              <span>01</span>
+              <div>
+                <strong>极简 2 入口侧栏与按权部门工作区</strong>
+                <p>左侧仅保留「知识库」与「组织与权限」两个入口，下方按当前角色权限列出跨部门协同、财务部、电商部专题工作区及左下角常驻身份卡。</p>
+              </div>
+            </article>
+            <article class="capture-callout reveal" style="--order:3">
+              <span>02</span>
+              <div>
+                <strong>真模型精准识别 V6 T+30 vs T+21 冲突</strong>
+                <p>左侧 <code>DeepSeek-V4.1-Flash</code> 调用 BM25 知识库工具，直接标出“不能用统一模型 T+21 评价 V6 客群退货率”，并引用 <code>2026-Q4 (v1.0.0)</code> 治理红线。</p>
+              </div>
+            </article>
+            <article class="capture-callout reveal" style="--order:4">
+              <span>03</span>
+              <div>
+                <strong>右侧原生抽屉 · 全屏 / 分屏零跳转</strong>
+                <p>右侧知识库支持拖拽宽度与全屏/分屏切换；在任意资产或图谱节点点击「问 AI」，立即回落分屏并将精确上下文送入左侧对话。</p>
+              </div>
+            </article>
+            <article class="capture-callout reveal" style="--order:5">
+              <span>04</span>
+              <div>
+                <strong>部门分库与图谱全链路受 PEP 过滤</strong>
+                <p>全部 9 项资产按「跨部门共享库 / 财务部 / 电商部」隔离展示，同一抽屉内切换目录、关联图谱与上下游血缘。</p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 6: Unified Metadata JSON + SQLite FTS5 BM25 + Multimodal KB -->
+    <section class="slide" tabindex="-1" aria-hidden="true" data-title="统一元数据与多模态知识库">
+      <div class="slide__inner slide__inner--top">
+        <p class="slide__kicker">04 / 确定性多模态知识底座 · 零向量库</p>
+        <div class="slide-title-row slide-title-row--compact">
+          <div>
+            <h2>三类资产统一封装元数据 JSON，SQLite FTS5 BM25 精确检索</h2>
+            <p class="lead">将「上线知识库」与「导入与治理池」彻底分离，按部门建库、单活版本受控发布，不依赖任何向量数据库。</p>
+          </div>
+          <span class="data-badge">SQLite FTS5 BM25 · Zero Vector DB</span>
+        </div>
+        <div class="kb-zone-bar reveal" style="--order:1">
+          <div class="kb-zone-flow">
+            <span class="kb-zone-pill">上线知识库 · Online KB（单活版本）</span>
+            <span>⇄</span>
+            <span class="kb-zone-pill kb-zone-pill--muted">导入与治理池 · Import &amp; Governance Pool</span>
+          </div>
+          <div class="kb-dept-pills" aria-label="部门知识库范围">
+            <span>跨部门共享库 Shared</span>
+            <span>财务部知识库 Finance</span>
+            <span>电商部知识库 E-commerce</span>
+          </div>
+        </div>
+        <div class="cantir-asset-grid">
+          <article class="asset-card reveal" style="--order:2">
+            <small>SHAPE 01 · STRUCTURED MODELS</small>
+            <h3>结构化数据模型与清洗视图</h3>
+            <p>通过只读 <code>SourceAdapter</code> 对接异构库，叠加 8 类确定性物理清洗视图（零写入源库），支持实时 DuckDB 数据预览与字段级血缘。</p>
+            <div class="chip-row">
+              <code>ClickHouse</code><code>PostgreSQL</code><code>DuckDB</code><code>8-Class Cleansing</code>
+            </div>
+          </article>
+          <article class="asset-card reveal" style="--order:3">
+            <small>SHAPE 02 · BUSINESS GLOSSARY</small>
+            <h3>业务词典与口径契约</h3>
+            <p>精确沉淀 V5/V6 VIP 分级门槛、三数收入桥、营销权责补计与脏数据清洗规则；BM25 精准命中 <code>T+21</code> / <code>T+30</code> / <code>V6</code> 等高价值词项。</p>
+            <div class="chip-row">
+              <code>V5 / V6 VIP</code><code>Revenue Bridge</code><code>T+21 / T+30</code><code>Owner Dept</code>
+            </div>
+          </article>
+          <article class="asset-card reveal" style="--order:4">
+            <small>SHAPE 03 · DOCS &amp; MULTIMODAL</small>
+            <h3>文档与多模态治理资产</h3>
+            <p>支持会议纪要、架构图、表格与 PDF 上传，自动标准化提取 Metadata JSON；SVG 强制剥离脚本并拒绝 XXE，纯 React 安全渲染。</p>
+            <div class="chip-row">
+              <code>.md / .txt</code><code>.pdf / .svg</code><code>.png / .webp</code><code>.csv / .xlsx</code>
+            </div>
+          </article>
+        </div>
+        <div class="kb-gov-strip reveal" style="--order:5">
+          <div><strong>单活版本治理（Single-Active）</strong><span>审批发布新版本自动归档旧版，默认仅展示当前生效口径，历史版本折叠可回溯。</span></div>
+          <div><strong>SQLite 单调触发器防篡改</strong><span>数据库层禁止回退、覆写或静默删除生效资产，变更必须经由受控版本流转。</span></div>
+          <div><strong>全量检索写入不可变存证</strong><span>每次 <code>/kb/search</code> 与 MCP 检索均落盘 <code>PolicyAuditReceipt</code>，杜绝黑箱召回。</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 7: Interactive Obsidian Knowledge Graph + Field-Level Lineage -->
+    <section class="slide" tabindex="-1" aria-hidden="true" data-title="双向关联图谱与字段级血缘">
+      <div class="slide__inner slide__inner--top">
+        <p class="slide__kicker">05 / 双向关联图谱与 4 列血缘</p>
+        <div class="slide-title-row slide-title-row--compact">
+          <div>
+            <h2>像 Obsidian 一样漫游上下文，沿 4 列血缘追到物理字段</h2>
+            <p class="lead">物理表、连接键、业务概念、多模态文档与责任部门织成同一张受权限保护的交互图谱。</p>
+          </div>
+          <span class="data-badge data-badge--cyan">23 节点 · 68 连线 · 纯 SVG</span>
+        </div>
+        <div class="cantir-graph-split">
+          <div class="graph-panel reveal" style="--order:1">
+            <div class="graph-panel__head">
+              <strong>交互式双向关联图谱（PEP 过滤）</strong>
+              <span>include_fields=false 默认轻量化</span>
+            </div>
+            <svg class="graph-schematic" viewBox="0 0 560 270" role="img" aria-label="Cantir 双向关联图谱结构示意：部门、业务概念、多模态文档、物理表与受控锁定节点">
+              <!-- Edges -->
+              <g stroke="#334155" stroke-width="1.4" fill="none">
+                <line x1="94" y1="42" x2="98" y2="96"/>
+                <line x1="280" y1="42" x2="98" y2="96"/>
+                <line x1="280" y1="42" x2="280" y2="96" stroke="#22D3EE" stroke-width="1.8"/>
+                <line x1="280" y1="42" x2="462" y2="96"/>
+                <line x1="466" y1="42" x2="280" y2="96" stroke="#22D3EE" stroke-width="1.5"/>
+                <line x1="466" y1="42" x2="462" y2="96"/>
+                <line x1="98" y1="130" x2="100" y2="194" stroke="#38BDF8"/>
+                <line x1="98" y1="130" x2="280" y2="194" stroke="#38BDF8"/>
+                <line x1="280" y1="130" x2="280" y2="194" stroke="#22D3EE" stroke-width="1.8"/>
+                <line x1="462" y1="130" x2="280" y2="96" stroke="#F59E0B" stroke-dasharray="4 3"/>
+                <line x1="466" y1="42" x2="460" y2="194" stroke="#EF4444" stroke-dasharray="4 3"/>
+                <line x1="182" y1="211" x2="198" y2="211" stroke="#22D3EE" stroke-width="2"/>
+              </g>
+              <!-- Departments -->
+              <rect x="34" y="14" width="120" height="28" rx="6" fill="#1E293B" stroke="#475569"/>
+              <text x="94" y="32" fill="#E2E8F0" font-size="11.5" font-weight="600" text-anchor="middle">财务部 Finance</text>
+              <rect x="215" y="14" width="130" height="28" rx="6" fill="#0F2942" stroke="#38BDF8"/>
+              <text x="280" y="32" fill="#BAE6FD" font-size="11.5" font-weight="700" text-anchor="middle">跨部门总控 Shared</text>
+              <rect x="406" y="14" width="120" height="28" rx="6" fill="#1E293B" stroke="#475569"/>
+              <text x="466" y="32" fill="#E2E8F0" font-size="11.5" font-weight="600" text-anchor="middle">电商部 E-com</text>
+              <!-- Concepts & Docs -->
+              <rect x="20" y="96" width="156" height="34" rx="6" fill="#132A3E" stroke="#38BDF8"/>
+              <text x="98" y="117" fill="#E0F2FE" font-size="11.5" font-weight="600" text-anchor="middle">三数收入桥 (T+21)</text>
+              <rect x="202" y="96" width="156" height="34" rx="6" fill="#083344" stroke="#22D3EE" stroke-width="1.8"/>
+              <text x="280" y="117" fill="#ECFEFF" font-size="11.5" font-weight="700" text-anchor="middle">V5/V6 VIP (T+30)</text>
+              <rect x="384" y="96" width="156" height="34" rx="6" fill="#2A1F0D" stroke="#F59E0B"/>
+              <text x="462" y="117" fill="#FEF3C7" font-size="11.5" font-weight="600" text-anchor="middle">Q4 预算纪要 (文档)</text>
+              <!-- Physical Tables & Locked -->
+              <rect x="18" y="194" width="164" height="34" rx="6" fill="#111C2D" stroke="#64748B"/>
+              <text x="100" y="215" fill="#CBD5E1" font-size="11" font-family="monospace" text-anchor="middle">fin_recognized_rev_gl</text>
+              <rect x="198" y="194" width="164" height="34" rx="6" fill="#111C2D" stroke="#22D3EE"/>
+              <text x="280" y="215" fill="#CFFAFE" font-size="11" font-family="monospace" text-anchor="middle">ods_ch_order_events</text>
+              <rect x="378" y="194" width="164" height="34" rx="6" fill="#2A1215" stroke="#EF4444" stroke-dasharray="4 3"/>
+              <text x="460" y="215" fill="#FECACA" font-size="11" font-family="monospace" text-anchor="middle">🔒 ecom_sku_cost (403)</text>
+              <!-- Join key pill -->
+              <rect x="135" y="242" width="290" height="20" rx="10" fill="#0F172A" stroke="#334155"/>
+              <text x="280" y="255" fill="#67E8F9" font-size="10.5" font-family="monospace" text-anchor="middle">Join Keys: order_id · channel_id · sku_key</text>
+            </svg>
+            <div class="graph-chips">
+              <span>拖拽 / 平移 / 缩放</span>
+              <span>双击单节点展开字段 (expand_node_id)</span>
+              <span>1-hop 邻域高亮</span>
+              <span>无权私密表自动锁定 (locked: true)</span>
             </div>
           </div>
-          <div class="question-list">
-            <article class="question-item reveal" style="--order:2"><span>01</span><div><strong>待支付订单要算进去吗？</strong><p>它会决定华东的 199 元是否进入结果。</p></div><b>影响统计范围</b></article>
-            <article class="question-item reveal" style="--order:3"><span>02</span><div><strong>退款订单怎么处理？</strong><p>排除退款和从已支付金额中扣除，会得到不同答案。</p></div><b>影响金额规则</b></article>
-            <article class="question-item reveal" style="--order:4"><span>03</span><div><strong>按哪个时间归属？</strong><p>资料里有支付时间，退款和待支付记录需要另行说明。</p></div><b>影响时间范围</b></article>
+
+          <div class="lineage-panel reveal" style="--order:2">
+            <small>4-COLUMN FIELD-LEVEL LINEAGE</small>
+            <h3>从脏源表到跨部门契约的 4 列血缘</h3>
+            <div class="lineage-steps">
+              <div class="lineage-step">
+                <b>01</b>
+                <div>
+                  <strong>Zone 0 · 只读物理脏源表</strong>
+                  <p><code>ods_ch_order_events_raw</code>、<code>fin_accrued_mktg_raw</code> 等 11 张多源表，永不写入或变更源库。</p>
+                </div>
+              </div>
+              <div class="lineage-step">
+                <b>02</b>
+                <div>
+                  <strong>Zone 1 · 8 类确定性物理清洗视图</strong>
+                  <p>自动执行压测单剔除、版本去重、<code>pay_amt_fen</code> 分转元、北京时间对齐与混合货币文本归一化。</p>
+                </div>
+              </div>
+              <div class="lineage-step">
+                <b>03</b>
+                <div>
+                  <strong>语义模型与指标字段层</strong>
+                  <p>精确映射到 <code>gmv_paid_wan</code>、<code>valid_order_wan</code>、<code>t21_return_wan</code>、<code>fin_net_revenue_wan</code>。</p>
+                </div>
+              </div>
+              <div class="lineage-step">
+                <b>04</b>
+                <div>
+                  <strong>治理文档与双边共识契约</strong>
+                  <p>字段点击即高亮上游源列与下游关联的 V5/V6 词典、Q4 预算纪要及双边审批存证。</p>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="人确认规则">
+    <!-- Slide 8: Zero-Leakage Security Architecture -->
+    <section class="slide" tabindex="-1" aria-hidden="true" data-title="零泄漏安全与进程级隔离">
       <div class="slide__inner slide__inner--top">
-        <p class="slide__kicker">05 / 第三步</p>
-        <div class="slide-title-row slide-title-row--compact">
-          <div><h2>人用大白话做决定</h2><p class="lead">Agent 把回答整理成规则，人先核对，再让它进入下一轮。</p></div>
-          <span class="simulation-badge">讲解模拟 · 人确认以后才采用</span>
-        </div>
-        <div class="answer-review reveal" style="--order:1">
-          <div class="answer-review__intro">
-            <span class="status-pill">等待确认</span>
-            <h3>我把你的回答整理成了 3 条规则</h3>
-            <p>请确认下面的文字准确表达了你的意思。</p>
-            <div class="answer-impact"><small>确认后会更新</small><strong>地区净订单金额</strong><strong>订单与客户关系</strong></div>
-          </div>
-          <div class="answer-review__rules">
-            <label class="rule-answer"><span>纳入哪些订单</span><strong>只统计已支付订单</strong><small>pending 不进入金额</small></label>
-            <label class="rule-answer"><span>退款怎么处理</span><strong>从原订单地区的已支付金额中扣除</strong><small>refunded 作为扣减项</small></label>
-            <label class="rule-answer"><span>按哪个时间</span><strong>按支付时间归属</strong><small>未支付订单没有支付时间</small></label>
-            <div class="review-actions"><button>修改回答</button><button class="is-primary">确认并继续</button></div>
-          </div>
-          <div class="cursor cursor--confirm" aria-hidden="true"></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="候选定义更新">
-      <div class="slide__inner slide__inner--top">
-        <p class="slide__kicker">06 / 回答带来的变化</p>
-        <div class="slide-title-row slide-title-row--compact">
-          <div><h2>回答之后，定义真的变了</h2><p class="lead">数契没有把 390 元冒充计算结果。它先把以后该怎样计算写成可以核对的候选定义。</p></div>
-          <span class="simulation-badge">讲解模拟 · 候选成果</span>
-        </div>
-        <div class="result-workbench reveal" style="--order:1">
-          <div class="result-summary">
-            <small>本轮更新</small>
-            <h3>地区净订单金额</h3>
-            <p>按客户地区汇总已支付金额，再扣除同一地区的退款金额。</p>
-            <div class="result-counts"><span><b>1</b> 个字段候选</span><span><b>1</b> 条关系候选</span><span><b>3</b> 条已确认规则</span></div>
-          </div>
-          <div class="result-detail">
-            <div class="result-line"><span>纳入范围</span><strong>status = paid</strong><em>已确认</em></div>
-            <div class="result-line"><span>退款处理</span><strong>从原订单地区金额中扣除</strong><em>已确认</em></div>
-            <div class="result-line"><span>时间归属</span><strong>paid_at · 北京时间</strong><em>已确认</em></div>
-            <div class="result-line"><span>资料关系</span><strong>orders.customer_id = customers.customer_id</strong><em>有出处</em></div>
-            <div class="evidence-chip">notes.md · 第 7 行：纳入状态、退款和时间需要业务确认</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="可以回看和交接">
-      <div class="slide__inner">
-        <p class="slide__kicker">07 / 留下来的工作记录</p>
-        <h2>留下的不只是一段 AI 回复</h2>
-        <p class="lead">资料、问题、人的回答和候选结果各自保留。换个人接手，也能知道结论从哪里来，还有什么没解决。</p>
-        <div class="readback-chain" aria-label="从资料到候选定义的可回读链路">
-          <div class="readback-step reveal" style="--order:1"><span>01</span><small>本轮资料</small><strong>3 份公开合成文件</strong></div>
-          <div class="readback-step reveal" style="--order:2"><span>02</span><small>为什么追问</small><strong>哪些选择会改变结果</strong></div>
-          <div class="readback-step reveal" style="--order:3"><span>03</span><small>谁做了决定</small><strong>人的回答与确认</strong></div>
-          <div class="readback-step reveal" style="--order:4"><span>04</span><small>这一轮改了什么</small><strong>字段、关系和规则</strong></div>
-          <div class="readback-step reveal" style="--order:5"><span>05</span><small>还不知道什么</small><strong>未知事项继续保留</strong></div>
-        </div>
-        <div class="handoff-note reveal" style="--order:6"><strong>复核时不用重猜</strong><span>出处、回答和变化都能沿着同一条记录往回看</span></div>
-      </div>
-    </section>
-
-    <section class="slide slide--comparison" tabindex="-1" aria-hidden="true" data-title="不同工具解决什么问题">
-      <div class="slide__inner slide__inner--top">
-        <p class="slide__kicker">08 / 适用场景</p>
+        <p class="slide__kicker">06 / 安全底座 · 模型之外的硬隔离</p>
         <div class="slide-title-row slide-title-row--compact">
           <div>
-            <h2>不同工具解决不同阶段的问题</h2>
-            <p class="lead">数契聚焦业务定义还没说清的阶段。它不替代通用 Agent、企业数据平台或问数工具。</p>
+            <h2>安全不靠提示词自觉，靠 OS 进程隔离与 Python PEP 硬拦截</h2>
+            <p class="lead">权威策略执行点（PEP）独立运行在 Python / SQLite / DuckDB 层，从子进程环境到每一次工具调用全部默认拒绝。</p>
           </div>
-          <span class="data-badge">按任务选择</span>
+          <span class="data-badge">Fail-Closed · Zero Leakage</span>
         </div>
-        <div class="tool-fit" aria-label="数契与通用 Agent、企业数据平台和问数工具的适用场景对比">
-          <div class="tool-fit__head"><span>当你想做什么</span><span>更适合的工具</span><span>数契的位置</span></div>
+        <div class="sec-pillars">
+          <article class="sec-pillar reveal" style="--order:1">
+            <small>PILLAR 01 · OS ISOLATION</small>
+            <h3>3 个 OS 隔离 dsh 子进程</h3>
+            <p><code>bu-finance</code>、<code>bu-ecommerce</code> 与 <code>federation-mediator</code> 各自拥有独立 <code>DSH_HOME</code> 与环境变量临时 <code>HMAC-SHA256</code> 能力令牌。</p>
+          </article>
+          <article class="sec-pillar reveal" style="--order:2">
+            <small>PILLAR 02 · LOCKDOWN PATCH</small>
+            <h3>禁用 95 个插件 · 0 遥测上传</h3>
+            <p>声明式 Lockdown 禁用全部 95 个 Web/Shell/FS/编码插件，关闭全部 <strong>5 个遥测插件</strong>（含 <code>session-log-deepseek</code> 与 <code>otel</code>），零本地代码执行风险。</p>
+          </article>
+          <article class="sec-pillar reveal" style="--order:3">
+            <small>PILLAR 03 · LOOPBACK PEP</small>
+            <h3>回环 Python PEP 与 16 个 MCP 工具</h3>
+            <p>仅绑定 <code>127.0.0.1/mcp/{bu_scope}</code>；缺令牌 <code>401</code>、跨部门伪造 <code>403</code>、无 <code>super_admin</code> MCP 旁路，全量写入不可变 SQLite 审计存证。</p>
+          </article>
+        </div>
+        <div class="sec-tiers" aria-label="四级数据访问权限矩阵">
+          <article class="sec-tier sec-tier--private reveal" style="--order:4">
+            <code>PRIVATE_NEVER_CROSS</code>
+            <strong>绝对隔离 · 硬拦截 403</strong>
+            <p>达人底价、供应商成本、高管薪资与员工隐私永不跨部门，不支持临时提权。</p>
+          </article>
+          <article class="sec-tier sec-tier--elevation reveal" style="--order:5">
+            <code>ELEVATION_GATED</code>
+            <strong>审计提权 · 可随时撤销</strong>
+            <p>默认 403 拦截，须显式签发有时效范围的临时授权（<code>403 → 201 → 200 → 撤销 → 403</code>）。</p>
+          </article>
+          <article class="sec-tier sec-tier--aggregate reveal" style="--order:6">
+            <code>BOUNDARY_AGGREGATE</code>
+            <strong>k-匿名聚合（k ≥ 10）</strong>
+            <p>跨部门查询仅放行满足 <code>HAVING COUNT(*) &gt;= 10</code> 的脱敏聚合结果。</p>
+          </article>
+          <article class="sec-tier sec-tier--contract reveal" style="--order:7">
+            <code>SHARED_CONTRACT</code>
+            <strong>双边审批生效契约</strong>
+            <p>经财务与电商双边签收的统一口径、血缘与业务词典，带版本与加密存证。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 9: Honest Differentiation & Boundaries -->
+    <section class="slide slide--comparison" tabindex="-1" aria-hidden="true" data-title="差异定位与诚实边界">
+      <div class="slide__inner slide__inner--top">
+        <p class="slide__kicker">07 / 理性对比与 Demo v2 边界</p>
+        <div class="slide-title-row slide-title-row--compact">
+          <div>
+            <h2>清晰区分同类方案，也诚实写明 Demo v2 当前边界</h2>
+            <p class="lead">不神化模型，不替代既有数仓与 BI；把定位差异与本机验证边界摆在同一页。</p>
+          </div>
+          <span class="data-badge">Honest Scope</span>
+        </div>
+        <div class="tool-fit" aria-label="Cantir v2 与重型中台、向量 RAG、通用编码 Agent 和 BI 工具的对比">
+          <div class="tool-fit__head"><span>对比类别</span><span>核心强项</span><span>Cantir (ContextOx v2) 定位</span></div>
           <article class="tool-fit__row reveal" style="--order:1">
-            <strong>完成代码、研究或制作任务</strong>
-            <span>通用 Agent，如 Codex</span>
-            <p>业务定义明确以后，可以继续交给它执行</p>
+            <strong>重型数据中台</strong>
+            <span>集中式全量数仓与重 ETL</span>
+            <p>只读 <code>SourceAdapter</code> 零搬家、零写源库，以轻量联邦替代漫长中台建设</p>
           </article>
           <article class="tool-fit__row reveal" style="--order:2">
-            <strong>建设目录、血缘、权限和企业上下文</strong>
-            <span>Atlan、DataHub</span>
-            <p>未来可以对接，不重复建设企业数据底座</p>
+            <strong>传统向量 RAG</strong>
+            <span>非结构化长文模糊召回</span>
+            <p>统一元数据 JSON + SQLite FTS5 BM25 + 关联图谱，精准守住 V5/V6 与 T+21/T+30 规则</p>
           </article>
           <article class="tool-fit__row reveal" style="--order:3">
-            <strong>在既有语义模型上直接问数</strong>
-            <span>BI 与问数工具</span>
-            <p>数契处理规则还没有确定的前一步</p>
+            <strong>通用编码 Agent</strong>
+            <span>开放终端、文件与代码生成</span>
+            <p>声明式 Lockdown 禁用 95 个 Shell/FS/编码插件，专注受控跨部门知识与决策治理</p>
           </article>
           <article class="tool-fit__row tool-fit__row--focus reveal" style="--order:4">
-            <strong>一句业务需求有多种理解</strong>
-            <span>数契当前聚焦</span>
-            <p>找出缺口，请人确认，留下可复核的候选定义</p>
+            <strong>BI 与问数工具</strong>
+            <span>既有干净宽表上的可视化看数</span>
+            <p>解决看数之前的口径撕裂、8 类脏数据清洗与双边审批共识，为下游提供权威契约</p>
           </article>
         </div>
-        <div class="comparison-summary reveal" style="--order:5">
-          <p><strong>数契当前注重点</strong>从一组资料和一个具体争议开始，把会改变结果的问题问给人，再把决定、出处和仍未知的内容留在同一份候选定义里。</p>
-          <p><strong>怎么理解“优势”</strong>这是产品选择，不是已经被真实业务验证的绝对优势。后续还要和配置合理的通用 Agent 做同题比较。</p>
-        </div>
-        <p class="comparison-sources">公开产品定位参考（2026-09-13）：<a href="https://openai.com/index/introducing-the-codex-app/" target="_blank" rel="noopener">Codex</a> · <a href="https://atlan.com/context-engineering-studio/" target="_blank" rel="noopener">Atlan</a> · <a href="https://datahub.com/products/context-platform/" target="_blank" rel="noopener">DataHub</a> · <a href="https://learn.microsoft.com/en-us/power-bi/create-reports/copilot-ask-data-question" target="_blank" rel="noopener">Power BI</a></p>
-      </div>
-    </section>
-
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="当前能力与边界">
-      <div class="slide__inner">
-        <p class="slide__kicker">09 / Demo 1.0.0</p>
-        <h2>现在能做什么，也明确不能做什么</h2>
-        <div class="boundary-compare">
-          <section class="boundary-column boundary-column--can reveal" style="--order:1">
-            <small>当前可以体验</small>
-            <ul>
-              <li><strong>和 Agent 连续对话</strong><span>不用先理解复杂运行概念</span></li>
-              <li><strong>明确本轮资料范围</strong><span>只依据你选中的公开或本地资料</span></li>
-              <li><strong>追问并确认关键规则</strong><span>人的决定不会被悄悄代替</span></li>
-              <li><strong>查看候选字段、关系和出处</strong><span>变化和未知事项可以回看</span></li>
-            </ul>
-          </section>
-          <section class="boundary-column boundary-column--not reveal" style="--order:2">
-            <small>当前不能这样理解</small>
-            <ul>
-              <li><strong>候选不等于正式批准</strong><span>关键业务定义仍需要人的审核</span></li>
-              <li><strong>不会写入生产数据库</strong><span>Demo 不执行 SQL 或外部业务写入</span></li>
-              <li><strong>没有云端多人协作</strong><span>当前工作区和状态保存在本机</span></li>
-              <li><strong>客户价值仍需真实案例验证</strong><span>工程检查不代替业务效果</span></li>
-            </ul>
-          </section>
+        <div class="cantir-boundary-grid" aria-label="Demo v2 诚实工程边界">
+          <div class="boundary-chip-card reveal" style="--order:5">
+            <strong>仅限本机 127.0.0.1</strong>
+            <span>单机回环部署，无云端托管、无远程多人协作或自动发布。</span>
+          </div>
+          <div class="boundary-chip-card reveal" style="--order:6">
+            <strong>本地模拟角色</strong>
+            <span><code>local-simulated-bu-actor</code> 用于本机多部门演练，不等于企业级 SSO。</span>
+          </div>
+          <div class="boundary-chip-card reveal" style="--order:7">
+            <strong>公开合成数据集</strong>
+            <span>505,600 行青岚数据为可复现公开合成数据，不含真实企业私密记录，亦不构成真实业务效果证明。</span>
+          </div>
+          <div class="boundary-chip-card reveal" style="--order:8">
+            <strong>验证证据严格分道</strong>
+            <span>自动化测试与浏览器检查 PASS 独立记录，不替代人工验收与真实业务价值验证。</span>
+          </div>
         </div>
       </div>
     </section>
 
-    <section class="slide slide--stage slide--cta" tabindex="-1" aria-hidden="true" data-title="体验数契">
+    <!-- Slide 10: Quickstart & Links -->
+    <section class="slide slide--stage slide--cta" tabindex="-1" aria-hidden="true" data-title="本地启动与源码链接">
       <div class="slide__inner">
-        <img class="stage-mark stage-mark--large reveal" style="--order:0" src="assets/contextox-mark-white.svg" alt="数契标志">
-        <p class="slide__kicker reveal" style="--order:1">数契 ContextOx · Demo 1.0.0</p>
-        <h1 class="reveal" style="--order:2">带一个总对不上的业务口径，<br>和数契一起把它说清楚</h1>
-        <p class="stage-answer reveal" style="--order:3">可以先用公开合成示例体验，也可以带一组脱敏资料试一轮。</p>
-        <div class="stage-actions reveal" style="--order:4">
-          <a class="button button--inverse" href="https://github.com/archerthegoat/contextox-agent/issues" target="_blank" rel="noopener">交流问题或申请体验</a>
-          <a class="button button--ghost" href="https://github.com/archerthegoat" target="_blank" rel="noopener">联系 @archerthegoat</a>
+        <img class="stage-mark stage-mark--cantir stage-mark--cantir-large reveal" style="--order:0" src="assets/cantir-mark-white.svg" alt="Cantir Twin-L 标志">
+        <p class="slide__kicker reveal" style="--order:1">CANTIR (CONTEXTOX V2) · LOCAL QUICKSTART</p>
+        <h1 class="reveal" style="--order:2">三条命令，在本机启动<br>跨部门联邦协同工作台</h1>
+        <div class="stage-code-block reveal" style="--order:3" aria-label="本地启动命令">
+<pre><span class="cmd-prompt">$ </span>uv sync --frozen
+<span class="cmd-prompt">$ </span>uv run cantir doctor
+<span class="cmd-prompt">$ </span>uv run cantir start --host 127.0.0.1 --port 8765</pre>
         </div>
-        <div class="stage-contact reveal" style="--order:5">
-          <a href="downloads/contextox-demo-1.0.0-product-film.mp4" target="_blank">播放 45 秒产品演示</a>
-          <a href="downloads/contextox-demo-1.0.0-presentation.pdf" target="_blank">离线阅读 12 页 PDF</a>
-          <a href="https://github.com/archerthegoat/contextox-agent" target="_blank" rel="noopener">查看公开源码</a>
+        <p class="stage-code-note reveal" style="--order:4">浏览器访问 <code>http://127.0.0.1:8765/</code> 即可零 Key 体验完整知识库、关联图谱与越权演练；附加 <code>--env-file .env</code> 可接入 <code>DeepSeek-V4.1-Flash</code> 真模型协同。</p>
+        <div class="stage-actions reveal" style="--order:5">
+          <a class="button button--inverse" href="https://github.com/archerthegoat/contextox-agent" target="_blank" rel="noopener">查看 GitHub 仓库</a>
+          <a class="button button--ghost" href="https://github.com/archerthegoat/contextox-agent/blob/main/README.md" target="_blank" rel="noopener">阅读 README.md</a>
         </div>
-        <p class="slide__disclosure">公开源码 · 公开合成 Demo · 候选结果由人核对</p>
+        <div class="stage-contact reveal" style="--order:6">
+          <a href="https://github.com/archerthegoat/contextox-agent/blob/main/README.en.md" target="_blank" rel="noopener">English README</a>
+          <a href="https://github.com/archerthegoat/contextox-agent/tree/v1.0.0" target="_blank" rel="noopener">历史 v1.0.0 基线标签</a>
+          <a href="https://github.com/archerthegoat/contextox-agent/issues" target="_blank" rel="noopener">提交 Issue 交流</a>
+        </div>
+        <p class="slide__disclosure">MIT 开源 · 仅绑定 127.0.0.1 · 公开合成数据 · 自动化验证与人类验收分道</p>
       </div>
     </section>
   </main>
 
   <div class="deck-top-actions">
-    <a href="downloads/contextox-demo-1.0.0-product-film.mp4" target="_blank">45 秒演示</a>
+    <a href="https://github.com/archerthegoat/contextox-agent" target="_blank" rel="noopener">GitHub</a>
     <a class="language-link" data-language-switch href="presentation-en.html#1" lang="en" aria-label="切换到英文">English</a>
     <button type="button" data-motion aria-pressed="false">减弱动效</button>
     <button type="button" data-fullscreen>全屏</button>
@@ -315,22 +488,20 @@
   </div>
 
   <nav class="slide-menu" id="slide-menu" data-menu hidden aria-label="页面目录">
-    <button type="button" data-slide-index>01 · 三个答案</button>
-    <button type="button" data-slide-index>02 · 三种算法</button>
-    <button type="button" data-slide-index>03 · 规则没有说清</button>
-    <button type="button" data-slide-index>04 · 数契做什么</button>
-    <button type="button" data-slide-index>05 · 选择资料</button>
-    <button type="button" data-slide-index>06 · Agent 提出问题</button>
-    <button type="button" data-slide-index>07 · 人确认规则</button>
-    <button type="button" data-slide-index>08 · 候选定义更新</button>
-    <button type="button" data-slide-index>09 · 可以回看和交接</button>
-    <button type="button" data-slide-index>10 · 不同工具的分工</button>
-    <button type="button" data-slide-index>11 · 当前能力与边界</button>
-    <button type="button" data-slide-index>12 · 联系与体验</button>
+    <button type="button" data-slide-index>01 · 同一份数据，三个数字</button>
+    <button type="button" data-slide-index>02 · 三数桥、营销口径与 V6 冲突</button>
+    <button type="button" data-slide-index>03 · 重中台与向量 RAG 为何失灵</button>
+    <button type="button" data-slide-index>04 · Cantir (ContextOx v2) 发布</button>
+    <button type="button" data-slide-index>05 · Direction B 同屏实测工作台</button>
+    <button type="button" data-slide-index>06 · 统一元数据、BM25 与多模态库</button>
+    <button type="button" data-slide-index>07 · Obsidian 图谱与字段级血缘</button>
+    <button type="button" data-slide-index>08 · 零泄漏安全与进程级隔离</button>
+    <button type="button" data-slide-index>09 · 差异定位与诚实边界</button>
+    <button type="button" data-slide-index>10 · 本地快速启动与源码链接</button>
   </nav>
 
   <div class="deck-chrome" aria-label="演示控制">
-    <div class="deck-brand"><img src="assets/contextox-mark.svg" alt=""><span>数契 ContextOx</span></div>
+    <div class="deck-brand"><img src="assets/cantir-mark.svg" alt=""><span>Cantir · ContextOx v2</span></div>
     <div class="deck-progress" data-progress aria-live="polite"></div>
     <div class="deck-actions">
       <button class="deck-control" type="button" data-previous aria-label="上一页">←</button>
