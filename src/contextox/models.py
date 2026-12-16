@@ -11,6 +11,12 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from contextox.adapters.base import AccessTier as AdapterAccessTier
+from contextox.analytics_duckdb import (
+    ChannelWaterfallRow,
+    EvidenceRef,
+    V6ExemptionImpact,
+    WaterfallStep,
+)
 from contextox.cleansing import (
     ChannelReconciliationRow,
     CleansingPlanSpec,
@@ -29,6 +35,13 @@ from contextox.cleansing import (
     SemanticConflictItem,
 )
 from contextox.data_seed import SeedManifest, SeedTableManifest
+from contextox.ds_sandbox import (
+    BudgetScenarioResult,
+    DriftGuardEvaluation,
+    DriftMetricName,
+    ScenarioConstraintsCheck,
+    ScenarioId,
+)
 
 # ---------------------------------------------------------------------------
 # Canonical Enumerations & Scope Mappings
@@ -1364,6 +1377,24 @@ class OrgPermissionMatrixRow(BaseModel):
     access_by_bu: OrgPermissionByBu
 
 
+class PendingGrantRequestRecord(BaseModel):
+    """Persisted pending cross-BU elevation grant request (NEVER auto-granted by AI/MCP)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str
+    workspace_id: str
+    table_name: str
+    owner_bu: str
+    requester_bu: BuId
+    access_tier: AccessTier
+    reason_zh: str
+    duration_hours: int = Field(default=24, ge=1, le=720)
+    status: Literal["pending", "approved", "rejected", "expired"] = "pending"
+    audit_receipt_id: str
+    created_at: str
+
+
 class OrgOverviewResponse(BaseModel):
     """Unified organization, departments, personas, grants, and 4-tier matrix payload."""
 
@@ -1375,6 +1406,7 @@ class OrgOverviewResponse(BaseModel):
     personas: list[OrgPersonaRecord]
     grants: list[OrgAccessGrantRecord]
     permission_matrix: list[OrgPermissionMatrixRow]
+    pending_grants: list[PendingGrantRequestRecord] = Field(default_factory=list)
 
 
 class OrgProcessWarmResponse(BaseModel):
@@ -1599,6 +1631,15 @@ class KbAssetCreateRequest(BaseModel):
         return cleaned
 
 
+class KbAssetDetailResponse(BaseModel):
+    """PEP-audited single Knowledge Base asset detail payload with full Markdown & sanitized SVG."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    asset: KbAssetRecord
+    receipt_id: str | None = None
+
+
 class KbCatalogResponse(BaseModel):
     """PEP-filtered unified Enterprise Knowledge Base catalog (models, glossaries, docs, inbox)."""
 
@@ -1709,6 +1750,186 @@ class KbGraphResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Cross-BU Decisions: DA Waterfall, DS Budget Simulation, Dual-BU Sign & Drift
+# ---------------------------------------------------------------------------
+
+DecisionAdjudicationStatus = Literal[
+    "PENDING_DUAL_SIGN",
+    "FIN_SIGNED",
+    "ECOM_SIGNED",
+    "BOUND_CONTRACT",
+    "REOPENED_DRIFT",
+]
+
+
+class DecisionWaterfallPayload(BaseModel):
+    """UI-aligned DA Revenue & Marketing attribution waterfall with per-channel breakdown."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fiscal_month: str = "2026-10"
+    revenue_bridge: list[WaterfallStep] = Field(default_factory=list)
+    marketing_bridge: list[WaterfallStep] = Field(default_factory=list)
+    channels: list[ChannelWaterfallRow] = Field(default_factory=list)
+    ecom_gmv_wan: float
+    ecom_valid_order_wan: float
+    fin_net_recognized_rev_wan: float
+    ecom_direct_ad_spend_wan: float
+    fin_kol_accrual_wan: float
+    fin_accrued_mktg_wan: float
+    ecom_gmv_roi: float
+    fin_net_roi: float
+    roi_illusion_gap: float = 0.0
+    cogs_platform_reverse_wan: float = 0.0
+    pre_mktg_gross_margin_wan: float = 0.0
+    cm2_margin_wan: float
+    v6_t30_exemption_impact: V6ExemptionImpact
+    ranking_inversion_detected: bool = False
+    suppressed_bucket_count: int = Field(default=0, ge=0)
+    all_suppressed: bool = False
+    evidence_ref: EvidenceRef
+
+
+class DecisionScenariosPayload(BaseModel):
+    """UI-aligned DS 4-scenario budget-cut constraint simulation summary."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fiscal_month: str = "2026-10"
+    target_cut_pct: float = Field(gt=0.0, le=1.0)
+    target_cut_wan: float = Field(gt=0.0)
+    protect_channels: list[str] = Field(default_factory=lambda: ["CH4"])
+    protect_vip_tiers: list[str] = Field(default_factory=lambda: ["V5", "V6"])
+    max_single_channel_cut_pct: float = Field(default=0.45, gt=0.0, le=1.0)
+    baseline_spend_wan: float = Field(default=0.0, ge=0.0)
+    baseline_gmv_wan: float = Field(default=0.0, ge=0.0)
+    baseline_net_rev_wan: float = Field(default=0.0, ge=0.0)
+    baseline_cm2_wan: float = 0.0
+    baseline_net_roi: float = 0.0
+    v6_t30_exemption_impact: V6ExemptionImpact | None = None
+    recommended_scenario_id: ScenarioId
+    recommendation_rationale_zh: str
+    items: list[BudgetScenarioResult] = Field(default_factory=list)
+    constraints_checked: dict[str, ScenarioConstraintsCheck] = Field(default_factory=dict)
+    evidence_ref: EvidenceRef
+
+
+class DecisionAdjudicationRecord(BaseModel):
+    """Dual-BU sign-off state for one cross-BU budget/governance action contract."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    adjudication_id: str
+    workspace_id: str
+    title_zh: str
+    status: DecisionAdjudicationStatus = "PENDING_DUAL_SIGN"
+    selected_scenario_id: ScenarioId = "option_a_roi_protect"
+    target_cut_pct: float = Field(default=0.20, gt=0.0, le=1.0)
+    fin_signed: bool = False
+    fin_signed_by: str | None = None
+    fin_signed_at: str | None = None
+    fin_comment_zh: str = ""
+    fin_receipt_id: str | None = None
+    ecom_signed: bool = False
+    ecom_signed_by: str | None = None
+    ecom_signed_at: str | None = None
+    ecom_comment_zh: str = ""
+    ecom_receipt_id: str | None = None
+    contract_id: str | None = None
+    contract_bound_at: str | None = None
+    frozen_budget_wan: float = Field(default=0.0, ge=0.0)
+    drift_reopen_reason_zh: str = ""
+    evidence_view_hash: str = ""
+    updated_at: str
+
+
+class DecisionOverviewResponse(BaseModel):
+    """Single-call payload powering the `🧭 跨部门决策` Same-Screen Sidecar panel."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    workspace_revision: int = Field(ge=1)
+    silver_ready: bool
+    waterfall: DecisionWaterfallPayload | None = None
+    scenarios: DecisionScenariosPayload | None = None
+    drift_guard: DriftGuardEvaluation | None = None
+    adjudications: list[DecisionAdjudicationRecord] = Field(default_factory=list)
+    pending_grants: list[PendingGrantRequestRecord] = Field(default_factory=list)
+
+
+class DecisionSimulateRequest(BaseModel):
+    """Interactive budget-cut constraint simulation request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_cut_pct: float = Field(default=0.20, gt=0.0, le=0.60)
+    fiscal_month: str = Field(default="2026-10", min_length=7, max_length=7)
+    protect_channels: list[str] = Field(default_factory=lambda: ["CH4"], max_length=4)
+    protect_vip_tiers: list[str] = Field(default_factory=lambda: ["V5", "V6"], max_length=6)
+    max_single_channel_cut_pct: float = Field(default=0.45, gt=0.0, le=0.90)
+    k_min: int = Field(default=10, ge=10, le=100_000)
+
+
+class DecisionSimulateResponse(BaseModel):
+    """Live DS simulation + DA waterfall response with immutable audit receipt."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scenarios: DecisionScenariosPayload
+    waterfall: DecisionWaterfallPayload
+    audit_receipt_id: str
+
+
+class DecisionSignRequest(BaseModel):
+    """Independent single-side BU sign-off request (single call NEVER completes both sides)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    adjudication_id: str = Field(min_length=1, max_length=80)
+    scenario_id: ScenarioId | None = None
+    side: OperatingBuId
+    comment_zh: str = Field(default="", max_length=500)
+    actor_bu: BuId | None = None
+    actor_role: str | None = Field(default=None, max_length=80)
+    signer_name: str | None = Field(default=None, max_length=120)
+
+
+class DecisionSignResponse(BaseModel):
+    """Updated Dual-BU adjudication state and immutable PEP audit receipt."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    adjudication: DecisionAdjudicationRecord
+    audit_receipt_id: str
+
+
+class DecisionDriftCheckRequest(BaseModel):
+    """Live next-month drift guard evaluation request (e.g. Double-11 49.5% return shock)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    metric_name: DriftMetricName = "return_rate_pct"
+    baseline_month: str = Field(default="2026-10", min_length=7, max_length=7)
+    observed_month: str = Field(default="2026-11", min_length=7, max_length=7)
+    threshold_pct: float = Field(default=35.0, ge=0.0, le=100.0)
+    observed_override_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    freeze_budget_wan: float = Field(default=60.0, ge=0.0, le=10_000.0)
+    channel_id: str = Field(default="CH1", min_length=2, max_length=8)
+    k_min: int = Field(default=10, ge=10, le=100_000)
+
+
+class DecisionDriftCheckResponse(BaseModel):
+    """Drift guard evaluation result, possibly reopened adjudication, and audit receipt."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    drift_guard: DriftGuardEvaluation
+    adjudication: DecisionAdjudicationRecord | None = None
+    audit_receipt_id: str
+
+
+# ---------------------------------------------------------------------------
 # Compatibility Models for `contextox.local_settings` (Keychain settings)
 # ---------------------------------------------------------------------------
 
@@ -1782,21 +2003,35 @@ __all__ = [
     "DbConnectionStatus",
     "DeMissionRecord",
     "DeMissionRunRequest",
+    "DecisionAdjudicationRecord",
+    "DecisionAdjudicationStatus",
+    "DecisionDriftCheckRequest",
+    "DecisionDriftCheckResponse",
+    "DecisionOverviewResponse",
+    "DecisionScenariosPayload",
+    "DecisionSignRequest",
+    "DecisionSignResponse",
+    "DecisionSimulateRequest",
+    "DecisionSimulateResponse",
+    "DecisionWaterfallPayload",
     "DeepSeekKeyRequest",
     "DeepSeekSettings",
     "DirtyCellHighlight",
     "DoctorCheckItem",
     "DoctorReport",
     "DoctorStatus",
+    "DriftGuardEvaluation",
     "DriftSlicePreview",
     "DryRunDelta",
     "DualBuAdjudicationProposal",
     "DualBuAdjudicationRecord",
     "ErrorResponse",
     "EvidenceAnchorRef",
+    "EvidenceRef",
     "ExecutionMode",
     "HealthResponse",
     "KbAssetCreateRequest",
+    "KbAssetDetailResponse",
     "KbAssetKind",
     "KbAssetLifecycle",
     "KbAssetRecord",
@@ -1874,6 +2109,7 @@ __all__ = [
     "OrgPersonaRole",
     "OrgProcessStatus",
     "OrgProcessWarmResponse",
+    "PendingGrantRequestRecord",
     "PhysicalAnomaly",
     "PhysicalAnomalyReport",
     "PolicyAuditReceipt",

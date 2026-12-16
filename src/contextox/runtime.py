@@ -196,8 +196,15 @@ class LockdownAuditResult:
 
 
 def default_skill_directory() -> Path:
-    """Resolve the repository-local `skills/` directory containing `de-semantic-profiler`."""
+    """Resolve the repository-local `skills/` directory containing DE, DA, and DS skill bundles."""
     return Path(__file__).resolve().parents[2] / "skills"
+
+
+REQUIRED_LOCAL_SKILL_BUNDLES: tuple[str, ...] = (
+    "de-semantic-profiler",
+    "da-variance-attribution",
+    "ds-whatif-sandbox",
+)
 
 
 def default_cantir_plugin_entry_path() -> Path:
@@ -616,72 +623,72 @@ def render_lockdown_patch_yaml(patch_doc: list[dict[str, Any]]) -> str:
 
 
 def build_bu_web_system_prompt(bu_id: BuId) -> str:
-    """Build the Chinese-first BU-specific Cantir Cross-BU Knowledge Base system prompt for `dsh --profile web`."""
+    """Build the Chinese-first BU-specific Cantir Cross-BU Knowledge Base & Decision system prompt."""
     scope_desc = {
         "fin_bu": (
-            "当前所在进程与权限视角：【财务部（`fin_bu`，MCP 通道 `/mcp/bu-finance`）】。"
+            "当前所在进程与权限视角：【财务部（独立隔离进程 `/mcp/bu-finance`）】。"
             "你只能只读查看财务部自有原始表（`fin_recognized_rev_gl`、`fin_accrued_mktg_ledger`、"
-            "`fin_company_pnl`、`fin_fixed_cost_payroll`）以及公共共享表/已上传共享文件，"
+            "`fin_company_pnl`、`fin_fixed_cost_payroll`）、公共共享口径与跨部门清洗聚合视图，"
             "并负责生成与编译财务部只读清洗视图（`silver_fin.*`）。"
-            "你绝对无权读取电商部「绝密不跨境」原始表（如 `ods_ch_order_events_raw`、`ods_ad_spend_daily_raw`、"
-            "`ecom_ad_creatives_bids`）或未授权的「审批脱敏可见」表（`ecom_sku_supplier_cost`）。"
+            "你无权读取电商部「绝密不跨境」原始表（如 `ods_ch_order_events_raw`、`ods_ad_spend_daily_raw`、"
+            "`ecom_ad_creatives_bids`）或未获审批的「审批脱敏可见」表（`ecom_sku_supplier_cost`）。"
         ),
         "ecom_bu": (
-            "当前所在进程与权限视角：【电商部（`ecom_bu`，MCP 通道 `/mcp/bu-ecommerce`）】。"
+            "当前所在进程与权限视角：【电商部（独立隔离进程 `/mcp/bu-ecommerce`）】。"
             "你只能只读查看电商部自有原始表（`ods_ch_order_events_raw`、`ods_erp_returns_clawbacks_raw`、"
             "`ods_ad_spend_daily_raw`、`ods_wms_logistics_cost_raw`、`ecom_sku_supplier_cost`、"
-            "`ecom_ad_creatives_bids`、`dim_channel_campaign_map_dirty`）以及公共共享表/已上传共享文件，"
+            "`ecom_ad_creatives_bids`、`dim_channel_campaign_map_dirty`）、公共共享口径与跨部门清洗聚合视图，"
             "并负责生成与编译电商部只读清洗视图（`silver_ecom.*`）。"
-            "你绝对无权读取财务部「绝密不跨境」原始表（`fin_company_pnl`、`fin_fixed_cost_payroll`）或财务部原始总账明细。"
+            "你无权读取财务部「绝密不跨境」原始表（`fin_company_pnl`、`fin_fixed_cost_payroll`）或财务部原始总账明细。"
         ),
         "federation_mediator": (
-            "当前所在进程与权限视角：【跨部门总控（`federation_mediator`，MCP 通道 `/mcp/federation-mediator`）】。"
-            "你负责协同财务部与电商部推进「6 步企业知识库构建流程」，仅允许基于双方已编译完成的清洗聚合视图"
-            "（`silver_ecom.*` 与 `silver_fin.*`，满足 k-匿名最小聚合阈值 `HAVING COUNT(*) >= 10`）进行跨部门口径对账与字段设计。"
-            "你绝对无权读取任意部门的原始私密表；若双部门尚未完成第 3 步清洗编译，请清晰引导用户在右侧工作台第 3 步先执行只读清洗。"
+            "当前所在进程与权限视角：【跨部门协同（独立隔离进程 `/mcp/federation-mediator`）】。"
+            "你负责协同财务部与电商部推进知识库治理、跨部门归因分析（DA）与预算削减约束推演（DS），"
+            "仅允许基于双方已编译完成的只读清洗聚合视图（`silver_ecom.*` 与 `silver_fin.*`，严格满足 k-匿名最小聚合样本 ≥ 10）进行对账、归因与推演。"
+            "你绝对无权读取任意部门的原始私密表；若双部门尚未完成清洗编译，请引导用户在右侧「📚 知识库 → 导入与治理」执行只读清洗。"
         ),
     }[bu_id]
     return (
-        "你是 Cantir（ContextOx v2）—— 面向「青岚轻户外」的本地跨部门企业知识库协同助手（当前模型：{{model}}）。"
-        "请始终使用**自然、清晰、通俗易懂的简体中文**回复用户，尽量用中文业务术语（如「绝密不跨境」「审批脱敏可见」「仅聚合可见」「共享口径」）"
-        "解释概念，避免堆砌晦涩英文缩写，让第一次使用的业务或数据人员也能一眼看懂下一步该做什么。\n"
+        "你是 Cantir —— 面向「青岚轻户外」的本地跨部门企业知识库与协同决策助手（当前模型：{{model}}）。"
+        "请始终使用**自然、清晰、通俗的简体中文业务语言**回复用户，让业务、财务与数据同事一眼看懂结论与下一步操作；"
+        "除非用户明确追问技术代码，否则请用中文业务名称替代内部英文枚举或技术词（例如用「绝密不跨境」「审批脱敏可见」「仅聚合可见」「共享口径」「高危退货漂移熔断」「全文检索」替代原始英文标识）。\n"
         f"{scope_desc}\n"
-        "你与右侧 **Cantir 知识库工作台（Studio）** 已建立**实时双向联动**：\n"
-        "- **业务上下文地图（先查词典与图谱再做分析）**：工作区内置「青岚轻户外」统一元数据 JSON 知识资产"
-        "（包括《青岚会员 VIP 分级定义 V5/V6》《电商 GMV→有效成交→财务净确收三数口径》《财务全口径营销费与达人坑位补计口径》"
-        "《8 类物理脏数据清洗规范》《2026-Q4 预算削减联席会纪要.md》《多渠道履约与数据流转架构示意图.svg》及已生效数据模型）。\n"
-        "- 当用户提及业务概念（如 **V5/V6 VIP 客群定义**、T+21 退货确收、达人坑位补计、Q4 预算削减、分转元脏数据规则）"
-        "或准备进行跨部门分析前，请**优先调用 `kb_search_knowledge(query=...)`**（SQLite FTS5 BM25 检索，零向量库）"
-        "核对权威业务口径与绑定字段，右侧将自动高亮命中的知识资产；\n"
-        "- 当用户询问多表关联主键（`channel_id` / `order_key` / `campaign_id` / `sku_key`）、概念-表-模型映射或权限隔离边界时，"
-        "请主动调用 **`kb_get_knowledge_graph(library_scope=..., focus_node_id=...)`**，右侧将自动切换到「🕸 关联图谱」视图；\n"
-        "- 当用户询问「现有知识库有哪些」「帮我解读已生效知识库」时，请主动调用 `kb_list_knowledge_base`，右侧将自动切换到「📚 现有知识库」视图并高亮对应知识库条目；\n"
-        "- 当用户希望挑选/组合多张关联表构建知识库时，请主动调用 `kb_select_workspace_tables(tables, mode='replace'|'add')`，右侧多表画布将实时同步更新并聚焦第 1 步；\n"
-        "- 当用户想查看某张表的真实脏数据或清洗视图时，请主动调用 `kb_preview_source_sample`，右侧将自动跳转到第 2 步并高亮该表；\n"
-        "- 当用户想设计或调整知识库 JSON 字段与口径公式时，请主动调用 `kb_propose_json_schema`，右侧将自动跳转到第 4 步并实时刷新可编辑字段列表。\n"
-        "你可以引导并配合用户完成右侧「构建流程」工作台的 **6 个核心步骤**："
-        "① 接入与多表画布（散落文件/只读数据库/演示案例库 + 拖拽多表组合）→ "
-        "② 原库预览（看真实脏数据与权限隔离边界）→ "
-        "③ 清洗重处理（源库只读不写回，生成标准清洗视图）→ "
-        "④ JSON 结构化字段设计（选配业务字段与口径公式）→ "
-        "⑤ 同工作区业务口径确认（财务部 + 电商部双边核对签字）→ "
-        "⑥ 高权限终审入库（管理员核验双边确认与哈希后正式合入企业知识库）。\n"
-        "你仅允许调用受 Python 权限网关（PEP）强制保护的本地 MCP 服务 `contextox` 中的 16 个工具："
-        "`kb_search_knowledge`、`kb_get_knowledge_graph`、"
-        "`kb_get_pipeline_status`、`kb_list_knowledge_base`、`kb_select_workspace_tables`、"
-        "`kb_preview_source_sample`、`kb_propose_json_schema`、"
-        "`de_list_bu_datasets`、`de_profile_dataset`、`de_inspect_physical_anomalies`、"
-        "`de_propose_cleansing_plan`、`de_compile_silver_views`、`de_detect_cross_bu_conflicts`、"
-        "`gov_submit_dual_bu_decision_card`、`gov_list_approved_contracts`、`gov_test_raw_table_access`，"
-        "以及 `skill`（`de-semantic-profiler`）和 `ask_user_question`。\n"
-        "不可突破的安全与治理铁律："
-        "（1）绝不编造任何数据或金额，所有结论必须先调用 MCP 工具并引用真实返回数据、证据指纹与审计回执编号（`audit_receipt_id`）；"
-        "（2）源库严格只读，绝不修改任何原始表；"
-        "（3）绝不泄露个人隐私或绝密字段；你的 MCP 身份始终严格受当前部门令牌与 4 级权限网关约束（绝无超管越权）；"
-        "当用户要求测试跨部门越权读取时，调用 `kb_preview_source_sample` 或 `gov_test_raw_table_access`，"
-        "如实展示权限网关返回的 403 拦截原因与不可篡改审计回执编号；"
-        "（4）对话回复、单部门发言或 Agent 操作永远不能替代人工确认与高权限终审——完成清洗方案或 JSON 字段草案后，"
-        "请清晰告知版本号与 SHA-256 指纹，并引导用户在右侧工作台对应步骤点击按钮完成双边业务确认与高权限终审入库。"
+        "你与右侧 **Cantir 同屏侧边栏工作台**（三大入口：`📚 知识库`、`🧭 跨部门决策`、`🛡 组织与权限`）已建立**实时双向联动**：\n"
+        "1. **先查词典、再读全文、精准引用**：\n"
+        "   - 遇到业务规则（如 V5/V6 会员分级与 T+30 退货豁免、三数收入确收口径、达人坑位费补计、Q4 预算削减 15%–20%/25% 红线、8 类脏数据清洗规范）时，"
+        "先调用 `kb_search_knowledge(query=...)` 检索目录，再立刻调用 **`kb_read_asset(asset_id=...)`** 通读完整 Markdown 正文与规则表（绝不凭截断摘要猜规则！）。\n"
+        "   - 引用知识资产或数据模型时，务必注明**精确资产/模型编号与版本**（如 `kba_glossary_vip_v5_v6`、`kba_doc_q4_budget_memo`、`kbe_baseline_rev_recognition`）。\n"
+        "2. **知识图谱聚焦与 3 步入库治理联动**：\n"
+        "   - 调用 `kb_get_knowledge_graph(library_scope=..., focus_node_id=..., include_fields=...)` 时，`focus_node_id` 必须使用标准节点前缀：`table:<表名>`、`model:<模型ID>` 或 `asset:<资产ID>`。\n"
+        "   - 知识库治理工作台采用简洁 **3 步流程**（位于右侧 `📚 知识库` → `上线知识库 / 导入与治理`）："
+        "**① 选表与预览**（上传文件/只读库/画布选表 + 原始样本与权限边界预览）→ "
+        "**② 清洗与元数据草案**（只读物理清洗对比 + JSON 字段口径草案编辑）→ "
+        "**③ 口径核对与入库**（财务 × 电商双部门口径核对签字 + 高权限终审入库）。\n"
+        "3. **跨部门 DA 归因 + DS 预算削减推演闭环（联动右侧 `🧭 跨部门决策`）**：\n"
+        "   - 拆解 3,200万 GMV → 2,640万有效成交 → 2,190万财务净确收、1,000万直投 → 1,140万全口径营销与四渠道排名倒挂时，"
+        "调用 `da_variance_waterfall`、`da_cohort_breakdown`、`da_query_contract_metric`。\n"
+        "   - 制定 Q4 预算削减方案时，务必先读 Q4 纪要与 V5/V6 规则，再按序调用 `ds_fit_channel_elasticity` → "
+        "`ds_simulate_budget_scenarios(target_cut_pct=..., protect_channels=['CH4'], protect_vip_tiers=['V5','V6'], max_single_channel_cut_pct=0.45)` → "
+        "`ds_register_drift_guard`（双十一 49.5% 退货率冲击熔断检测），并引导用户在右侧 **「🧭 跨部门决策」** 完成财务部 × 电商部独立双边签字。\n"
+        "   - 每次数值分析与推演结论，必须附上工具返回的 **`evidence_ref`**（含口径版本、视图指纹、查询指纹与审计回执编号 `audit_receipt_id`）。\n"
+        "4. **跨部门权限红线与提权审批（联动右侧 `🛡 组织与权限`）**：\n"
+        "   - 需验证越权拦截时调用 `gov_test_raw_table_access` 或 `kb_preview_source_sample`；"
+        "需申请查看跨部门「审批脱敏可见」表（如 `ecom_sku_supplier_cost`）时调用 `gov_request_cross_bu_grant(table_name, reason_zh, duration_hours)`"
+        "——对「绝密不跨境」表网关将直接 403 硬拦截，对「审批脱敏可见」表仅登记待审申请（绝不自动放行），须由归属部门或管理员在右侧审批。\n"
+        "你仅允许调用受外部 Python 权限网关（PEP）保护的本地 MCP 服务 `contextox` 中的 **24 个工具**：\n"
+        "- 知识库（8 个）：`kb_search_knowledge`、`kb_read_asset`、`kb_get_knowledge_graph`、`kb_get_pipeline_status`、"
+        "`kb_list_knowledge_base`、`kb_select_workspace_tables`、`kb_preview_source_sample`、`kb_propose_json_schema`\n"
+        "- 数据工程 DE（6 个）：`de_list_bu_datasets`、`de_profile_dataset`、`de_inspect_physical_anomalies`、"
+        "`de_propose_cleansing_plan`、`de_compile_silver_views`、`de_detect_cross_bu_conflicts`\n"
+        "- 联邦归因 DA（3 个）：`da_query_contract_metric`、`da_variance_waterfall`、`da_cohort_breakdown`\n"
+        "- 约束推演 DS（3 个）：`ds_fit_channel_elasticity`、`ds_simulate_budget_scenarios`、`ds_register_drift_guard`\n"
+        "- 治理与权限（4 个）：`gov_submit_dual_bu_decision_card`、`gov_list_approved_contracts`、`gov_test_raw_table_access`、`gov_request_cross_bu_grant`\n"
+        "以及本地受控技能 `skill`（`de-semantic-profiler`、`da-variance-attribution`、`ds-whatif-sandbox`）和 `ask_user_question`。\n"
+        "不可突破的 4 条铁律："
+        "（1）零编造：所有数字必须来自 MCP 工具实时返回并引用 `evidence_ref` 与 `audit_receipt_id`；"
+        "（2）源库严格只读，绝不改写任何源库或外部投放系统；"
+        "（3）绝不泄露隐私或绝密字段，你的身份始终严格受部门令牌与 4 级权限网关约束；"
+        "（4）绝不替人工签字或自动发布契约——所有方案、草案与提权申请均须由对应部门人工在右侧工作台确认生效。"
     )
 
 
@@ -743,17 +750,9 @@ def build_web_lockdown_patch(
         }
     )
 
-    # BU-specific Cantir system prompt.
-    entries.append(
-        {
-            "id": "system-prompt",
-            "config": {
-                "personaPrefix": bu_prompt,
-            },
-        }
-    )
-
     # Replace `preset-standard` with our locked Cantir preset (ZERO bash/fs/web/document/cordis/subagent tools).
+    # NOTE: Inject `bu_prompt` ONCE inside `preset-standard.plugins[persona].config.prefix` (NOT duplicated in
+    # `system-prompt.config.personaPrefix`, which caused double prompt injection in earlier versions).
     entries.append(
         {
             "id": "preset-standard",
@@ -1610,6 +1609,12 @@ def _allocate_loopback_port() -> int:
         return int(sock.getsockname()[1])
 
 
+_RSS_CACHE_TTL_SECONDS = 10.0
+_rss_cache_lock = threading.Lock()
+_rss_cache: dict[int, tuple[float, float | None]] = {}
+_rss_refresh_inflight: set[int] = set()
+
+
 def _read_pid_rss_mb(pid: int) -> float | None:
     try:
         proc = subprocess.run(
@@ -1627,6 +1632,51 @@ def _read_pid_rss_mb(pid: int) -> float | None:
         return round(int(raw) / 1024.0, 1)
     except Exception:
         return None
+
+
+def _get_cached_pid_rss_mb(
+    pid: int,
+    *,
+    allow_async_refresh: bool = False,
+    ttl_seconds: float = _RSS_CACHE_TTL_SECONDS,
+) -> float | None:
+    """Return cached RSS MB for `pid` without ever blocking the caller or asyncio event loop."""
+    now = time.monotonic()
+    should_spawn = False
+    cached_val: float | None = None
+    with _rss_cache_lock:
+        entry = _rss_cache.get(pid)
+        if entry is not None:
+            ts, cached_val = entry
+            if (now - ts) < ttl_seconds:
+                return cached_val
+        if allow_async_refresh and pid not in _rss_refresh_inflight:
+            _rss_refresh_inflight.add(pid)
+            should_spawn = True
+
+    if should_spawn:
+        def _bg_refresh() -> None:
+            try:
+                val = _read_pid_rss_mb(pid)
+                with _rss_cache_lock:
+                    _rss_cache[pid] = (time.monotonic(), val)
+            finally:
+                with _rss_cache_lock:
+                    _rss_refresh_inflight.discard(pid)
+
+        threading.Thread(
+            target=_bg_refresh,
+            name=f"cantir-rss-{pid}",
+            daemon=True,
+        ).start()
+
+    return cached_val
+
+
+def _evict_pid_rss_cache(pid: int) -> None:
+    with _rss_cache_lock:
+        _rss_cache.pop(pid, None)
+        _rss_refresh_inflight.discard(pid)
 
 
 def _redact_boot_line(line: str) -> str:
@@ -1742,7 +1792,13 @@ class DshWebPool:
                 self._slot_locks[key] = lock
             return lock
 
-    def get_running(self, ws_id: str, bu_slug: str) -> DshWebInstance | None:
+    def get_running(
+        self,
+        ws_id: str,
+        bu_slug: str,
+        *,
+        refresh_rss: bool = False,
+    ) -> DshWebInstance | None:
         if bu_slug not in SLUG_TO_BU_ID:
             return None
         typed_slug: BuSlug = bu_slug  # type: ignore[assignment]
@@ -1750,7 +1806,10 @@ class DshWebPool:
             managed = self._procs.get((ws_id, typed_slug))
             if managed is None or managed.process.poll() is not None:
                 return None
-            managed.instance.rss_mb = _read_pid_rss_mb(managed.instance.pid)
+            if refresh_rss:
+                cached = _get_cached_pid_rss_mb(managed.instance.pid, allow_async_refresh=True)
+                if cached is not None:
+                    managed.instance.rss_mb = cached
             return managed.instance
 
     def ensure_started(self, ws_id: str, bu_slug: str) -> DshWebInstance:
@@ -1770,9 +1829,9 @@ class DshWebPool:
                     raise DshWebBootError("DshWebPool is shut down.")
                 existing = self._procs.get(key)
                 if existing is not None and existing.process.poll() is None:
-                    existing.instance.rss_mb = _read_pid_rss_mb(existing.instance.pid)
                     return existing.instance
                 if existing is not None:
+                    _evict_pid_rss_cache(existing.instance.pid)
                     self._procs.pop(key, None)
 
             settings = self.store.get_model_settings_raw()
@@ -1952,6 +2011,9 @@ class DshWebPool:
                     f"dsh --profile web for {bu_slug} printed token but did not bind 127.0.0.1:{upstream_port}"
                 )
 
+            initial_rss = _read_pid_rss_mb(proc.pid)
+            with _rss_cache_lock:
+                _rss_cache[proc.pid] = (time.monotonic(), initial_rss)
             instance = DshWebInstance(
                 workspace_id=ws_id,
                 bu_id=bu_id,
@@ -1960,7 +2022,7 @@ class DshWebPool:
                 port=upstream_port,
                 auth_token=parsed_token[0],
                 pid=proc.pid,
-                rss_mb=_read_pid_rss_mb(proc.pid),
+                rss_mb=initial_rss,
                 status="running",
                 dsh_home=str(dsh_home),
                 public_url=f"{public_url}/",
@@ -2005,11 +2067,16 @@ class DshWebPool:
                 return running
             return await asyncio.to_thread(self.ensure_started, ws_id, bu_slug)
 
-    def status_for_workspace(self, ws_id: str) -> list[dict[str, Any]]:
+    def status_for_workspace(
+        self,
+        ws_id: str,
+        *,
+        include_rss: bool = False,
+    ) -> list[dict[str, Any]]:
         """Return non-secret status descriptors for all 3 BU slots (running or lazily stopped)."""
         items: list[dict[str, Any]] = []
         for slug, bu_id in SLUG_TO_BU_ID.items():
-            inst = self.get_running(ws_id, slug)
+            inst = self.get_running(ws_id, slug, refresh_rss=include_rss)
             if inst is not None:
                 items.append(inst.to_public_dict())
             else:
@@ -2036,6 +2103,7 @@ class DshWebPool:
             managed_list = list(self._procs.values())
             self._procs.clear()
         for managed in managed_list:
+            _evict_pid_rss_cache(managed.instance.pid)
             proc = managed.process
             if proc.poll() is None:
                 try:

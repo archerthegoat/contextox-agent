@@ -349,6 +349,211 @@ class V2ApiEndToEndTests(unittest.TestCase):
             rc_bad_host = cli_main(["start", "--host", "0.0.0.0", "--data-dir", td])
             self.assertEqual(rc_bad_host, 2)
 
+    def test_03_kb_asset_etag_304_decisions_dual_sign_drift_doctor_cache_and_non_recursive_audit(self) -> None:
+        import time
+
+        with tempfile.TemporaryDirectory(prefix="cantir_dec_e2e_") as td:
+            app = create_app(data_dir=Path(td))
+            with TestClient(app) as client:
+                # 1. Uncompiled workspace returns silver_ready=False & null waterfall/scenarios (never 500!)
+                raw_ws = client.post("/api/workspaces", json={"name": "Uncompiled WS"}).json()
+                raw_ws_id = raw_ws["workspace_id"]
+                unready_ov = client.get(f"/api/workspaces/{raw_ws_id}/decisions/overview")
+                self.assertEqual(unready_ov.status_code, 200)
+                unready_body = unready_ov.json()
+                self.assertFalse(unready_body["silver_ready"])
+                self.assertIsNone(unready_body["waterfall"])
+                self.assertIsNone(unready_body["scenarios"])
+                self.assertEqual(len(unready_body["adjudications"]), 1)
+
+                # 2. Bootstrap auto-compiles baseline Silver tables immediately!
+                # Use a clean temp dir for bootstrap so default workspace is freshly seeded + compiled
+            with tempfile.TemporaryDirectory(prefix="cantir_boot_e2e_") as td2:
+                app2 = create_app(data_dir=Path(td2))
+                with TestClient(app2) as client2:
+                    boot = client2.get("/api/cantir/bootstrap?auto_seed=true")
+                    self.assertEqual(boot.status_code, 200)
+                    b_body = boot.json()
+                    ws_id = b_body["workspace_id"]
+                    self.assertTrue(b_body["seeded"])
+                    self.assertTrue(b_body["silver_ready"])
+
+                    # 3. GET /kb/assets/{asset_id} PEP + full content_md + ?include_content=false
+                    vip_res = client2.get(
+                        f"/api/workspaces/{ws_id}/kb/assets/kba_glossary_vip_v5_v6?actor_bu=federation_mediator"
+                    )
+                    self.assertEqual(vip_res.status_code, 200)
+                    self.assertIn("资深露营家", vip_res.json()["asset"]["content_md"])
+
+                    priv = client2.post(
+                        f"/api/workspaces/{ws_id}/kb/assets",
+                        json={
+                            "title_zh": "财务机密预测",
+                            "asset_kind": "glossary",
+                            "library_scope": "fin_bu",
+                            "summary_zh": "财务私有",
+                            "content_md": "SECRET_REST_403_ONLY",
+                            "access_tier": "PRIVATE_NEVER_CROSS",
+                            "owner_bu": "fin_bu",
+                        },
+                    ).json()
+                    deny_rest = client2.get(
+                        f"/api/workspaces/{ws_id}/kb/assets/{priv['asset_id']}?actor_bu=ecom_bu&actor_role=bu_analyst"
+                    )
+                    self.assertEqual(deny_rest.status_code, 403)
+                    self.assertTrue(deny_rest.json()["detail"]["audit_receipt_id"].startswith("aud_"))
+
+                    cat_lite = client2.get(
+                        f"/api/workspaces/{ws_id}/kb/catalog?actor_bu=federation_mediator&include_content=false"
+                    )
+                    self.assertEqual(cat_lite.status_code, 200)
+                    self.assertIn("etag", cat_lite.headers)
+                    self.assertIn("x-workspace-revision", cat_lite.headers)
+                    self.assertTrue(
+                        all(a["content_md"] == "" for a in cat_lite.json()["glossary_assets"])
+                    )
+
+                    # 4. ETag / 304 Not Modified on catalog, graph, org/overview, decisions/overview
+                    for path in (
+                        f"/api/workspaces/{ws_id}/kb/catalog?actor_bu=fin_bu&actor_role=bu_analyst",
+                        f"/api/workspaces/{ws_id}/kb/graph?actor_bu=fin_bu&actor_role=bu_analyst",
+                        f"/api/workspaces/{ws_id}/org/overview",
+                        f"/api/workspaces/{ws_id}/decisions/overview",
+                    ):
+                        r1 = client2.get(path)
+                        self.assertEqual(r1.status_code, 200, msg=path)
+                        etag = r1.headers.get("etag", "")
+                        self.assertTrue(etag.startswith('W/"rev-'), msg=f"{path} bad ETag: {etag}")
+                        r2 = client2.get(path, headers={"If-None-Match": etag})
+                        self.assertEqual(r2.status_code, 304, msg=f"{path} expected 304")
+
+                    # Different actor scope MUST NOT get 304 from another actor's ETag!
+                    fin_cat = client2.get(
+                        f"/api/workspaces/{ws_id}/kb/catalog?actor_bu=fin_bu&actor_role=bu_analyst"
+                    )
+                    ecom_cat = client2.get(
+                        f"/api/workspaces/{ws_id}/kb/catalog?actor_bu=ecom_bu&actor_role=bu_analyst",
+                        headers={"If-None-Match": fin_cat.headers["etag"]},
+                    )
+                    self.assertEqual(ecom_cat.status_code, 200)
+
+                    # 5. Decision Overview & Simulate exact UI keys
+                    dec_ov = client2.get(f"/api/workspaces/{ws_id}/decisions/overview").json()
+                    self.assertTrue(dec_ov["silver_ready"])
+                    wf = dec_ov["waterfall"]
+                    self.assertAlmostEqual(wf["ecom_gmv_wan"], 3200.0, delta=0.01)
+                    self.assertAlmostEqual(wf["fin_net_recognized_rev_wan"], 2190.0, delta=0.01)
+                    self.assertGreater(len(wf["revenue_bridge"]), 0)
+                    self.assertGreater(len(wf["marketing_bridge"]), 0)
+                    self.assertEqual(len(wf["channels"]), 4)
+                    sc = dec_ov["scenarios"]
+                    self.assertEqual(sc["recommended_scenario_id"], "option_a_roi_protect")
+                    self.assertEqual(len(sc["items"]), 4)
+
+                    sim_res = client2.post(
+                        f"/api/workspaces/{ws_id}/decisions/simulate",
+                        json={
+                            "target_cut_pct": 0.15,
+                            "protect_channels": ["CH4"],
+                            "protect_vip_tiers": ["V5", "V6"],
+                            "max_single_channel_cut_pct": 0.45,
+                        },
+                    )
+                    self.assertEqual(sim_res.status_code, 200)
+                    sim_body = sim_res.json()
+                    self.assertAlmostEqual(sim_body["scenarios"]["target_cut_pct"], 0.15, delta=0.001)
+                    self.assertTrue(sim_body["audit_receipt_id"].startswith("aud_"))
+
+                    # 6. Dual-BU Sign-off enforcement: wrong BU -> 403; super_admin signs 1 side only; both -> BOUND_CONTRACT
+                    wrong_bu = client2.post(
+                        f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=fin_bu&actor_role=bu_analyst",
+                        json={
+                            "adjudication_id": "adj_q4_budget_cut_2026",
+                            "scenario_id": "option_a_roi_protect",
+                            "side": "ecom_bu",
+                            "comment_zh": "越权代签",
+                        },
+                    )
+                    self.assertEqual(wrong_bu.status_code, 403)
+                    self.assertEqual(wrong_bu.json()["code"], "decision_sign_bu_mismatch")
+
+                    # Super admin signs ONLY fin_bu side (never completes both sides!)
+                    sa_fin = client2.post(
+                        f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=federation_mediator&actor_role=super_admin",
+                        json={
+                            "adjudication_id": "adj_q4_budget_cut_2026",
+                            "scenario_id": "option_a_roi_protect",
+                            "side": "fin_bu",
+                            "comment_zh": "超管代签财务侧",
+                        },
+                    )
+                    self.assertEqual(sa_fin.status_code, 200)
+                    adj_fin = sa_fin.json()["adjudication"]
+                    self.assertEqual(adj_fin["status"], "FIN_SIGNED")
+                    self.assertTrue(adj_fin["fin_signed"])
+                    self.assertFalse(adj_fin["ecom_signed"])
+                    self.assertIsNone(adj_fin["contract_id"])
+
+                    # E-commerce signs ecom_bu side -> BOUND_CONTRACT!
+                    ecom_sign = client2.post(
+                        f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=ecom_bu&actor_role=bu_analyst",
+                        json={
+                            "adjudication_id": "adj_q4_budget_cut_2026",
+                            "scenario_id": "option_a_roi_protect",
+                            "side": "ecom_bu",
+                            "comment_zh": "电商侧确认执行方案 A",
+                        },
+                    )
+                    self.assertEqual(ecom_sign.status_code, 200)
+                    adj_bound = ecom_sign.json()["adjudication"]
+                    self.assertEqual(adj_bound["status"], "BOUND_CONTRACT")
+                    self.assertTrue(adj_bound["fin_signed"] and adj_bound["ecom_signed"])
+                    self.assertTrue(str(adj_bound["contract_id"]).startswith("ctr_dec_"))
+
+                    # 7. Drift Check (Nov 49.5% breach) freezes ¥60万 and transitions BOUND_CONTRACT -> REOPENED_DRIFT!
+                    drift_res = client2.post(
+                        f"/api/workspaces/{ws_id}/decisions/drift-check",
+                        json={
+                            "observed_month": "2026-11",
+                            "threshold_pct": 35.0,
+                            "freeze_budget_wan": 60.0,
+                            "channel_id": "CH1",
+                        },
+                    )
+                    self.assertEqual(drift_res.status_code, 200)
+                    drift_body = drift_res.json()
+                    self.assertEqual(drift_body["drift_guard"]["status"], "DRIFT_BREACH_HIGH")
+                    self.assertTrue(drift_body["drift_guard"]["breached"])
+                    self.assertEqual(drift_body["adjudication"]["status"], "REOPENED_DRIFT")
+                    self.assertFalse(drift_body["adjudication"]["fin_signed"])
+                    self.assertFalse(drift_body["adjudication"]["ecom_signed"])
+                    self.assertAlmostEqual(drift_body["adjudication"]["frozen_budget_wan"], 60.0, delta=0.01)
+
+                    # 8. Cached GET /api/doctor (< 50ms warm) & checks all 3 skills
+                    doc1 = client2.get("/api/doctor")
+                    self.assertEqual(doc1.status_code, 200)
+                    t0 = time.perf_counter()
+                    doc2 = client2.get("/api/doctor")
+                    warm_ms = (time.perf_counter() - t0) * 1000
+                    self.assertEqual(doc2.status_code, 200)
+                    self.assertTrue(doc2.json()["ok"])
+                    self.assertLess(warm_ms, 50.0, msg=f"Cached doctor should be <50ms, got {warm_ms:.1f}ms")
+                    skills_chk = next(c for c in doc2.json()["checks"] if c["check_id"] == "local_skills")
+                    self.assertEqual(skills_chk["status"], "PASS")
+                    self.assertIn("da-variance-attribution", skills_chk["detail"])
+                    self.assertIn("ds-whatif-sandbox", skills_chk["detail"])
+
+                    # 9. Non-recursive GET /audit-receipts: 5 calls produce ZERO new receipts or SSE events!
+                    before_audits = client2.get(f"/api/workspaces/{ws_id}/audit-receipts").json()["total_count"]
+                    before_sse = client2.get(f"/api/workspaces/{ws_id}/events?once=true").text
+                    for _ in range(5):
+                        r_aud = client2.get(f"/api/workspaces/{ws_id}/audit-receipts")
+                        self.assertEqual(r_aud.status_code, 200)
+                    after_audits = client2.get(f"/api/workspaces/{ws_id}/audit-receipts").json()["total_count"]
+                    after_sse = client2.get(f"/api/workspaces/{ws_id}/events?once=true").text
+                    self.assertEqual(before_audits, after_audits)
+                    self.assertEqual(before_sse, after_sse)
+
 
 if __name__ == "__main__":
     unittest.main()

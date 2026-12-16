@@ -143,7 +143,7 @@ class DshLockdownAndMcpGatewayTests(unittest.TestCase):
                 self.assertEqual(r_wrong.status_code, 403)
                 self.assertEqual(r_wrong.json()["code"], "bu_scope_mismatch")
 
-                # 5. Valid fin_bu Bearer token calling /mcp/bu-finance -> 200 & exposes all 16 tools
+                # 5. Valid fin_bu Bearer token calling /mcp/bu-finance -> 200 & exposes all 24 tools
                 r_ok = client.post("/mcp/bu-finance", headers=_mcp_headers(fin_token), json=list_req)
                 self.assertEqual(r_ok.status_code, 200)
                 tool_names = {t["name"] for t in r_ok.json()["result"]["tools"]}
@@ -156,15 +156,23 @@ class DshLockdownAndMcpGatewayTests(unittest.TestCase):
                         "de_propose_cleansing_plan",
                         "de_compile_silver_views",
                         "de_detect_cross_bu_conflicts",
+                        "da_query_contract_metric",
+                        "da_variance_waterfall",
+                        "da_cohort_breakdown",
+                        "ds_fit_channel_elasticity",
+                        "ds_simulate_budget_scenarios",
+                        "ds_register_drift_guard",
                         "gov_submit_dual_bu_decision_card",
                         "gov_list_approved_contracts",
                         "gov_test_raw_table_access",
+                        "gov_request_cross_bu_grant",
                         "kb_get_pipeline_status",
                         "kb_list_knowledge_base",
                         "kb_select_workspace_tables",
                         "kb_preview_source_sample",
                         "kb_propose_json_schema",
                         "kb_search_knowledge",
+                        "kb_read_asset",
                         "kb_get_knowledge_graph",
                     },
                 )
@@ -274,6 +282,249 @@ class DshLockdownAndMcpGatewayTests(unittest.TestCase):
                 receipts_resp = client.get(f"/api/workspaces/{ws_id}/audit-receipts")
                 self.assertEqual(receipts_resp.status_code, 200)
                 self.assertGreaterEqual(receipts_resp.json()["denied_count"], 5)
+
+    def test_04_new_da_ds_kb_read_grant_tools_pep_compact_payloads_and_ui_focus(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cantir_mcp_24_") as td:
+            app = create_app(data_dir=Path(td))
+            with TestClient(app) as client:
+                boot = client.get("/api/cantir/bootstrap?auto_seed=true").json()
+                ws_id = boot["workspace_id"]
+                self.assertTrue(boot["seeded"])
+                self.assertTrue(boot["silver_ready"])
+
+                # Create one finance-private KB asset to prove kb_read_asset 403 zero-leakage
+                priv_asset = client.post(
+                    f"/api/workspaces/{ws_id}/kb/assets",
+                    json={
+                        "title_zh": "财务内部底线备忘录",
+                        "asset_kind": "glossary",
+                        "library_scope": "fin_bu",
+                        "summary_zh": "财务绝密资产",
+                        "content_md": "# 财务机密\n仅限财务部查看 SECRET_FIN_ONLY_999。",
+                        "access_tier": "PRIVATE_NEVER_CROSS",
+                        "owner_bu": "fin_bu",
+                    },
+                ).json()
+                priv_id = priv_asset["asset_id"]
+
+                policy = app.state.policy
+                fin_tok = policy.mint_token(workspace_id=ws_id, bu_id="fin_bu")
+                ecom_tok = policy.mint_token(workspace_id=ws_id, bu_id="ecom_bu")
+                med_tok = policy.mint_token(workspace_id=ws_id, bu_id="federation_mediator")
+
+                def call_tool(endpoint: str, token: str, req_id: int, name: str, arguments: dict) -> tuple[str, dict]:
+                    resp = client.post(
+                        endpoint,
+                        headers=_mcp_headers(token),
+                        json={
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "method": "tools/call",
+                            "params": {"name": name, "arguments": arguments},
+                        },
+                    )
+                    self.assertEqual(resp.status_code, 200)
+                    raw_text = resp.json()["result"]["content"][0]["text"]
+                    return raw_text, json.loads(raw_text)
+
+                # 1. kb_read_asset: shared glossary returns FULL Markdown; cross-BU private asset -> 403!
+                raw_vip, vip_body = call_tool(
+                    "/mcp/federation-mediator", med_tok, 10, "kb_read_asset", {"asset_id": "kba_glossary_vip_v5_v6"}
+                )
+                self.assertTrue(vip_body["ok"])
+                self.assertIn("资深露营家", vip_body["content_md"])
+                self.assertIn("41%", vip_body["content_md"])
+                self.assertLess(len(raw_vip), 8192)
+
+                _, deny_asset = call_tool(
+                    "/mcp/bu-ecommerce", ecom_tok, 11, "kb_read_asset", {"asset_id": priv_id}
+                )
+                self.assertFalse(deny_asset["ok"])
+                self.assertTrue(deny_asset["blocked"])
+                self.assertEqual(deny_asset["http_status"], 403)
+                self.assertNotIn("SECRET_FIN_ONLY_999", json.dumps(deny_asset, ensure_ascii=False))
+                self.assertTrue(deny_asset["audit_receipt_id"].startswith("aud_"))
+
+                # 2. DA tools + k_min < 10 fail-closed guard
+                _, k_deny = call_tool(
+                    "/mcp/federation-mediator",
+                    med_tok,
+                    12,
+                    "da_query_contract_metric",
+                    {"metric": "net_roi", "k_min": 5},
+                )
+                self.assertFalse(k_deny["ok"])
+                self.assertTrue(k_deny["blocked"])
+                self.assertEqual(k_deny["reason_code"], "k_anonymity_floor_violation")
+
+                _, metric_body = call_tool(
+                    "/mcp/federation-mediator",
+                    med_tok,
+                    13,
+                    "da_query_contract_metric",
+                    {"metric": "net_roi", "group_by": "channel_id", "fiscal_month": "2026-10"},
+                )
+                self.assertTrue(metric_body["ok"])
+                self.assertEqual(metric_body["evidence_ref"]["audit_receipt_id"], metric_body["audit_receipt_id"])
+                self.assertEqual(len(metric_body["rows"]), 4)
+
+                raw_wf, wf_body = call_tool(
+                    "/mcp/federation-mediator",
+                    med_tok,
+                    14,
+                    "da_variance_waterfall",
+                    {"bridge_type": "all", "fiscal_month": "2026-10"},
+                )
+                self.assertTrue(wf_body["ok"])
+                self.assertAlmostEqual(wf_body["ecom_gmv_wan"], 3200.0, delta=0.01)
+                self.assertAlmostEqual(wf_body["fin_net_recognized_rev_wan"], 2190.0, delta=0.01)
+                self.assertLess(len(raw_wf), 8192)
+
+                _, cohort_body = call_tool(
+                    "/mcp/federation-mediator",
+                    med_tok,
+                    15,
+                    "da_cohort_breakdown",
+                    {"dimension": "vip_tier", "fiscal_month": "2026-10"},
+                )
+                self.assertTrue(cohort_body["ok"])
+                self.assertEqual(len(cohort_body["cohorts"]), 6)
+
+                # 3. DS tools: elasticity, 4-scenario simulation, drift guard
+                _, elas_body = call_tool(
+                    "/mcp/federation-mediator", med_tok, 16, "ds_fit_channel_elasticity", {"fiscal_month": "2026-10"}
+                )
+                self.assertTrue(elas_body["ok"])
+                self.assertEqual(len(elas_body["channels"]), 4)
+
+                raw_sim, sim_body = call_tool(
+                    "/mcp/federation-mediator",
+                    med_tok,
+                    17,
+                    "ds_simulate_budget_scenarios",
+                    {"target_cut_pct": 0.20, "fiscal_month": "2026-10"},
+                )
+                self.assertTrue(sim_body["ok"])
+                self.assertEqual(sim_body["recommended_scenario_id"], "option_a_roi_protect")
+                self.assertEqual(len(sim_body["scenarios"]), 4)
+                self.assertLess(len(raw_sim), 8192)
+
+                _, drift_body = call_tool(
+                    "/mcp/federation-mediator",
+                    med_tok,
+                    18,
+                    "ds_register_drift_guard",
+                    {"observed_month": "2026-11", "threshold_pct": 35.0, "freeze_budget_wan": 60.0},
+                )
+                self.assertTrue(drift_body["ok"])
+                self.assertTrue(drift_body["breached"])
+                self.assertEqual(drift_body["status"], "DRIFT_BREACH_HIGH")
+                self.assertAlmostEqual(drift_body["observed_value"], 49.50, delta=0.05)
+
+                # 4. gov_request_cross_bu_grant: HARD 403 on PRIVATE_NEVER_CROSS; pending (no auto-grant) on ELEVATION_GATED
+                _, grant_priv = call_tool(
+                    "/mcp/bu-finance",
+                    fin_tok,
+                    19,
+                    "gov_request_cross_bu_grant",
+                    {"table_name": "ods_ch_order_events_raw", "reason_zh": "试探申请绝密表"},
+                )
+                self.assertFalse(grant_priv["ok"])
+                self.assertTrue(grant_priv["blocked"])
+                self.assertEqual(grant_priv["http_status"], 403)
+                self.assertEqual(grant_priv["reason_code"], "private_never_cross_cannot_elevate")
+
+                _, grant_elev = call_tool(
+                    "/mcp/bu-finance",
+                    fin_tok,
+                    20,
+                    "gov_request_cross_bu_grant",
+                    {"table_name": "ecom_sku_supplier_cost", "reason_zh": "Q4 成本毛利复核", "duration_hours": 12},
+                )
+                self.assertTrue(grant_elev["ok"])
+                self.assertFalse(grant_elev["auto_granted"])
+                self.assertEqual(grant_elev["status"], "pending")
+
+                # Pending grant visible in BOTH /decisions/overview and /org/overview (NOT auto-granted!)
+                dec_ov = client.get(f"/api/workspaces/{ws_id}/decisions/overview").json()
+                org_ov = client.get(f"/api/workspaces/{ws_id}/org/overview").json()
+                self.assertEqual(len(dec_ov["pending_grants"]), 1)
+                self.assertEqual(dec_ov["pending_grants"][0]["table_name"], "ecom_sku_supplier_cost")
+                self.assertEqual(len(org_ov["pending_grants"]), 1)
+                self.assertEqual(org_ov["grants"], [])
+
+                # 5. Verify compact payloads (< 8192) & ALL 5 kb_ui_focus fixes!
+                raw_pipe, _ = call_tool("/mcp/federation-mediator", med_tok, 21, "kb_get_pipeline_status", {})
+                raw_list, list_body = call_tool("/mcp/federation-mediator", med_tok, 22, "kb_list_knowledge_base", {})
+                raw_graph, _ = call_tool(
+                    "/mcp/federation-mediator",
+                    med_tok,
+                    23,
+                    "kb_get_knowledge_graph",
+                    {"library_scope": "all", "include_fields": True, "focus_node_id": "table:ods_ch_order_events_raw"},
+                )
+                self.assertLess(len(raw_pipe), 8192)
+                self.assertLess(len(raw_list), 8192)
+                self.assertLess(len(raw_graph), 8192)
+                self.assertGreater(len(list_body["entries"]), 0)
+                self.assertGreater(len(list_body["glossaries"]), 0)
+                self.assertGreater(len(list_body["docs"]), 0)
+
+                call_tool(
+                    "/mcp/federation-mediator",
+                    med_tok,
+                    24,
+                    "kb_preview_source_sample",
+                    {"table_name": "ods_ch_order_events_raw", "stage": "silver", "limit": 3},
+                )
+                call_tool(
+                    "/mcp/bu-finance",
+                    fin_tok,
+                    25,
+                    "gov_test_raw_table_access",
+                    {"table_name": "ods_ch_order_events_raw"},
+                )
+                call_tool(
+                    "/mcp/federation-mediator",
+                    med_tok,
+                    26,
+                    "de_detect_cross_bu_conflicts",
+                    {"fiscal_month": "2026-10"},
+                )
+
+                sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true").text
+                focus_by_tool: dict[str, dict] = {}
+                for block in sse_text.split("\n\n"):
+                    if "event: kb_ui_focus" in block:
+                        for line in block.splitlines():
+                            if line.startswith("data: "):
+                                p = json.loads(line[6:])["payload"]
+                                focus_by_tool[p["tool_name"]] = p
+
+                self.assertEqual(focus_by_tool["kb_read_asset"]["view"], "kb")
+                self.assertEqual(focus_by_tool["kb_read_asset"]["asset_id"], "kba_glossary_vip_v5_v6")
+                self.assertEqual(focus_by_tool["kb_read_asset"]["library_scope"], "all")
+                self.assertEqual(focus_by_tool["kb_preview_source_sample"]["stage"], "silver")
+                self.assertTrue(focus_by_tool["kb_get_knowledge_graph"]["include_fields"])
+                self.assertEqual(
+                    focus_by_tool["kb_get_knowledge_graph"]["expand_node_id"],
+                    "table:ods_ch_order_events_raw",
+                )
+                self.assertEqual(focus_by_tool["kb_get_knowledge_graph"]["library_scope"], "all")
+                self.assertEqual(focus_by_tool["gov_test_raw_table_access"]["view"], "security")
+                self.assertEqual(focus_by_tool["de_detect_cross_bu_conflicts"]["view"], "decision")
+                self.assertEqual(focus_by_tool["de_detect_cross_bu_conflicts"]["sub_view"], "waterfall")
+                self.assertEqual(focus_by_tool["da_variance_waterfall"]["view"], "decision")
+                self.assertEqual(focus_by_tool["da_variance_waterfall"]["sub_view"], "waterfall")
+                self.assertEqual(focus_by_tool["ds_simulate_budget_scenarios"]["view"], "decision")
+                self.assertEqual(focus_by_tool["ds_simulate_budget_scenarios"]["sub_view"], "scenarios")
+                self.assertEqual(
+                    focus_by_tool["ds_simulate_budget_scenarios"]["scenario_id"],
+                    "option_a_roi_protect",
+                )
+                self.assertEqual(focus_by_tool["ds_register_drift_guard"]["view"], "decision")
+                self.assertEqual(focus_by_tool["ds_register_drift_guard"]["sub_view"], "drift")
+                self.assertEqual(focus_by_tool["gov_request_cross_bu_grant"]["view"], "security")
 
 
 if __name__ == "__main__":

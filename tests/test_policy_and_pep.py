@@ -12,12 +12,15 @@ import time
 import unittest
 
 from contextox.policy import (
+    DEFAULT_DECISION_ADJUDICATION_ID,
+    DecisionStateStore,
+    PolicyDeniedError,
     PolicyEngine,
     PolicyTokenError,
     enforce_k_anonymity,
     strip_forbidden_columns,
 )
-from contextox.store import GovernanceStore
+from contextox.store import GovernanceStore, StoreConflictError
 
 
 class PolicyAndPepTests(unittest.TestCase):
@@ -238,6 +241,95 @@ class PolicyAndPepTests(unittest.TestCase):
                 con.execute("DELETE FROM policy_audit_receipts")
         finally:
             con.close()
+
+    def test_06_cross_bu_grant_request_pep_and_decision_state_store(self) -> None:
+        # 1. PRIVATE_NEVER_CROSS and unknown tables fail closed 403 + immutable deny receipt!
+        for forbidden_table in ("ods_ch_order_events_raw", "fin_company_pnl", "nonexistent_secret_table"):
+            with self.subTest(table=forbidden_table):
+                with self.assertRaises(PolicyDeniedError) as cm:
+                    self.policy.authorize_cross_bu_grant_request(
+                        workspace_id=self.ws_id,
+                        table_name=forbidden_table,
+                        requester_bu="fin_bu",
+                        actor_role="fin_bu_dsh_web",
+                        reason_zh="跨部门请求",
+                    )
+                self.assertEqual(cm.exception.http_status, 403)
+                self.assertEqual(cm.exception.receipt.decision, "deny")
+                self.assertEqual(cm.exception.receipt.reason_code, "private_never_cross_cannot_elevate")
+
+        # 2. ELEVATION_GATED records pending request (NEVER auto-grants!)
+        outcome, tier, owner, receipt = self.policy.authorize_cross_bu_grant_request(
+            workspace_id=self.ws_id,
+            table_name="ecom_sku_supplier_cost",
+            requester_bu="fin_bu",
+            actor_role="fin_bu_dsh_web",
+            reason_zh="成本核对",
+            duration_hours=24,
+        )
+        self.assertEqual(outcome, "pending_recorded")
+        self.assertEqual(tier, "ELEVATION_GATED")
+        self.assertEqual(owner, "ecom_bu")
+        self.assertEqual(receipt.decision, "allow")
+        self.assertEqual(self.store.list_org_grants(self.ws_id, grantee_bu="fin_bu", active_only=True), [])
+
+        # 3. BOUNDARY_AGGREGATE returns not_needed
+        outcome_agg, tier_agg, _, _ = self.policy.authorize_cross_bu_grant_request(
+            workspace_id=self.ws_id,
+            table_name="ods_erp_returns_clawbacks_raw",
+            requester_bu="fin_bu",
+            actor_role="fin_bu_dsh_web",
+            reason_zh="退货率聚合",
+        )
+        self.assertEqual(outcome_agg, "not_needed")
+        self.assertEqual(tier_agg, "BOUNDARY_AGGREGATE")
+
+        # 4. DecisionStateStore single-side -> dual-side BOUND_CONTRACT -> drift REOPENED_DRIFT
+        dstore = DecisionStateStore(Path(self._tmp.name))
+        rev0, adjs0, _, _, _ = dstore.get_snapshot(self.ws_id)
+        self.assertEqual(rev0, 0)
+        self.assertEqual(adjs0[0].adjudication_id, DEFAULT_DECISION_ADJUDICATION_ID)
+        self.assertEqual(adjs0[0].status, "PENDING_DUAL_SIGN")
+
+        after_fin = dstore.sign_adjudication(
+            self.ws_id,
+            adjudication_id=DEFAULT_DECISION_ADJUDICATION_ID,
+            side="fin_bu",
+            scenario_id="option_a_roi_protect",
+            signer_label="周远",
+            comment_zh="财务确认",
+            receipt_id="aud_fin_1",
+        )
+        self.assertEqual(after_fin.status, "FIN_SIGNED")
+        self.assertTrue(after_fin.fin_signed)
+        self.assertFalse(after_fin.ecom_signed)
+        self.assertIsNone(after_fin.contract_id)
+
+        # Mismatched scenario on opposite side fails closed!
+        with self.assertRaises(StoreConflictError):
+            dstore.sign_adjudication(
+                self.ws_id,
+                adjudication_id=DEFAULT_DECISION_ADJUDICATION_ID,
+                side="ecom_bu",
+                scenario_id="option_c_gmv_floor",
+                signer_label="苏禾",
+                comment_zh="不同方案",
+                receipt_id="aud_ecom_bad",
+            )
+
+        after_both = dstore.sign_adjudication(
+            self.ws_id,
+            adjudication_id=DEFAULT_DECISION_ADJUDICATION_ID,
+            side="ecom_bu",
+            scenario_id="option_a_roi_protect",
+            signer_label="苏禾",
+            comment_zh="电商确认",
+            receipt_id="aud_ecom_1",
+        )
+        self.assertEqual(after_both.status, "BOUND_CONTRACT")
+        self.assertTrue(after_both.fin_signed and after_both.ecom_signed)
+        self.assertIsNotNone(after_both.contract_id)
+        self.assertTrue(str(after_both.contract_id).startswith("ctr_dec_"))
 
 
 if __name__ == "__main__":

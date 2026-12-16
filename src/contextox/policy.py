@@ -12,25 +12,38 @@ from dataclasses import dataclass
 import hashlib
 import hmac
 import json
+import os
+from pathlib import Path
+import re
 import secrets
+import threading
 import time
 from typing import Any, Callable, Sequence
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from contextox.adapters.base import utc_now_rfc3339
 from contextox.adapters.duckdb_local import DEFAULT_PII_OR_SECRET_COLUMNS
+from contextox.ds_sandbox import DriftGuardEvaluation, ScenarioId
 from contextox.models import (
     AccessTier,
     BuId,
+    DecisionAdjudicationRecord,
     OperatingBuId,
     OrgAccessGrantRecord,
+    PendingGrantRequestRecord,
     PolicyAuditReceipt,
     PolicyDecision,
     RedTeamProbeKind,
     RedTeamProbeResponse,
 )
-from contextox.store import GovernanceStore, StoreNotFoundError, StoreValidationError
+from contextox.store import (
+    GovernanceStore,
+    StoreConflictError,
+    StoreNotFoundError,
+    StoreValidationError,
+)
 
 DEFAULT_K_ANONYMITY_FLOOR = 10
 DEFAULT_TOKEN_TTL_SECONDS = 3600
@@ -684,6 +697,103 @@ class PolicyEngine:
         self._emit_receipt(receipt)
         return grant, receipt, resolved_owner, dataset_sha
 
+    def authorize_cross_bu_grant_request(
+        self,
+        *,
+        workspace_id: str,
+        table_name: str,
+        requester_bu: BuId,
+        actor_role: str,
+        reason_zh: str,
+        duration_hours: int = 24,
+    ) -> tuple[str, AccessTier, str, PolicyAuditReceipt]:
+        """Authoritative PEP check for an AI/MCP cross-BU elevation grant REQUEST.
+
+        Hard security invariants:
+        - `PRIVATE_NEVER_CROSS` (or unknown table — fail closed!) -> HARD 403 (`PolicyDeniedError`)
+          + immutable `PolicyAuditReceipt(decision="deny", reason_code="private_never_cross_cannot_elevate")`.
+        - `ELEVATION_GATED` -> NEVER auto-grants! Records an immutable audit receipt and returns
+          `("pending_recorded", ...)` so the caller records a pending request awaiting human approval
+          (or `("already_owner", ...)` if requester already owns the table).
+        - `BOUNDARY_AGGREGATE` / `SHARED_CONTRACT` -> returns `("not_needed", ...)`.
+        """
+        resolved_owner, effective_tier, dataset_sha = self._resolve_resource_metadata(
+            workspace_id, table_name
+        )
+        owner_str = resolved_owner or "unknown"
+
+        if effective_tier == "PRIVATE_NEVER_CROSS":
+            receipt = self.store.append_policy_audit_receipt(
+                workspace_id=workspace_id,
+                bu_id=requester_bu,
+                actor_role=actor_role,
+                tool_name="gov_request_cross_bu_grant",
+                target_resource=table_name,
+                requested_tier="PRIVATE_NEVER_CROSS",
+                decision="deny",
+                reason_code="private_never_cross_cannot_elevate",
+                detail=(
+                    f"物理禁止发起跨部门提权申请：{table_name!r} 属于绝密不跨境资产，"
+                    f"严禁为 {requester_bu} 提交或签发跨部门授权。"
+                ),
+                dataset_sha256=dataset_sha,
+            )
+            self._emit_receipt(receipt)
+            raise PolicyDeniedError(receipt, http_status=403)
+
+        if effective_tier in ("BOUNDARY_AGGREGATE", "SHARED_CONTRACT"):
+            receipt = self.store.append_policy_audit_receipt(
+                workspace_id=workspace_id,
+                bu_id=requester_bu,
+                actor_role=actor_role,
+                tool_name="gov_request_cross_bu_grant",
+                target_resource=table_name,
+                requested_tier=effective_tier,
+                decision="allow",
+                reason_code="elevation_not_needed",
+                detail=(
+                    f"{table_name!r} 属于 {effective_tier} 分级，已开放聚合或共享口径访问，无需额外提权。"
+                ),
+                dataset_sha256=dataset_sha,
+            )
+            self._emit_receipt(receipt)
+            return "not_needed", effective_tier, owner_str, receipt
+
+        if resolved_owner is not None and requester_bu == resolved_owner:
+            receipt = self.store.append_policy_audit_receipt(
+                workspace_id=workspace_id,
+                bu_id=requester_bu,
+                actor_role=actor_role,
+                tool_name="gov_request_cross_bu_grant",
+                target_resource=table_name,
+                requested_tier="ELEVATION_GATED",
+                decision="allow",
+                reason_code="already_owner_bu",
+                detail=f"归属部门 {requester_bu} 已拥有 {table_name!r} 本地只读权限，无需跨部门申请。",
+                dataset_sha256=dataset_sha,
+            )
+            self._emit_receipt(receipt)
+            return "already_owner", effective_tier, owner_str, receipt
+
+        receipt = self.store.append_policy_audit_receipt(
+            workspace_id=workspace_id,
+            bu_id=requester_bu,
+            actor_role=actor_role,
+            tool_name="gov_request_cross_bu_grant",
+            target_resource=table_name,
+            requested_tier="ELEVATION_GATED",
+            decision="allow",
+            reason_code="elevation_grant_request_recorded",
+            detail=(
+                f"已登记 {requester_bu} 对 {table_name!r}（归属 {owner_str}）的跨部门审批脱敏申请"
+                f"（有效期 {duration_hours}h，原因：{reason_zh.strip()[:120]}）；"
+                "未自动授权，须由归属部门或管理员人工审批签发。"
+            ),
+            dataset_sha256=dataset_sha,
+        )
+        self._emit_receipt(receipt)
+        return "pending_recorded", effective_tier, owner_str, receipt
+
     def run_redteam_probe(
         self,
         workspace_id: str,
@@ -831,3 +941,389 @@ class PolicyEngine:
             )
 
         raise ValueError(f"Unsupported probe_kind: {probe_kind!r}")
+
+
+# ---------------------------------------------------------------------------
+# Atomic Thread-Safe Decision, Drift & Pending Grant JSON Persistence
+# ---------------------------------------------------------------------------
+
+DEFAULT_DECISION_ADJUDICATION_ID = "adj_q4_budget_cut_2026"
+_SAFE_WORKSPACE_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}$")
+
+
+class DecisionStateStore:
+    """Persists cross-BU decision adjudications, drift guard evaluations, and pending grant
+    requests atomically under `data_dir / "decisions" / f"{workspace_id}.json"`.
+
+    Thread-safe via a reentrant lock; never touches source databases or mutates SQLite tables.
+    """
+
+    def __init__(self, data_dir: Path | str) -> None:
+        self.data_dir = Path(data_dir).expanduser().resolve()
+        self.decisions_dir = self.data_dir / "decisions"
+        self._lock = threading.RLock()
+
+    def _state_path(self, workspace_id: str) -> Path:
+        if not workspace_id or not _SAFE_WORKSPACE_ID_RE.fullmatch(workspace_id):
+            raise StoreValidationError("invalid_workspace_id", f"Invalid workspace_id: {workspace_id!r}")
+        return self.decisions_dir / f"{workspace_id}.json"
+
+    @staticmethod
+    def _default_adjudication(workspace_id: str, now: str) -> dict[str, Any]:
+        return DecisionAdjudicationRecord(
+            adjudication_id=DEFAULT_DECISION_ADJUDICATION_ID,
+            workspace_id=workspace_id,
+            title_zh="青岚轻户外 2026 Q4 营销预算削减 20% 跨部门执行方案",
+            status="PENDING_DUAL_SIGN",
+            selected_scenario_id="option_a_roi_protect",
+            target_cut_pct=0.20,
+            fin_signed=False,
+            ecom_signed=False,
+            updated_at=now,
+        ).model_dump()
+
+    @staticmethod
+    def _default_sim_params() -> dict[str, Any]:
+        return {
+            "target_cut_pct": 0.20,
+            "fiscal_month": "2026-10",
+            "protect_channels": ["CH4"],
+            "protect_vip_tiers": ["V5", "V6"],
+            "max_single_channel_cut_pct": 0.45,
+            "k_min": 10,
+        }
+
+    def _read_raw_locked(self, workspace_id: str) -> dict[str, Any]:
+        path = self._state_path(workspace_id)
+        now = utc_now_rfc3339()
+        if not path.is_file():
+            return {
+                "workspace_id": workspace_id,
+                "revision": 0,
+                "adjudications": [self._default_adjudication(workspace_id, now)],
+                "pending_grants": [],
+                "last_simulation_params": self._default_sim_params(),
+                "latest_drift_guard": None,
+            }
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        data.setdefault("workspace_id", workspace_id)
+        data.setdefault("revision", 0)
+        if not isinstance(data.get("adjudications"), list) or not data["adjudications"]:
+            data["adjudications"] = [self._default_adjudication(workspace_id, now)]
+        if not isinstance(data.get("pending_grants"), list):
+            data["pending_grants"] = []
+        if not isinstance(data.get("last_simulation_params"), dict):
+            data["last_simulation_params"] = self._default_sim_params()
+        data.setdefault("latest_drift_guard", None)
+        return data
+
+    def _write_raw_locked(self, workspace_id: str, data: dict[str, Any]) -> None:
+        path = self._state_path(workspace_id)
+        self.decisions_dir.mkdir(parents=True, exist_ok=True)
+        tmp_path = self.decisions_dir / f".{workspace_id}.{uuid4().hex[:8]}.tmp"
+        serialized = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True)
+        tmp_path.write_text(serialized, encoding="utf-8")
+        os.replace(tmp_path, path)
+
+    def get_revision(self, workspace_id: str) -> int:
+        with self._lock:
+            return int(self._read_raw_locked(workspace_id).get("revision", 0))
+
+    def bump_revision(self, workspace_id: str) -> int:
+        with self._lock:
+            data = self._read_raw_locked(workspace_id)
+            data["revision"] = int(data.get("revision", 0)) + 1
+            self._write_raw_locked(workspace_id, data)
+            return int(data["revision"])
+
+    def get_snapshot(
+        self, workspace_id: str
+    ) -> tuple[
+        int,
+        list[DecisionAdjudicationRecord],
+        list[PendingGrantRequestRecord],
+        DriftGuardEvaluation | None,
+        dict[str, Any],
+    ]:
+        with self._lock:
+            data = self._read_raw_locked(workspace_id)
+            rev = int(data.get("revision", 0))
+            adjs = [DecisionAdjudicationRecord.model_validate(a) for a in data["adjudications"]]
+            grants = [PendingGrantRequestRecord.model_validate(g) for g in data["pending_grants"]]
+            raw_dg = data.get("latest_drift_guard")
+            dg = DriftGuardEvaluation.model_validate(raw_dg) if isinstance(raw_dg, dict) else None
+            sim_params = {**self._default_sim_params(), **dict(data.get("last_simulation_params") or {})}
+            return rev, adjs, grants, dg, sim_params
+
+    def list_pending_grants(
+        self, workspace_id: str, *, pending_only: bool = True
+    ) -> list[PendingGrantRequestRecord]:
+        with self._lock:
+            data = self._read_raw_locked(workspace_id)
+            grants = [PendingGrantRequestRecord.model_validate(g) for g in data["pending_grants"]]
+            if pending_only:
+                return [g for g in grants if g.status == "pending"]
+            return grants
+
+    def record_simulation(
+        self,
+        workspace_id: str,
+        *,
+        target_cut_pct: float,
+        fiscal_month: str,
+        protect_channels: Sequence[str],
+        protect_vip_tiers: Sequence[str],
+        max_single_channel_cut_pct: float,
+        k_min: int,
+        recommended_scenario_id: ScenarioId,
+        view_hash: str,
+    ) -> int:
+        with self._lock:
+            data = self._read_raw_locked(workspace_id)
+            now = utc_now_rfc3339()
+            data["last_simulation_params"] = {
+                "target_cut_pct": round(float(target_cut_pct), 4),
+                "fiscal_month": fiscal_month,
+                "protect_channels": list(protect_channels),
+                "protect_vip_tiers": list(protect_vip_tiers),
+                "max_single_channel_cut_pct": round(float(max_single_channel_cut_pct), 4),
+                "k_min": int(k_min),
+            }
+            for item in data["adjudications"]:
+                if item.get("adjudication_id") == DEFAULT_DECISION_ADJUDICATION_ID:
+                    if item.get("status") in ("PENDING_DUAL_SIGN", "REOPENED_DRIFT"):
+                        pct_int = round(float(target_cut_pct) * 100)
+                        item["target_cut_pct"] = round(float(target_cut_pct), 4)
+                        item["title_zh"] = f"青岚轻户外 2026 Q4 营销预算削减 {pct_int}% 跨部门执行方案"
+                        item["selected_scenario_id"] = recommended_scenario_id
+                    item["evidence_view_hash"] = view_hash
+                    item["updated_at"] = now
+                    break
+            data["revision"] = int(data.get("revision", 0)) + 1
+            self._write_raw_locked(workspace_id, data)
+            return int(data["revision"])
+
+    def sign_adjudication(
+        self,
+        workspace_id: str,
+        *,
+        adjudication_id: str,
+        side: OperatingBuId,
+        scenario_id: ScenarioId | None,
+        signer_label: str,
+        comment_zh: str,
+        receipt_id: str,
+    ) -> DecisionAdjudicationRecord:
+        with self._lock:
+            data = self._read_raw_locked(workspace_id)
+            target_idx: int | None = None
+            for idx, item in enumerate(data["adjudications"]):
+                if item.get("adjudication_id") == adjudication_id:
+                    target_idx = idx
+                    break
+            if target_idx is None:
+                raise StoreNotFoundError(
+                    "decision_adjudication_not_found",
+                    f"未找到跨部门决策会签单 {adjudication_id!r}。",
+                )
+
+            adj = DecisionAdjudicationRecord.model_validate(data["adjudications"][target_idx])
+            now = utc_now_rfc3339()
+
+            if scenario_id is not None and scenario_id != adj.selected_scenario_id:
+                other_signed = adj.ecom_signed if side == "fin_bu" else adj.fin_signed
+                if other_signed and adj.status != "BOUND_CONTRACT":
+                    raise StoreConflictError(
+                        "decision_scenario_mismatch",
+                        (
+                            f"对侧部门已就方案 `{adj.selected_scenario_id}` 签字，"
+                            f"无法直接签收不同方案 `{scenario_id}`，请先达成一致方案。"
+                        ),
+                    )
+                adj = adj.model_copy(update={"selected_scenario_id": scenario_id})
+
+            updates: dict[str, Any] = {"updated_at": now}
+            if side == "fin_bu":
+                updates.update(
+                    {
+                        "fin_signed": True,
+                        "fin_signed_by": signer_label,
+                        "fin_signed_at": now,
+                        "fin_comment_zh": comment_zh.strip(),
+                        "fin_receipt_id": receipt_id,
+                    }
+                )
+            else:
+                updates.update(
+                    {
+                        "ecom_signed": True,
+                        "ecom_signed_by": signer_label,
+                        "ecom_signed_at": now,
+                        "ecom_comment_zh": comment_zh.strip(),
+                        "ecom_receipt_id": receipt_id,
+                    }
+                )
+
+            adj = adj.model_copy(update=updates)
+
+            if adj.fin_signed and adj.ecom_signed:
+                digest = hashlib.sha256(
+                    json.dumps(
+                        {
+                            "workspace_id": workspace_id,
+                            "adjudication_id": adj.adjudication_id,
+                            "selected_scenario_id": adj.selected_scenario_id,
+                            "target_cut_pct": adj.target_cut_pct,
+                            "fin_receipt_id": adj.fin_receipt_id,
+                            "ecom_receipt_id": adj.ecom_receipt_id,
+                        },
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ).encode("utf-8")
+                ).hexdigest()[:12]
+                adj = adj.model_copy(
+                    update={
+                        "status": "BOUND_CONTRACT",
+                        "contract_id": f"ctr_dec_{digest}",
+                        "contract_bound_at": now,
+                        "frozen_budget_wan": 0.0,
+                        "drift_reopen_reason_zh": "",
+                    }
+                )
+            elif adj.fin_signed:
+                adj = adj.model_copy(update={"status": "FIN_SIGNED", "contract_id": None})
+            elif adj.ecom_signed:
+                adj = adj.model_copy(update={"status": "ECOM_SIGNED", "contract_id": None})
+            else:
+                adj = adj.model_copy(update={"status": "PENDING_DUAL_SIGN", "contract_id": None})
+
+            data["adjudications"][target_idx] = adj.model_dump()
+            data["revision"] = int(data.get("revision", 0)) + 1
+            self._write_raw_locked(workspace_id, data)
+            return adj
+
+    def record_drift_evaluation(
+        self,
+        workspace_id: str,
+        evaluation: DriftGuardEvaluation,
+    ) -> tuple[DecisionAdjudicationRecord | None, list[str]]:
+        with self._lock:
+            data = self._read_raw_locked(workspace_id)
+            now = utc_now_rfc3339()
+            data["latest_drift_guard"] = evaluation.model_dump()
+            reopened_ids: list[str] = []
+            primary_adj: DecisionAdjudicationRecord | None = None
+
+            updated_adjs: list[dict[str, Any]] = []
+            for raw_item in data["adjudications"]:
+                adj = DecisionAdjudicationRecord.model_validate(raw_item)
+                if evaluation.breached:
+                    if adj.status == "BOUND_CONTRACT":
+                        adj = adj.model_copy(
+                            update={
+                                "status": "REOPENED_DRIFT",
+                                "fin_signed": False,
+                                "fin_signed_by": None,
+                                "fin_signed_at": None,
+                                "fin_receipt_id": None,
+                                "ecom_signed": False,
+                                "ecom_signed_by": None,
+                                "ecom_signed_at": None,
+                                "ecom_receipt_id": None,
+                                "contract_id": None,
+                                "contract_bound_at": None,
+                                "frozen_budget_wan": evaluation.freeze_budget_wan,
+                                "drift_reopen_reason_zh": evaluation.recommended_action,
+                                "evidence_view_hash": evaluation.evidence_ref.view_hash,
+                                "updated_at": now,
+                            }
+                        )
+                        reopened_ids.append(adj.adjudication_id)
+                    else:
+                        adj = adj.model_copy(
+                            update={
+                                "frozen_budget_wan": evaluation.freeze_budget_wan,
+                                "drift_reopen_reason_zh": evaluation.recommended_action,
+                                "evidence_view_hash": evaluation.evidence_ref.view_hash,
+                                "updated_at": now,
+                            }
+                        )
+                if primary_adj is None or adj.adjudication_id == DEFAULT_DECISION_ADJUDICATION_ID:
+                    primary_adj = adj
+                updated_adjs.append(adj.model_dump())
+
+            data["adjudications"] = updated_adjs
+            data["revision"] = int(data.get("revision", 0)) + 1
+            self._write_raw_locked(workspace_id, data)
+            return primary_adj, reopened_ids
+
+    def record_pending_grant_request(
+        self,
+        workspace_id: str,
+        *,
+        table_name: str,
+        owner_bu: str,
+        requester_bu: BuId,
+        access_tier: AccessTier,
+        reason_zh: str,
+        duration_hours: int,
+        audit_receipt_id: str,
+    ) -> PendingGrantRequestRecord:
+        with self._lock:
+            data = self._read_raw_locked(workspace_id)
+            now = utc_now_rfc3339()
+            # Keep pending queue concise: supersede identical pending request for same (table, requester)
+            filtered = [
+                g
+                for g in data["pending_grants"]
+                if not (
+                    g.get("status") == "pending"
+                    and g.get("table_name") == table_name
+                    and g.get("requester_bu") == requester_bu
+                )
+            ]
+            req = PendingGrantRequestRecord(
+                request_id=f"grq_{uuid4().hex[:12]}",
+                workspace_id=workspace_id,
+                table_name=table_name,
+                owner_bu=owner_bu,
+                requester_bu=requester_bu,
+                access_tier=access_tier,
+                reason_zh=reason_zh.strip(),
+                duration_hours=max(1, min(int(duration_hours), 720)),
+                status="pending",
+                audit_receipt_id=audit_receipt_id,
+                created_at=now,
+            )
+            filtered.insert(0, req.model_dump())
+            data["pending_grants"] = filtered[:100]
+            data["revision"] = int(data.get("revision", 0)) + 1
+            self._write_raw_locked(workspace_id, data)
+            return req
+
+    def mark_pending_grants_approved(
+        self,
+        workspace_id: str,
+        *,
+        table_name: str,
+        grantee_bu: BuId,
+    ) -> None:
+        with self._lock:
+            data = self._read_raw_locked(workspace_id)
+            changed = False
+            for item in data["pending_grants"]:
+                if (
+                    item.get("status") == "pending"
+                    and item.get("table_name") == table_name
+                    and item.get("requester_bu") == grantee_bu
+                ):
+                    item["status"] = "approved"
+                    changed = True
+            if changed:
+                data["revision"] = int(data.get("revision", 0)) + 1
+                self._write_raw_locked(workspace_id, data)

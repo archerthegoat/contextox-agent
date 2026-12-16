@@ -116,6 +116,9 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
             self.assertIn("watch: false", yaml_text)
             self.assertIn("process.env.CONTEXTOX_MCP_URL", yaml_text)
             self.assertIn("process.env.CONTEXTOX_MCP_TOKEN", yaml_text)
+            # Confirm bu_prompt is injected ONCE (no double injection in system-prompt + persona!)
+            self.assertNotIn("system-prompt", by_id)
+            self.assertEqual(yaml_text.count("你是 Cantir —— 面向"), 1)
 
         # Conditional plugin insert when `index.js` exists
         with tempfile.TemporaryDirectory(prefix="cantir_plug_test_") as td:
@@ -242,6 +245,13 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                     self.assertIsNotNone(fed_inst)
                     assert fed_inst is not None
                     self.assertEqual(fed_inst.boot_warnings, [], msg=f"Unexpected boot warnings: {fed_inst.boot_warnings}")
+
+                    # Verify hot-path get_running() NEVER calls synchronous /bin/ps (_read_pid_rss_mb)!
+                    from unittest.mock import patch as mock_patch
+
+                    with mock_patch("contextox.runtime._read_pid_rss_mb", side_effect=AssertionError("sync ps forbidden")):
+                        self.assertIsNotNone(stack.dsh_web_pool.get_running(ws_id, "federation"))
+                        self.assertIsNotNone(await stack.dsh_web_pool.aensure_started(ws_id, "federation"))
 
                     # 5. Follow /bu/federation/?token=... -> 303 ./ + per-BU scoped Set-Cookie Path=/bu/federation/
                     status, hdrs, set_cookies, _ = await asyncio.to_thread(_http_call, f"{base_url}{auth_loc}")
@@ -376,7 +386,7 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                     self.assertEqual(status, 401)
                     self.assertEqual(json.loads(mcp_unauth.decode("utf-8"))["code"], "missing_bearer_token")
 
-                    # 12. POST /mcp/bu-finance WITH valid Finance HMAC Bearer token -> HTTP 200 (16 tools)
+                    # 12. POST /mcp/bu-finance WITH valid Finance HMAC Bearer token -> HTTP 200 (24 tools)
                     fin_token = stack.app.state.policy.mint_token(workspace_id=ws_id, bu_id="fin_bu")
                     status, _, _, mcp_ok = await asyncio.to_thread(
                         _http_call,
@@ -391,7 +401,7 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                     )
                     self.assertEqual(status, 200)
                     tools = {t["name"] for t in json.loads(mcp_ok.decode("utf-8"))["result"]["tools"]}
-                    self.assertEqual(len(tools), 16)
+                    self.assertEqual(len(tools), 24)
                     self.assertIn("de_detect_cross_bu_conflicts", tools)
                     self.assertIn("kb_get_pipeline_status", tools)
                     self.assertIn("kb_preview_source_sample", tools)
@@ -399,7 +409,15 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                     self.assertIn("kb_list_knowledge_base", tools)
                     self.assertIn("kb_select_workspace_tables", tools)
                     self.assertIn("kb_search_knowledge", tools)
+                    self.assertIn("kb_read_asset", tools)
                     self.assertIn("kb_get_knowledge_graph", tools)
+                    self.assertIn("da_query_contract_metric", tools)
+                    self.assertIn("da_variance_waterfall", tools)
+                    self.assertIn("da_cohort_breakdown", tools)
+                    self.assertIn("ds_fit_channel_elasticity", tools)
+                    self.assertIn("ds_simulate_budget_scenarios", tools)
+                    self.assertIn("ds_register_drift_guard", tools)
+                    self.assertIn("gov_request_cross_bu_grant", tools)
 
                     # 13. SSE stream through front-door proxy (`?once=true`) returns 200 text/event-stream
                     status, hdrs, _, sse_raw = await asyncio.to_thread(

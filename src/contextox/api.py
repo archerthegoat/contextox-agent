@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import base64
 from contextlib import asynccontextmanager
+import hashlib
+import json
 from pathlib import Path
 import socket
 import sys
@@ -13,12 +15,17 @@ from typing import Any, AsyncIterator, Literal
 from uuid import uuid4
 
 import duckdb
-from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from contextox import __version__
 from contextox.adapters.base import AdapterSecurityError, utc_now_rfc3339
+from contextox.analytics_duckdb import (
+    AnalyticsError,
+    VarianceWaterfallResult,
+    da_variance_waterfall,
+)
 from contextox.cleansing import (
     compile_silver_views,
     detect_cross_bu_de_conflicts,
@@ -32,6 +39,11 @@ from contextox.credentials import (
     provider_key_safe,
 )
 from contextox.data_seed import seed_finance_ecom_v2
+from contextox.ds_sandbox import (
+    BudgetSimulationReport,
+    ds_register_drift_guard,
+    ds_simulate_budget_scenarios,
+)
 from contextox.local_install import data_directory, static_directory
 from contextox.local_settings import install_settings_routes
 from contextox.mcp_gateway import McpGateway, execute_pep_guarded_preview
@@ -55,11 +67,22 @@ from contextox.models import (
     DbConnectionStatus,
     DeMissionRecord,
     DeMissionRunRequest,
+    DecisionAdjudicationRecord,
+    DecisionDriftCheckRequest,
+    DecisionDriftCheckResponse,
+    DecisionOverviewResponse,
+    DecisionScenariosPayload,
+    DecisionSignRequest,
+    DecisionSignResponse,
+    DecisionSimulateRequest,
+    DecisionSimulateResponse,
+    DecisionWaterfallPayload,
     DoctorCheckItem,
     DoctorReport,
     ErrorResponse,
     HealthResponse,
     KbAssetCreateRequest,
+    KbAssetDetailResponse,
     KbAssetRecord,
     KbBusinessConfirmRequest,
     KbBusinessConfirmResponse,
@@ -112,7 +135,12 @@ from contextox.models import (
     WorkspaceCreateRequest,
     WorkspaceListResponse,
 )
-from contextox.policy import PolicyDeniedError, PolicyEngine, PolicyTokenError
+from contextox.policy import (
+    DecisionStateStore,
+    PolicyDeniedError,
+    PolicyEngine,
+    PolicyTokenError,
+)
 from contextox.runtime import (
     DEFAULT_WEB_MODEL,
     DEFAULT_WEB_REASONING_EFFORT,
@@ -120,9 +148,14 @@ from contextox.runtime import (
     DshWebBootError,
     DshWebPool,
     EventBroker,
+    REQUIRED_LOCAL_SKILL_BUNDLES,
     SLUG_TO_BU_ID,
     WEB_LOCKDOWN_DISABLED_PLUGINS,
+    build_lockdown_patch,
+    build_web_lockdown_patch,
     default_skill_directory,
+    render_lockdown_patch_yaml,
+    resolve_dsh_launch_args,
     verify_dsh_lockdown_with_binary,
     verify_dsh_web_lockdown_with_binary,
 )
@@ -131,6 +164,7 @@ from contextox.store import (
     MAX_UPLOAD_BYTES,
     StoreConflictError,
     StoreNotFoundError,
+    StorePermissionError,
     StoreValidationError,
 )
 
@@ -180,6 +214,7 @@ class CantirBootstrapResponse(BaseModel):
     enterprise_name: str
     actor_mode: Literal["local-simulated-bu-actor"] = "local-simulated-bu-actor"
     seeded: bool
+    silver_ready: bool = False
     total_rows: int
     table_count: int
     bu_instances: list[DshWebInstanceStatus]
@@ -208,13 +243,134 @@ def _safe_provider_key() -> str | None:
     return provider_key_safe()
 
 
+_doctor_cache_lock = threading.Lock()
+_doctor_binary_cache: dict[tuple[str, int, str, str], tuple[bool, str, bool, str]] = {}
+_doctor_duckdb_version_cache: str | None = None
+
+
+def _compute_skills_digest(skills_dir: Path) -> str:
+    h = hashlib.sha256()
+    if skills_dir.is_dir():
+        for md in sorted(skills_dir.glob("*/SKILL.md")):
+            try:
+                st = md.stat()
+                h.update(f"{md.relative_to(skills_dir)}:{st.st_mtime_ns}:{st.st_size}\n".encode("utf-8"))
+            except OSError:
+                continue
+    return h.hexdigest()[:16]
+
+
+def _compute_doctor_lockdown_cache_key(resolved_skills: Path) -> tuple[str, int, str, str]:
+    try:
+        launch_args = resolve_dsh_launch_args()
+        bin_path = str(Path(launch_args[0]).resolve())
+        bin_mtime_ns = Path(launch_args[0]).stat().st_mtime_ns
+    except Exception:
+        bin_path = "unavailable"
+        bin_mtime_ns = 0
+    skills_digest = _compute_skills_digest(resolved_skills)
+    sdk_yaml = render_lockdown_patch_yaml(
+        build_lockdown_patch("fin_bu", resolved_skills, "http://127.0.0.1:8765/mcp/bu-finance")
+    )
+    web_yaml = render_lockdown_patch_yaml(
+        build_web_lockdown_patch("federation_mediator", resolved_skills)
+    )
+    patch_hash = hashlib.sha256((sdk_yaml + "\n---\n" + web_yaml).encode("utf-8")).hexdigest()[:16]
+    return (bin_path, bin_mtime_ns, skills_digest, patch_hash)
+
+
+def _build_waterfall_payload(wf: VarianceWaterfallResult) -> DecisionWaterfallPayload:
+    return DecisionWaterfallPayload(
+        fiscal_month=wf.fiscal_month,
+        revenue_bridge=wf.revenue_waterfall,
+        marketing_bridge=wf.marketing_waterfall,
+        channels=wf.channel_breakdown,
+        ecom_gmv_wan=wf.ecom_gmv_wan,
+        ecom_valid_order_wan=wf.ecom_valid_order_wan,
+        fin_net_recognized_rev_wan=wf.fin_net_recognized_rev_wan,
+        ecom_direct_ad_spend_wan=wf.ecom_direct_ad_spend_wan,
+        fin_kol_accrual_wan=wf.fin_kol_accrual_wan,
+        fin_accrued_mktg_wan=wf.fin_accrued_mktg_wan,
+        ecom_gmv_roi=wf.ecom_gmv_roi,
+        fin_net_roi=wf.fin_net_roi,
+        roi_illusion_gap=wf.roi_illusion_gap,
+        cogs_platform_reverse_wan=wf.cogs_platform_reverse_wan,
+        pre_mktg_gross_margin_wan=wf.pre_mktg_gross_margin_wan,
+        cm2_margin_wan=wf.cm2_margin_wan,
+        v6_t30_exemption_impact=wf.v6_t30_exemption_impact,
+        ranking_inversion_detected=wf.ranking_inversion_detected,
+        suppressed_bucket_count=wf.suppressed_bucket_count,
+        all_suppressed=wf.all_suppressed,
+        evidence_ref=wf.evidence_ref,
+    )
+
+
+def _build_scenarios_payload(sim: BudgetSimulationReport) -> DecisionScenariosPayload:
+    return DecisionScenariosPayload(
+        fiscal_month=sim.fiscal_month,
+        target_cut_pct=sim.target_cut_pct,
+        target_cut_wan=sim.target_cut_wan,
+        protect_channels=sim.protect_channels,
+        protect_vip_tiers=sim.protect_vip_tiers,
+        max_single_channel_cut_pct=sim.max_single_channel_cut_pct,
+        baseline_spend_wan=sim.baseline_spend_wan,
+        baseline_gmv_wan=sim.baseline_gmv_wan,
+        baseline_net_rev_wan=sim.baseline_net_rev_wan,
+        baseline_cm2_wan=sim.baseline_cm2_wan,
+        baseline_net_roi=sim.baseline_net_roi,
+        v6_t30_exemption_impact=sim.v6_t30_exemption_impact,
+        recommended_scenario_id=sim.recommended_scenario_id,
+        recommendation_rationale_zh=sim.recommendation_rationale_zh,
+        items=sim.scenarios,
+        constraints_checked=sim.constraints_checked,
+        evidence_ref=sim.evidence_ref,
+    )
+
+
+def _make_workspace_etag(rev: int, *scope_parts: str) -> str:
+    if not scope_parts:
+        return f'W/"rev-{rev}"'
+    digest = hashlib.sha256("|".join(scope_parts).encode("utf-8")).hexdigest()[:10]
+    return f'W/"rev-{rev}-{digest}"'
+
+
+def _if_none_match_hit(request: Request, etag: str) -> bool:
+    raw = request.headers.get("if-none-match")
+    if not raw:
+        return False
+    norm_target = etag.strip()
+    weak_target = norm_target[2:] if norm_target.startswith("W/") else norm_target
+    for part in raw.split(","):
+        cand = part.strip()
+        if cand == "*":
+            return True
+        weak_cand = cand[2:] if cand.startswith("W/") else cand
+        if weak_cand == weak_target:
+            return True
+    return False
+
+
+def _not_modified_response(etag: str, rev: int) -> Response:
+    return Response(
+        status_code=304,
+        headers={
+            "ETag": etag,
+            "X-Workspace-Revision": str(rev),
+            "Cache-Control": "no-cache",
+        },
+    )
+
+
 def build_doctor_report(
     *,
     data_dir: Path,
     static_dir: Path | None = None,
     skill_dir: Path | None = None,
+    store: GovernanceStore | None = None,
+    refresh: bool = False,
 ) -> DoctorReport:
     """Run comprehensive local readiness checks without echoing secrets or calling remote APIs."""
+    global _doctor_duckdb_version_cache
     checks: list[DoctorCheckItem] = []
 
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
@@ -229,16 +385,24 @@ def build_doctor_report(
         )
     )
 
-    # SQLite WAL + foreign keys check
+    # SQLite WAL + foreign keys check (reuse live store when supplied to avoid re-running _init_schema)
     try:
-        data_dir.mkdir(parents=True, exist_ok=True)
-        store = GovernanceStore(data_dir)
-        con = store._connect()
-        try:
-            mode = con.execute("PRAGMA journal_mode").fetchone()
-            fk = con.execute("PRAGMA foreign_keys").fetchone()
-        finally:
-            con.close()
+        if store is not None:
+            ro_con = store._ro_connect()
+            mode = ro_con.execute("PRAGMA journal_mode").fetchone()
+            fk = ro_con.execute("PRAGMA foreign_keys").fetchone()
+        else:
+            data_dir.mkdir(parents=True, exist_ok=True)
+            temp_store = GovernanceStore(data_dir)
+            try:
+                con = temp_store._connect()
+                try:
+                    mode = con.execute("PRAGMA journal_mode").fetchone()
+                    fk = con.execute("PRAGMA foreign_keys").fetchone()
+                finally:
+                    con.close()
+            finally:
+                temp_store.close()
         checks.append(
             DoctorCheckItem(
                 check_id="sqlite_store",
@@ -262,17 +426,23 @@ def build_doctor_report(
             )
         )
 
-    # DuckDB readiness check
+    # DuckDB readiness check (cached immutable version string unless refresh=True)
     try:
-        con = duckdb.connect(":memory:")
-        ver_row = con.execute("SELECT version()").fetchone()
-        con.close()
+        ver_str = None if refresh else _doctor_duckdb_version_cache
+        if ver_str is None:
+            con = duckdb.connect(":memory:")
+            try:
+                ver_row = con.execute("SELECT version()").fetchone()
+            finally:
+                con.close()
+            ver_str = str(ver_row[0]) if ver_row else str(duckdb.__version__)
+            _doctor_duckdb_version_cache = ver_str
         checks.append(
             DoctorCheckItem(
                 check_id="duckdb_engine",
                 label="DuckDB Analytics Engine",
                 status="PASS",
-                detail=f"DuckDB {ver_row[0] if ver_row else duckdb.__version__} ready (read-only Silver view engine).",
+                detail=f"DuckDB {ver_str} ready (read-only Silver materialized table engine).",
                 blocking=True,
             )
         )
@@ -313,9 +483,20 @@ def build_doctor_report(
             )
         )
 
-    # DeepSeek Harness bundled dsh binary + declarative Lockdown Patch check (sdk + web profiles)
+    # DeepSeek Harness bundled dsh binary + declarative Lockdown Patch check (memoized by binary+skill+patch digest)
     resolved_skills = skill_dir or default_skill_directory()
-    dsh_ok, dsh_detail = verify_dsh_lockdown_with_binary(resolved_skills)
+    cache_key = _compute_doctor_lockdown_cache_key(resolved_skills)
+    cached_binary: tuple[bool, str, bool, str] | None = None
+    if not refresh:
+        with _doctor_cache_lock:
+            cached_binary = _doctor_binary_cache.get(cache_key)
+    if cached_binary is not None:
+        dsh_ok, dsh_detail, web_ok, web_detail = cached_binary
+    else:
+        dsh_ok, dsh_detail = verify_dsh_lockdown_with_binary(resolved_skills)
+        web_ok, web_detail = verify_dsh_web_lockdown_with_binary(resolved_skills)
+        with _doctor_cache_lock:
+            _doctor_binary_cache[cache_key] = (dsh_ok, dsh_detail, web_ok, web_detail)
     checks.append(
         DoctorCheckItem(
             check_id="dsh_lockdown",
@@ -325,7 +506,6 @@ def build_doctor_report(
             blocking=True,
         )
     )
-    web_ok, web_detail = verify_dsh_web_lockdown_with_binary(resolved_skills)
     checks.append(
         DoctorCheckItem(
             check_id="dsh_web_lockdown",
@@ -336,17 +516,22 @@ def build_doctor_report(
         )
     )
 
-    # Local BU skill check
-    skill_md = resolved_skills / "de-semantic-profiler" / "SKILL.md"
+    # Local BU skill check (DE + DA + DS bundles)
+    missing_skills = [
+        name
+        for name in REQUIRED_LOCAL_SKILL_BUNDLES
+        if not (resolved_skills / name / "SKILL.md").is_file()
+    ]
     checks.append(
         DoctorCheckItem(
             check_id="local_skills",
-            label="BU-Scoped DE Skill Bundle",
-            status="PASS" if skill_md.is_file() else "FAIL",
+            label="BU-Scoped DE/DA/DS Skill Bundles",
+            status="PASS" if not missing_skills else "FAIL",
             detail=(
-                f"Verified local skill bundle at {skill_md.name} (host skill discovery disabled)."
-                if skill_md.is_file()
-                else f"Missing required skill file: {skill_md}"
+                f"Verified {len(REQUIRED_LOCAL_SKILL_BUNDLES)} local skill bundles "
+                f"({', '.join(REQUIRED_LOCAL_SKILL_BUNDLES)}; host skill discovery disabled)."
+                if not missing_skills
+                else f"Missing required local skill bundle(s): {', '.join(missing_skills)}"
             ),
             blocking=True,
         )
@@ -445,6 +630,7 @@ def create_app(
         )
 
     policy = PolicyEngine(store, on_receipt=_publish_policy_receipt)
+    decision_store = DecisionStateStore(resolved_data_dir)
     harness_pool = DshHarnessPool(
         store=store,
         policy=policy,
@@ -453,9 +639,18 @@ def create_app(
         skill_dir=resolved_skill_dir,
         api_key_provider=_safe_provider_key,
     )
-    mcp_gateway = McpGateway(store=store, policy=policy, events=events)
+    mcp_gateway = McpGateway(
+        store=store,
+        policy=policy,
+        events=events,
+        decision_store=decision_store,
+    )
     bootstrap_lock = threading.Lock()
     doctor_cache: dict[str, bool | None] = {"ok": None}
+    decision_analytics_lock = threading.Lock()
+    decision_analytics_cache: dict[
+        tuple[str, str, str], tuple[DecisionWaterfallPayload, DecisionScenariosPayload]
+    ] = {}
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -480,6 +675,7 @@ def create_app(
     )
     app.state.store = store
     app.state.policy = policy
+    app.state.decision_store = decision_store
     app.state.events = events
     app.state.harness_pool = harness_pool
     app.state.dsh_web_pool = dsh_web_pool
@@ -532,6 +728,45 @@ def create_app(
                         "manifest_sha256": manifest.manifest_sha256,
                     },
                 )
+            if auto_seed and ws.seeded and ws.dataset_dir:
+                bu_compiled = {b.bu_id: b.silver_compiled for b in ws.business_units}
+                if not (bu_compiled.get("ecom_bu") and bu_compiled.get("fin_bu")):
+                    dataset_dir = Path(ws.dataset_dir)
+                    analytics_db = store.workspace_analytics_db(ws.workspace_id)
+                    for bu_id in ("ecom_bu", "fin_bu"):
+                        if bu_compiled.get(bu_id):
+                            continue
+                        spec = propose_cleansing_plan(dataset_dir, bu_id)  # type: ignore[arg-type]
+                        plan_rec = store.save_cleansing_plan(ws.workspace_id, spec)
+                        compiled_resp = store.mark_cleansing_plan_compiled(
+                            workspace_id=ws.workspace_id,
+                            plan_id=plan_rec.plan_id,
+                            bu_id=bu_id,  # type: ignore[arg-type]
+                            plan_sha256=plan_rec.plan_sha256,
+                            approved_by="bootstrap_baseline",
+                            expected_version=plan_rec.version,
+                            compile_fn=lambda s, _bu=bu_id: compile_silver_views(
+                                dataset_dir, _bu, s, analytics_db  # type: ignore[arg-type]
+                            ),
+                        )
+                        events.publish(
+                            workspace_id=ws.workspace_id,
+                            bu_id=bu_id,  # type: ignore[arg-type]
+                            event_type="silver_views_compiled",
+                            phase="zone1_cleansing",
+                            title=f"{bu_id}: auto-compiled baseline {compiled_resp.compiled.schema_name} tables",
+                            detail=(
+                                f"Materialized baseline read-only Silver tables "
+                                f"(quarantined {compiled_resp.compiled.quarantine_row_count:,} dirty rows)."
+                            ),
+                            payload={
+                                "plan_id": plan_rec.plan_id,
+                                "plan_sha256": compiled_resp.plan.plan_sha256,
+                                "schema_name": compiled_resp.compiled.schema_name,
+                                "idempotent_replay": compiled_resp.idempotent_replay,
+                            },
+                        )
+                    ws = store.get_workspace(ws.workspace_id)
             return ws
 
     app.state.ensure_default_workspace = ensure_default_workspace
@@ -557,6 +792,14 @@ def create_app(
     @app.exception_handler(StoreValidationError)
     async def _handle_validation(_req: Request, exc: StoreValidationError) -> JSONResponse:
         return _error_json(400, exc.code, exc.message)
+
+    @app.exception_handler(StorePermissionError)
+    async def _handle_store_permission(_req: Request, exc: StorePermissionError) -> JSONResponse:
+        return _error_json(403, exc.code, exc.message)
+
+    @app.exception_handler(AnalyticsError)
+    async def _handle_analytics_error(_req: Request, exc: AnalyticsError) -> JSONResponse:
+        return _error_json(exc.http_status, exc.code, exc.message, detail=exc.details or None)
 
     @app.exception_handler(AdapterSecurityError)
     async def _handle_adapter_security(_req: Request, exc: AdapterSecurityError) -> JSONResponse:
@@ -606,11 +849,13 @@ def create_app(
         )
 
     @app.get("/api/doctor", response_model=DoctorReport, tags=["system"])
-    def get_doctor() -> DoctorReport:
+    def get_doctor(refresh: bool = Query(default=False)) -> DoctorReport:
         report = build_doctor_report(
             data_dir=resolved_data_dir,
             static_dir=resolved_static_dir,
             skill_dir=resolved_skill_dir,
+            store=store,
+            refresh=refresh,
         )
         doctor_cache["ok"] = report.ok
         return report
@@ -629,10 +874,15 @@ def create_app(
                 data_dir=resolved_data_dir,
                 static_dir=resolved_static_dir,
                 skill_dir=resolved_skill_dir,
+                store=store,
             ).ok
         pool: DshWebPool | None = app.state.dsh_web_pool
         if pool is not None:
-            raw_instances = pool.status_for_workspace(ws.workspace_id)
+            raw_instances = (
+                pool.status_for_workspace(ws.workspace_id, include_rss=True)
+                if isinstance(pool, DshWebPool)
+                else pool.status_for_workspace(ws.workspace_id)
+            )
             eff_model = pool.default_model
             eff_effort = pool.reasoning_effort
         else:
@@ -654,12 +904,15 @@ def create_app(
             eff_model = app.state.default_model
             eff_effort = app.state.reasoning_effort
 
+        bu_compiled = {b.bu_id: b.silver_compiled for b in ws.business_units}
+        silver_ready = bool(bu_compiled.get("ecom_bu") and bu_compiled.get("fin_bu"))
         key_ok, key_source = _detect_api_key_source()
         return CantirBootstrapResponse(
             workspace_id=ws.workspace_id,
             workspace_name=ws.name,
             enterprise_name=ws.enterprise_name,
             seeded=ws.seeded,
+            silver_ready=silver_ready,
             total_rows=ws.total_rows,
             table_count=ws.table_count,
             bu_instances=[DshWebInstanceStatus(**item) for item in raw_instances],
@@ -1203,6 +1456,9 @@ def create_app(
             archived_versions=[e for e in all_entries if e.status != "active"],
         )
 
+    def _combined_workspace_revision(ws_id: str) -> int:
+        return store.get_workspace_revision(ws_id) + decision_store.get_revision(ws_id)
+
     @app.get(
         "/api/workspaces/{ws_id}/kb/catalog",
         response_model=KbCatalogResponse,
@@ -1211,16 +1467,87 @@ def create_app(
     )
     def get_kb_catalog(
         ws_id: str,
+        request: Request,
+        response: Response,
         actor_bu: BuId = Query(default="federation_mediator"),
         actor_role: str = Query(default="bu_analyst"),
         library_scope: KbLibraryScopeFilter = Query(default="all"),
-    ) -> KbCatalogResponse:
-        return store.get_kb_catalog(
+        include_content: bool = Query(default=True),
+    ) -> Any:
+        rev = _combined_workspace_revision(ws_id)
+        etag = _make_workspace_etag(
+            rev,
+            "kb_catalog",
+            actor_bu,
+            actor_role,
+            library_scope,
+            "1" if include_content else "0",
+        )
+        if _if_none_match_hit(request, etag):
+            return _not_modified_response(etag, rev)
+        catalog = store.get_kb_catalog(
             ws_id,
             actor_bu=actor_bu,
             actor_role=actor_role,
             library_scope=library_scope,
+            include_content=include_content,
         )
+        response.headers["ETag"] = etag
+        response.headers["X-Workspace-Revision"] = str(rev)
+        response.headers["Cache-Control"] = "no-cache"
+        return catalog
+
+    @app.get(
+        "/api/workspaces/{ws_id}/kb/assets/{asset_id}",
+        response_model=KbAssetDetailResponse,
+        responses=error_responses,
+        tags=["kb-v2"],
+    )
+    def get_kb_asset_detail(
+        ws_id: str,
+        asset_id: str,
+        actor_bu: BuId = Query(default="federation_mediator"),
+        actor_role: str = Query(default="bu_analyst"),
+    ) -> Any:
+        try:
+            asset = store.get_kb_asset(
+                ws_id,
+                asset_id,
+                actor_bu=actor_bu,
+                actor_role=actor_role,
+            )
+        except StorePermissionError as exc:
+            receipt = store.append_policy_audit_receipt(
+                workspace_id=ws_id,
+                bu_id=actor_bu,
+                actor_role=actor_role,
+                tool_name="kb_read_asset",
+                target_resource=f"kb_asset:{asset_id}",
+                requested_tier="PRIVATE_NEVER_CROSS",
+                decision="deny",
+                reason_code=exc.code,
+                detail=exc.message,
+            )
+            policy._emit_receipt(receipt)
+            return _error_json(
+                403,
+                exc.code,
+                exc.message,
+                detail={"audit_receipt_id": receipt.receipt_id},
+            )
+        receipt = store.append_policy_audit_receipt(
+            workspace_id=ws_id,
+            bu_id=actor_bu,
+            actor_role=actor_role,
+            tool_name="kb_read_asset",
+            target_resource=f"kb_asset:{asset.asset_id}",
+            requested_tier=asset.access_tier,
+            decision="allow",
+            reason_code="kb_asset_read_allowed",
+            detail=f"读取受控知识资产《{asset.title_zh}》（{asset.asset_id} · {asset.version}）。",
+        )
+        policy._emit_receipt(receipt)
+        return KbAssetDetailResponse(asset=asset, receipt_id=receipt.receipt_id)
 
     @app.post(
         "/api/workspaces/{ws_id}/kb/assets",
@@ -1322,13 +1649,27 @@ def create_app(
     )
     def get_kb_graph(
         ws_id: str,
+        request: Request,
+        response: Response,
         actor_bu: BuId = Query(default="federation_mediator"),
         actor_role: str = Query(default="bu_analyst"),
         library_scope: KbLibraryScopeFilter = Query(default="all"),
         include_fields: bool = Query(default=False),
         expand_node_id: str | None = Query(default=None),
-    ) -> KbGraphResponse:
-        return store.build_kb_graph(
+    ) -> Any:
+        rev = _combined_workspace_revision(ws_id)
+        etag = _make_workspace_etag(
+            rev,
+            "kb_graph",
+            actor_bu,
+            actor_role,
+            library_scope,
+            "1" if include_fields else "0",
+            expand_node_id or "",
+        )
+        if _if_none_match_hit(request, etag):
+            return _not_modified_response(etag, rev)
+        graph = store.build_kb_graph(
             ws_id,
             actor_bu=actor_bu,
             actor_role=actor_role,
@@ -1336,6 +1677,10 @@ def create_app(
             include_fields=include_fields,
             expand_node_id=expand_node_id,
         )
+        response.headers["ETag"] = etag
+        response.headers["X-Workspace-Revision"] = str(rev)
+        response.headers["Cache-Control"] = "no-cache"
+        return graph
 
     @app.get(
         "/api/workspaces/{ws_id}/kb/entries/{entry_id}/view-data",
@@ -1468,11 +1813,32 @@ def create_app(
         responses=error_responses,
         tags=["organization"],
     )
-    def get_org_overview(ws_id: str) -> OrgOverviewResponse:
-        return store.build_org_overview(
-            ws_id,
-            process_status_by_bu=_process_status_by_bu(ws_id),
+    def get_org_overview(
+        ws_id: str,
+        request: Request,
+        response: Response,
+    ) -> Any:
+        rev = _combined_workspace_revision(ws_id)
+        proc_map = _process_status_by_bu(ws_id)
+        running_sig = tuple(
+            f"{bu}:{st}:{pid}"
+            for bu, (st, pid) in sorted(proc_map.items())
+            if st == "running"
         )
+        etag = _make_workspace_etag(rev, *running_sig)
+        if _if_none_match_hit(request, etag):
+            return _not_modified_response(etag, rev)
+        overview = store.build_org_overview(
+            ws_id,
+            process_status_by_bu=proc_map,
+        )
+        pending_grants = decision_store.list_pending_grants(ws_id, pending_only=True)
+        if pending_grants:
+            overview = overview.model_copy(update={"pending_grants": pending_grants})
+        response.headers["ETag"] = etag
+        response.headers["X-Workspace-Revision"] = str(rev)
+        response.headers["Cache-Control"] = "no-cache"
+        return overview
 
     @app.post(
         "/api/workspaces/{ws_id}/org/departments",
@@ -1562,6 +1928,11 @@ def create_app(
             grantee_bu=payload.grantee_bu,
             granted_by=payload.granted_by,
             reason_zh=payload.reason_zh,
+        )
+        decision_store.mark_pending_grants_approved(
+            ws_id,
+            table_name=grant.target_table,
+            grantee_bu=grant.grantee_bu,
         )
         events.publish(
             workspace_id=ws_id,
@@ -2354,6 +2725,385 @@ def create_app(
     )
     def list_contracts(ws_id: str) -> ContractListResponse:
         return ContractListResponse(workspace_id=ws_id, contracts=store.list_contracts(ws_id))
+
+    # -----------------------------------------------------------------------
+    # Cross-BU Decisions: DA Waterfall, DS Budget Simulation, Dual-BU Sign & Drift
+    # -----------------------------------------------------------------------
+
+    def _is_silver_ready(ws: Workspace) -> bool:
+        bu_map = {b.bu_id: b.silver_compiled for b in ws.business_units}
+        return bool(bu_map.get("ecom_bu") and bu_map.get("fin_bu"))
+
+    def _compute_decision_analytics(
+        ws_id: str,
+        *,
+        sim_params: dict[str, Any],
+        force_refresh: bool = False,
+        audit_receipt_id: str | None = None,
+    ) -> tuple[DecisionWaterfallPayload, DecisionScenariosPayload]:
+        silver_rev = store.get_silver_compile_revision(ws_id)
+        params_key = json.dumps(sim_params, sort_keys=True, separators=(",", ":"))
+        cache_key = (ws_id, silver_rev, params_key)
+        if not force_refresh and silver_rev:
+            with decision_analytics_lock:
+                cached = decision_analytics_cache.get(cache_key)
+                if cached is not None:
+                    return cached
+
+        analytics_db = store.get_analytics_db_path(ws_id)
+        fiscal_month = str(sim_params.get("fiscal_month") or "2026-10")
+        k_min = max(policy.k_anonymity_floor, int(sim_params.get("k_min") or 10))
+        wf_raw = da_variance_waterfall(
+            analytics_db,
+            bridge_type="all",
+            fiscal_month=fiscal_month,
+            k_min=k_min,
+            audit_receipt_id=audit_receipt_id,
+        )
+        sim_raw = ds_simulate_budget_scenarios(
+            analytics_db,
+            target_cut_pct=float(sim_params.get("target_cut_pct", 0.20)),
+            fiscal_month=fiscal_month,
+            protect_channels=tuple(sim_params.get("protect_channels") or ("CH4",)),
+            protect_vip_tiers=tuple(sim_params.get("protect_vip_tiers") or ("V5", "V6")),
+            max_single_channel_cut_pct=float(sim_params.get("max_single_channel_cut_pct", 0.45)),
+            k_min=k_min,
+            audit_receipt_id=audit_receipt_id,
+        )
+        pair = (_build_waterfall_payload(wf_raw), _build_scenarios_payload(sim_raw))
+        if silver_rev:
+            with decision_analytics_lock:
+                if len(decision_analytics_cache) > 64:
+                    decision_analytics_cache.clear()
+                decision_analytics_cache[cache_key] = pair
+        return pair
+
+    @app.get(
+        "/api/workspaces/{ws_id}/decisions/overview",
+        response_model=DecisionOverviewResponse,
+        responses=error_responses,
+        tags=["decisions"],
+    )
+    def get_decisions_overview(
+        ws_id: str,
+        request: Request,
+        response: Response,
+    ) -> Any:
+        rev = _combined_workspace_revision(ws_id)
+        etag = _make_workspace_etag(rev)
+        if _if_none_match_hit(request, etag):
+            return _not_modified_response(etag, rev)
+
+        ws = store.get_workspace(ws_id)
+        silver_ready = _is_silver_ready(ws)
+        _dec_rev, adjudications, pending_grants_all, drift_guard, sim_params = decision_store.get_snapshot(ws_id)
+        pending_grants = [g for g in pending_grants_all if g.status == "pending"]
+
+        waterfall: DecisionWaterfallPayload | None = None
+        scenarios: DecisionScenariosPayload | None = None
+        if silver_ready:
+            try:
+                waterfall, scenarios = _compute_decision_analytics(
+                    ws_id, sim_params=sim_params, force_refresh=False
+                )
+            except AnalyticsError:
+                silver_ready = False
+                waterfall = None
+                scenarios = None
+
+        response.headers["ETag"] = etag
+        response.headers["X-Workspace-Revision"] = str(rev)
+        response.headers["Cache-Control"] = "no-cache"
+        return DecisionOverviewResponse(
+            workspace_id=ws_id,
+            workspace_revision=rev,
+            silver_ready=silver_ready,
+            waterfall=waterfall,
+            scenarios=scenarios,
+            drift_guard=drift_guard,
+            adjudications=adjudications,
+            pending_grants=pending_grants,
+        )
+
+    @app.post(
+        "/api/workspaces/{ws_id}/decisions/simulate",
+        response_model=DecisionSimulateResponse,
+        responses=error_responses,
+        tags=["decisions"],
+    )
+    def simulate_decision_budget(
+        ws_id: str,
+        payload: DecisionSimulateRequest | None = Body(default=None),
+        actor_bu: BuId = Query(default="federation_mediator"),
+        actor_role: str = Query(default="bu_analyst"),
+    ) -> DecisionSimulateResponse:
+        req = payload or DecisionSimulateRequest()
+        ws = store.get_workspace(ws_id)
+        if not _is_silver_ready(ws):
+            raise StoreConflictError(
+                "silver_views_not_compiled",
+                "请先完成电商部与财务部只读清洗标准表编译，再运行跨部门预算约束仿真。",
+            )
+
+        receipt = store.append_policy_audit_receipt(
+            workspace_id=ws_id,
+            bu_id=actor_bu,
+            actor_role=actor_role,
+            tool_name="ds_simulate_budget_scenarios",
+            target_resource=f"ds_budget_sim:{req.fiscal_month}:{req.target_cut_pct:.2f}",
+            requested_tier="BOUNDARY_AGGREGATE",
+            decision="allow",
+            reason_code="decision_simulation_allowed",
+            detail=(
+                f"执行跨部门预算削减约束仿真（目标削减 {round(req.target_cut_pct * 100)}%，"
+                f"保护渠道 {','.join(req.protect_channels) or '无'}，保护会员 {','.join(req.protect_vip_tiers) or '无'}，"
+                f"k>={req.k_min}）。"
+            ),
+        )
+        policy._emit_receipt(receipt)
+
+        sim_params = {
+            "target_cut_pct": req.target_cut_pct,
+            "fiscal_month": req.fiscal_month,
+            "protect_channels": list(req.protect_channels),
+            "protect_vip_tiers": list(req.protect_vip_tiers),
+            "max_single_channel_cut_pct": req.max_single_channel_cut_pct,
+            "k_min": req.k_min,
+        }
+        waterfall, scenarios = _compute_decision_analytics(
+            ws_id,
+            sim_params=sim_params,
+            force_refresh=True,
+            audit_receipt_id=receipt.receipt_id,
+        )
+        decision_store.record_simulation(
+            ws_id,
+            target_cut_pct=scenarios.target_cut_pct,
+            fiscal_month=scenarios.fiscal_month,
+            protect_channels=scenarios.protect_channels,
+            protect_vip_tiers=scenarios.protect_vip_tiers,
+            max_single_channel_cut_pct=scenarios.max_single_channel_cut_pct,
+            k_min=req.k_min,
+            recommended_scenario_id=scenarios.recommended_scenario_id,
+            view_hash=scenarios.evidence_ref.view_hash,
+        )
+        events.publish(
+            workspace_id=ws_id,
+            bu_id=actor_bu,
+            event_type="decision_updated",
+            phase="ds_simulation",
+            title=f"预算削减 {round(scenarios.target_cut_pct * 100)}% 四方案约束仿真已更新",
+            detail=f"推荐方案：{scenarios.recommended_scenario_id} · 压降 ¥{scenarios.target_cut_wan:.2f}万",
+            payload={
+                "kind": "simulated",
+                "target_cut_pct": scenarios.target_cut_pct,
+                "recommended_scenario_id": scenarios.recommended_scenario_id,
+                "audit_receipt_id": receipt.receipt_id,
+            },
+        )
+        return DecisionSimulateResponse(
+            scenarios=scenarios,
+            waterfall=waterfall,
+            audit_receipt_id=receipt.receipt_id,
+        )
+
+    @app.post(
+        "/api/workspaces/{ws_id}/decisions/sign",
+        response_model=DecisionSignResponse,
+        responses=error_responses,
+        tags=["decisions"],
+    )
+    def sign_decision_adjudication(
+        ws_id: str,
+        payload: DecisionSignRequest,
+        actor_bu: BuId | None = Query(default=None),
+        actor_role: str | None = Query(default=None),
+    ) -> Any:
+        store.get_workspace(ws_id)
+        eff_role = (payload.actor_role or actor_role or "").strip() or "bu_analyst"
+        if payload.actor_bu is not None:
+            eff_bu: BuId = payload.actor_bu
+        elif actor_bu is not None:
+            eff_bu = actor_bu
+        elif eff_role in ("super_admin", "federation_mediator"):
+            eff_bu = "federation_mediator"
+        else:
+            eff_bu = payload.side
+
+        is_super_admin = eff_role == "super_admin"
+        authorized = is_super_admin or (eff_bu == payload.side)
+        if not authorized:
+            deny_receipt = store.append_policy_audit_receipt(
+                workspace_id=ws_id,
+                bu_id=eff_bu,
+                actor_role=eff_role,
+                tool_name="decision_sign",
+                target_resource=f"decision:{payload.adjudication_id}:{payload.side}",
+                requested_tier="SHARED_CONTRACT",
+                decision="deny",
+                reason_code="decision_sign_bu_mismatch",
+                detail=(
+                    f"权限网关拒绝签字：当前身份（{eff_bu}/{eff_role}）无权代表 {payload.side} 签收 "
+                    f"{payload.adjudication_id}（每个部门仅可签收本部门一侧）。"
+                ),
+            )
+            policy._emit_receipt(deny_receipt)
+            return _error_json(
+                403,
+                "decision_sign_bu_mismatch",
+                f"当前身份无权代表 {'财务部' if payload.side == 'fin_bu' else '电商部'} 签字，请切换至对应部门身份。",
+                detail={"audit_receipt_id": deny_receipt.receipt_id},
+            )
+
+        side_zh = "财务部" if payload.side == "fin_bu" else "电商部"
+        signer_label = (
+            (payload.signer_name or "").strip()
+            or (f"陈明（超管代签·{side_zh}单侧）" if is_super_admin else f"{side_zh}负责人")
+        )
+        allow_receipt = store.append_policy_audit_receipt(
+            workspace_id=ws_id,
+            bu_id=payload.side,
+            actor_role=eff_role,
+            tool_name="decision_sign",
+            target_resource=f"decision:{payload.adjudication_id}:{payload.side}",
+            requested_tier="SHARED_CONTRACT",
+            decision="allow",
+            reason_code="decision_side_signed",
+            detail=(
+                f"{signer_label} 已完成 {payload.adjudication_id} 的【{side_zh}】单侧会签"
+                f"（方案 {payload.scenario_id or '当前推荐方案'}）。"
+            ),
+        )
+        policy._emit_receipt(allow_receipt)
+
+        adj = decision_store.sign_adjudication(
+            ws_id,
+            adjudication_id=payload.adjudication_id,
+            side=payload.side,
+            scenario_id=payload.scenario_id,
+            signer_label=signer_label,
+            comment_zh=payload.comment_zh,
+            receipt_id=allow_receipt.receipt_id,
+        )
+        events.publish(
+            workspace_id=ws_id,
+            bu_id=payload.side,
+            event_type="decision_updated",
+            phase="decision_sign",
+            title=(
+                f"双部门会签完成，执行契约 {adj.contract_id} 正式生效！"
+                if adj.status == "BOUND_CONTRACT"
+                else f"{side_zh}已完成跨部门决策单侧签字（待对侧部门签收）"
+            ),
+            detail=f"状态：{adj.status} · 方案：{adj.selected_scenario_id} · 审计回执 {allow_receipt.receipt_id}",
+            payload={
+                "kind": "signed",
+                "adjudication_id": adj.adjudication_id,
+                "side": payload.side,
+                "status": adj.status,
+                "contract_id": adj.contract_id,
+                "audit_receipt_id": allow_receipt.receipt_id,
+            },
+        )
+        return DecisionSignResponse(adjudication=adj, audit_receipt_id=allow_receipt.receipt_id)
+
+    @app.post(
+        "/api/workspaces/{ws_id}/decisions/drift-check",
+        response_model=DecisionDriftCheckResponse,
+        responses=error_responses,
+        tags=["decisions"],
+    )
+    def check_decision_drift(
+        ws_id: str,
+        payload: DecisionDriftCheckRequest | None = Body(default=None),
+        actor_bu: BuId = Query(default="federation_mediator"),
+        actor_role: str = Query(default="bu_analyst"),
+    ) -> DecisionDriftCheckResponse:
+        req = payload or DecisionDriftCheckRequest()
+        ws = store.get_workspace(ws_id)
+        if not _is_silver_ready(ws):
+            raise StoreConflictError(
+                "silver_views_not_compiled",
+                "请先完成电商部与财务部只读清洗标准表编译，再执行漂移守卫检测。",
+            )
+
+        receipt = store.append_policy_audit_receipt(
+            workspace_id=ws_id,
+            bu_id=actor_bu,
+            actor_role=actor_role,
+            tool_name="ds_register_drift_guard",
+            target_resource=f"ds_drift_guard:{req.metric_name}:{req.channel_id}:{req.observed_month}",
+            requested_tier="BOUNDARY_AGGREGATE",
+            decision="allow",
+            reason_code="decision_drift_check_executed",
+            detail=(
+                f"执行漂移守卫检测：{req.channel_id} {req.observed_month} {req.metric_name} "
+                f"（阈值 {req.threshold_pct:.1f}%，冻结额度 ¥{req.freeze_budget_wan:.0f}万）。"
+            ),
+        )
+        policy._emit_receipt(receipt)
+
+        evaluation = ds_register_drift_guard(
+            store.get_analytics_db_path(ws_id),
+            metric_name=req.metric_name,
+            threshold_pct=req.threshold_pct,
+            baseline_month=req.baseline_month,
+            observed_month=req.observed_month,
+            observed_override_pct=req.observed_override_pct,
+            freeze_budget_wan=req.freeze_budget_wan,
+            channel_id=req.channel_id,
+            k_min=req.k_min,
+            audit_receipt_id=receipt.receipt_id,
+        )
+        primary_adj, reopened_ids = decision_store.record_drift_evaluation(ws_id, evaluation)
+        if evaluation.breached:
+            msg_zh = (
+                f"触发高危漂移熔断：{evaluation.channel_id} 退货率达 {evaluation.observed_value:.1f}%，"
+                f"已冻结 ¥{evaluation.freeze_budget_wan:.0f}万 预算并重开双边会签"
+            )
+            events.publish(
+                workspace_id=ws_id,
+                bu_id=actor_bu,
+                event_type="kb_ui_focus",
+                phase="kb_ui_sync",
+                title=msg_zh,
+                detail=evaluation.recommended_action,
+                payload={
+                    "view": "decision",
+                    "sub_view": "drift",
+                    "guard_id": evaluation.guard_id,
+                    "reopened_adjudication_ids": reopened_ids,
+                    "actor_bu": actor_bu,
+                    "tool_name": "ds_register_drift_guard",
+                    "message_zh": msg_zh,
+                    "emitted_at": utc_now_rfc3339(),
+                },
+            )
+        events.publish(
+            workspace_id=ws_id,
+            bu_id=actor_bu,
+            event_type="decision_updated",
+            phase="drift_guard",
+            title=(
+                f"触发高危漂移熔断：冻结 ¥{evaluation.freeze_budget_wan:.0f}万 并重开会签"
+                if evaluation.breached
+                else "漂移守卫检测正常（指标处于安全护栏内）"
+            ),
+            detail=evaluation.recommended_action,
+            payload={
+                "kind": "drift_checked",
+                "guard_id": evaluation.guard_id,
+                "status": evaluation.status,
+                "breached": evaluation.breached,
+                "reopened_adjudication_ids": reopened_ids,
+                "audit_receipt_id": receipt.receipt_id,
+            },
+        )
+        return DecisionDriftCheckResponse(
+            drift_guard=evaluation,
+            adjudication=primary_adj,
+            audit_receipt_id=receipt.receipt_id,
+        )
 
     # -----------------------------------------------------------------------
     # Immutable PEP Audit Receipts & Live Red-Team Probes

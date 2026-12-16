@@ -264,6 +264,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{ws_id}/decisions/drift-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check Decision Drift */
+        post: operations["check_decision_drift_api_workspaces__ws_id__decisions_drift_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/decisions/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Decisions Overview */
+        get: operations["get_decisions_overview_api_workspaces__ws_id__decisions_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/decisions/sign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sign Decision Adjudication */
+        post: operations["sign_decision_adjudication_api_workspaces__ws_id__decisions_sign_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/decisions/simulate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Simulate Decision Budget */
+        post: operations["simulate_decision_budget_api_workspaces__ws_id__decisions_simulate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{ws_id}/events": {
         parameters: {
             query?: never;
@@ -292,6 +360,23 @@ export interface paths {
         put?: never;
         /** Create Kb Asset */
         post: operations["create_kb_asset_api_workspaces__ws_id__kb_assets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/kb/assets/{asset_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Kb Asset Detail */
+        get: operations["get_kb_asset_detail_api_workspaces__ws_id__kb_assets__asset_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -897,6 +982,56 @@ export interface components {
             workspace_id: string;
         };
         /**
+         * BudgetScenarioResult
+         * @description Full portfolio and per-channel projection for one budget-cut scenario.
+         */
+        BudgetScenarioResult: {
+            /** Achieved Cut Pct */
+            achieved_cut_pct: number;
+            /** After Total Spend Wan */
+            after_total_spend_wan: number;
+            /** Allocations */
+            allocations: components["schemas"]["ChannelBudgetAllocation"][];
+            /** Before Total Spend Wan */
+            before_total_spend_wan: number;
+            constraints_checked: components["schemas"]["ScenarioConstraintsCheck"];
+            /** Delta Cm2 Wan */
+            delta_cm2_wan: number;
+            /** Delta Gmv Wan */
+            delta_gmv_wan: number;
+            /** Delta Net Rev Wan */
+            delta_net_rev_wan: number;
+            delta_vs_flat_cut: components["schemas"]["PortfolioDeltaVsFlatCut"];
+            /**
+             * Is Recommended
+             * @default false
+             */
+            is_recommended: boolean;
+            /** Kol Accrual Unwound Wan */
+            kol_accrual_unwound_wan: number;
+            /** Label Zh */
+            label_zh: string;
+            /** Projected Cm2 Wan */
+            projected_cm2_wan: number;
+            /** Projected Gmv Wan */
+            projected_gmv_wan: number;
+            /** Projected Net Rev Wan */
+            projected_net_rev_wan: number;
+            /** Projected Net Roi */
+            projected_net_roi: number;
+            /**
+             * Scenario Id
+             * @enum {string}
+             */
+            scenario_id: "flat_cut" | "option_a_roi_protect" | "option_b_profit_max" | "option_c_gmv_floor";
+            /** Strategy Summary Zh */
+            strategy_summary_zh: string;
+            /** Total Spend Cut Wan */
+            total_spend_cut_wan: number;
+            /** V6 T30 Exemption Reserve Wan */
+            v6_t30_exemption_reserve_wan: number;
+        };
+        /**
          * BusinessUnitRecord
          * @description Per-workspace Business Unit governance & Zone 1 Silver compilation state.
          */
@@ -961,6 +1096,11 @@ export interface components {
             reasoning_effort: string;
             /** Seeded */
             seeded: boolean;
+            /**
+             * Silver Ready
+             * @default false
+             */
+            silver_ready: boolean;
             /** Table Count */
             table_count: number;
             /** Total Rows */
@@ -969,6 +1109,76 @@ export interface components {
             workspace_id: string;
             /** Workspace Name */
             workspace_name: string;
+        };
+        /**
+         * ChannelBudgetAllocation
+         * @description Per-channel before/after spend, KOL accrual unwind, revenue, CM2, and ROI under one scenario.
+         */
+        ChannelBudgetAllocation: {
+            /** After Spend Wan */
+            after_spend_wan: number;
+            /** Before Cm2 Wan */
+            before_cm2_wan: number;
+            /** Before Direct Ad Wan */
+            before_direct_ad_wan: number;
+            /** Before Gmv Wan */
+            before_gmv_wan: number;
+            /** Before Kol Accrual Wan */
+            before_kol_accrual_wan: number;
+            /** Before Net Rev Wan */
+            before_net_rev_wan: number;
+            /** Before Net Roi */
+            before_net_roi: number;
+            /** Before Spend Wan */
+            before_spend_wan: number;
+            /** Channel Id */
+            channel_id: string;
+            /** Channel Name */
+            channel_name: string;
+            /** Channel Name Zh */
+            channel_name_zh: string;
+            /** Cut Pct */
+            cut_pct: number;
+            /** Delta Cm2 Wan */
+            delta_cm2_wan: number;
+            /** Delta Spend Wan */
+            delta_spend_wan: number;
+            /** Direct Ad Cut Wan */
+            direct_ad_cut_wan: number;
+            /** Elasticity Beta */
+            elasticity_beta: number;
+            /** Kol Accrual Cut Wan */
+            kol_accrual_cut_wan: number;
+            /** Projected Cm2 Wan */
+            projected_cm2_wan: number;
+            /** Projected Gmv Wan */
+            projected_gmv_wan: number;
+            /** Projected Net Rev Wan */
+            projected_net_rev_wan: number;
+            /** Projected Net Roi */
+            projected_net_roi: number;
+            /** Protected */
+            protected: boolean;
+        };
+        /**
+         * ChannelDriftObservation
+         * @description Per-channel baseline vs observed drift check row.
+         */
+        ChannelDriftObservation: {
+            /** Baseline Value */
+            baseline_value: number;
+            /** Breached */
+            breached: boolean;
+            /** Channel Id */
+            channel_id: string;
+            /** Channel Label Zh */
+            channel_label_zh: string;
+            /** Delta Pct Pts */
+            delta_pct_pts: number;
+            /** Observed Value */
+            observed_value: number;
+            /** Sample Count */
+            sample_count: number;
         };
         /**
          * ChannelReconciliationRow
@@ -1017,6 +1227,60 @@ export interface components {
             pre_ship_cancel_7d_wan: number;
             /** Total Returns T21 Wan */
             total_returns_t21_wan: number;
+        };
+        /**
+         * ChannelWaterfallRow
+         * @description Per-channel attribution breakdown exposing E-com vs Finance 100% ROI ranking inversion.
+         */
+        ChannelWaterfallRow: {
+            /** Accrued Mktg Wan */
+            accrued_mktg_wan: number;
+            /** Channel Id */
+            channel_id: string;
+            /** Channel Name */
+            channel_name: string;
+            /** Channel Name Zh */
+            channel_name_zh: string;
+            /** Cm2 Margin Wan */
+            cm2_margin_wan: number;
+            /** Cogs Platform Reverse Wan */
+            cogs_platform_reverse_wan: number;
+            /** Direct Ad Spend Wan */
+            direct_ad_spend_wan: number;
+            /** Ecom Rank */
+            ecom_rank: number;
+            /** Fin Rank */
+            fin_rank: number;
+            /** Gmv Roi */
+            gmv_roi: number;
+            /** Gmv Wan */
+            gmv_wan: number;
+            /** In Transit Deferral 3D Wan */
+            in_transit_deferral_3d_wan: number;
+            /** Kol Accrual Wan */
+            kol_accrual_wan: number;
+            /** Net Recognized Rev Wan */
+            net_recognized_rev_wan: number;
+            /** Net Roi */
+            net_roi: number;
+            /** Platform Coupon Wan */
+            platform_coupon_wan: number;
+            /** Post Delivery Return T8 T21 Wan */
+            post_delivery_return_t8_t21_wan: number;
+            /** Pre Mktg Gross Margin Wan */
+            pre_mktg_gross_margin_wan: number;
+            /** Pre Ship Cancel 7D Wan */
+            pre_ship_cancel_7d_wan: number;
+            /** Rank Shift */
+            rank_shift: number;
+            /** Return Rate Pct */
+            return_rate_pct: number;
+            /** Sample Count */
+            sample_count: number;
+            /** Total Return T21 Wan */
+            total_return_t21_wan: number;
+            /** Valid Order Wan */
+            valid_order_wan: number;
         };
         /**
          * CleansingCompileRequest
@@ -1526,6 +1790,367 @@ export interface components {
             objective: string;
         };
         /**
+         * DecisionAdjudicationRecord
+         * @description Dual-BU sign-off state for one cross-BU budget/governance action contract.
+         */
+        DecisionAdjudicationRecord: {
+            /** Adjudication Id */
+            adjudication_id: string;
+            /** Contract Bound At */
+            contract_bound_at?: string | null;
+            /** Contract Id */
+            contract_id?: string | null;
+            /**
+             * Drift Reopen Reason Zh
+             * @default
+             */
+            drift_reopen_reason_zh: string;
+            /**
+             * Ecom Comment Zh
+             * @default
+             */
+            ecom_comment_zh: string;
+            /** Ecom Receipt Id */
+            ecom_receipt_id?: string | null;
+            /**
+             * Ecom Signed
+             * @default false
+             */
+            ecom_signed: boolean;
+            /** Ecom Signed At */
+            ecom_signed_at?: string | null;
+            /** Ecom Signed By */
+            ecom_signed_by?: string | null;
+            /**
+             * Evidence View Hash
+             * @default
+             */
+            evidence_view_hash: string;
+            /**
+             * Fin Comment Zh
+             * @default
+             */
+            fin_comment_zh: string;
+            /** Fin Receipt Id */
+            fin_receipt_id?: string | null;
+            /**
+             * Fin Signed
+             * @default false
+             */
+            fin_signed: boolean;
+            /** Fin Signed At */
+            fin_signed_at?: string | null;
+            /** Fin Signed By */
+            fin_signed_by?: string | null;
+            /**
+             * Frozen Budget Wan
+             * @default 0
+             */
+            frozen_budget_wan: number;
+            /**
+             * Selected Scenario Id
+             * @default option_a_roi_protect
+             * @enum {string}
+             */
+            selected_scenario_id: "flat_cut" | "option_a_roi_protect" | "option_b_profit_max" | "option_c_gmv_floor";
+            /**
+             * Status
+             * @default PENDING_DUAL_SIGN
+             * @enum {string}
+             */
+            status: "PENDING_DUAL_SIGN" | "FIN_SIGNED" | "ECOM_SIGNED" | "BOUND_CONTRACT" | "REOPENED_DRIFT";
+            /**
+             * Target Cut Pct
+             * @default 0.2
+             */
+            target_cut_pct: number;
+            /** Title Zh */
+            title_zh: string;
+            /** Updated At */
+            updated_at: string;
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
+         * DecisionDriftCheckRequest
+         * @description Live next-month drift guard evaluation request (e.g. Double-11 49.5% return shock).
+         */
+        DecisionDriftCheckRequest: {
+            /**
+             * Baseline Month
+             * @default 2026-10
+             */
+            baseline_month: string;
+            /**
+             * Channel Id
+             * @default CH1
+             */
+            channel_id: string;
+            /**
+             * Freeze Budget Wan
+             * @default 60
+             */
+            freeze_budget_wan: number;
+            /**
+             * K Min
+             * @default 10
+             */
+            k_min: number;
+            /**
+             * Metric Name
+             * @default return_rate_pct
+             * @enum {string}
+             */
+            metric_name: "return_rate_pct" | "net_roi" | "cm2_margin_wan" | "gmv_drop_pct";
+            /**
+             * Observed Month
+             * @default 2026-11
+             */
+            observed_month: string;
+            /** Observed Override Pct */
+            observed_override_pct?: number | null;
+            /**
+             * Threshold Pct
+             * @default 35
+             */
+            threshold_pct: number;
+        };
+        /**
+         * DecisionDriftCheckResponse
+         * @description Drift guard evaluation result, possibly reopened adjudication, and audit receipt.
+         */
+        DecisionDriftCheckResponse: {
+            adjudication?: components["schemas"]["DecisionAdjudicationRecord"] | null;
+            /** Audit Receipt Id */
+            audit_receipt_id: string;
+            drift_guard: components["schemas"]["DriftGuardEvaluation"];
+        };
+        /**
+         * DecisionOverviewResponse
+         * @description Single-call payload powering the `🧭 跨部门决策` Same-Screen Sidecar panel.
+         */
+        DecisionOverviewResponse: {
+            /** Adjudications */
+            adjudications?: components["schemas"]["DecisionAdjudicationRecord"][];
+            drift_guard?: components["schemas"]["DriftGuardEvaluation"] | null;
+            /** Pending Grants */
+            pending_grants?: components["schemas"]["PendingGrantRequestRecord"][];
+            scenarios?: components["schemas"]["DecisionScenariosPayload"] | null;
+            /** Silver Ready */
+            silver_ready: boolean;
+            waterfall?: components["schemas"]["DecisionWaterfallPayload"] | null;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Workspace Revision */
+            workspace_revision: number;
+        };
+        /**
+         * DecisionScenariosPayload
+         * @description UI-aligned DS 4-scenario budget-cut constraint simulation summary.
+         */
+        DecisionScenariosPayload: {
+            /**
+             * Baseline Cm2 Wan
+             * @default 0
+             */
+            baseline_cm2_wan: number;
+            /**
+             * Baseline Gmv Wan
+             * @default 0
+             */
+            baseline_gmv_wan: number;
+            /**
+             * Baseline Net Rev Wan
+             * @default 0
+             */
+            baseline_net_rev_wan: number;
+            /**
+             * Baseline Net Roi
+             * @default 0
+             */
+            baseline_net_roi: number;
+            /**
+             * Baseline Spend Wan
+             * @default 0
+             */
+            baseline_spend_wan: number;
+            /** Constraints Checked */
+            constraints_checked?: {
+                [key: string]: components["schemas"]["ScenarioConstraintsCheck"];
+            };
+            evidence_ref: components["schemas"]["EvidenceRef"];
+            /**
+             * Fiscal Month
+             * @default 2026-10
+             */
+            fiscal_month: string;
+            /** Items */
+            items?: components["schemas"]["BudgetScenarioResult"][];
+            /**
+             * Max Single Channel Cut Pct
+             * @default 0.45
+             */
+            max_single_channel_cut_pct: number;
+            /** Protect Channels */
+            protect_channels?: string[];
+            /** Protect Vip Tiers */
+            protect_vip_tiers?: string[];
+            /** Recommendation Rationale Zh */
+            recommendation_rationale_zh: string;
+            /**
+             * Recommended Scenario Id
+             * @enum {string}
+             */
+            recommended_scenario_id: "flat_cut" | "option_a_roi_protect" | "option_b_profit_max" | "option_c_gmv_floor";
+            /** Target Cut Pct */
+            target_cut_pct: number;
+            /** Target Cut Wan */
+            target_cut_wan: number;
+            v6_t30_exemption_impact?: components["schemas"]["V6ExemptionImpact"] | null;
+        };
+        /**
+         * DecisionSignRequest
+         * @description Independent single-side BU sign-off request (single call NEVER completes both sides).
+         */
+        DecisionSignRequest: {
+            /** Actor Bu */
+            actor_bu?: ("fin_bu" | "ecom_bu" | "federation_mediator") | null;
+            /** Actor Role */
+            actor_role?: string | null;
+            /** Adjudication Id */
+            adjudication_id: string;
+            /**
+             * Comment Zh
+             * @default
+             */
+            comment_zh: string;
+            /** Scenario Id */
+            scenario_id?: ("flat_cut" | "option_a_roi_protect" | "option_b_profit_max" | "option_c_gmv_floor") | null;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "fin_bu" | "ecom_bu";
+            /** Signer Name */
+            signer_name?: string | null;
+        };
+        /**
+         * DecisionSignResponse
+         * @description Updated Dual-BU adjudication state and immutable PEP audit receipt.
+         */
+        DecisionSignResponse: {
+            adjudication: components["schemas"]["DecisionAdjudicationRecord"];
+            /** Audit Receipt Id */
+            audit_receipt_id: string;
+        };
+        /**
+         * DecisionSimulateRequest
+         * @description Interactive budget-cut constraint simulation request.
+         */
+        DecisionSimulateRequest: {
+            /**
+             * Fiscal Month
+             * @default 2026-10
+             */
+            fiscal_month: string;
+            /**
+             * K Min
+             * @default 10
+             */
+            k_min: number;
+            /**
+             * Max Single Channel Cut Pct
+             * @default 0.45
+             */
+            max_single_channel_cut_pct: number;
+            /** Protect Channels */
+            protect_channels?: string[];
+            /** Protect Vip Tiers */
+            protect_vip_tiers?: string[];
+            /**
+             * Target Cut Pct
+             * @default 0.2
+             */
+            target_cut_pct: number;
+        };
+        /**
+         * DecisionSimulateResponse
+         * @description Live DS simulation + DA waterfall response with immutable audit receipt.
+         */
+        DecisionSimulateResponse: {
+            /** Audit Receipt Id */
+            audit_receipt_id: string;
+            scenarios: components["schemas"]["DecisionScenariosPayload"];
+            waterfall: components["schemas"]["DecisionWaterfallPayload"];
+        };
+        /**
+         * DecisionWaterfallPayload
+         * @description UI-aligned DA Revenue & Marketing attribution waterfall with per-channel breakdown.
+         */
+        DecisionWaterfallPayload: {
+            /**
+             * All Suppressed
+             * @default false
+             */
+            all_suppressed: boolean;
+            /** Channels */
+            channels?: components["schemas"]["ChannelWaterfallRow"][];
+            /** Cm2 Margin Wan */
+            cm2_margin_wan: number;
+            /**
+             * Cogs Platform Reverse Wan
+             * @default 0
+             */
+            cogs_platform_reverse_wan: number;
+            /** Ecom Direct Ad Spend Wan */
+            ecom_direct_ad_spend_wan: number;
+            /** Ecom Gmv Roi */
+            ecom_gmv_roi: number;
+            /** Ecom Gmv Wan */
+            ecom_gmv_wan: number;
+            /** Ecom Valid Order Wan */
+            ecom_valid_order_wan: number;
+            evidence_ref: components["schemas"]["EvidenceRef"];
+            /** Fin Accrued Mktg Wan */
+            fin_accrued_mktg_wan: number;
+            /** Fin Kol Accrual Wan */
+            fin_kol_accrual_wan: number;
+            /** Fin Net Recognized Rev Wan */
+            fin_net_recognized_rev_wan: number;
+            /** Fin Net Roi */
+            fin_net_roi: number;
+            /**
+             * Fiscal Month
+             * @default 2026-10
+             */
+            fiscal_month: string;
+            /** Marketing Bridge */
+            marketing_bridge?: components["schemas"]["WaterfallStep"][];
+            /**
+             * Pre Mktg Gross Margin Wan
+             * @default 0
+             */
+            pre_mktg_gross_margin_wan: number;
+            /**
+             * Ranking Inversion Detected
+             * @default false
+             */
+            ranking_inversion_detected: boolean;
+            /** Revenue Bridge */
+            revenue_bridge?: components["schemas"]["WaterfallStep"][];
+            /**
+             * Roi Illusion Gap
+             * @default 0
+             */
+            roi_illusion_gap: number;
+            /**
+             * Suppressed Bucket Count
+             * @default 0
+             */
+            suppressed_bucket_count: number;
+            v6_t30_exemption_impact: components["schemas"]["V6ExemptionImpact"];
+        };
+        /**
          * DeepSeekKeyRequest
          * @description Bounded secret input for local macOS Keychain storage.
          */
@@ -1623,6 +2248,61 @@ export interface components {
             python_version: string;
             /** Version */
             version: string;
+        };
+        /**
+         * DriftGuardEvaluation
+         * @description Deterministic cross-month drift guardrail registration and breach evaluation.
+         */
+        DriftGuardEvaluation: {
+            /** Baseline Month */
+            baseline_month: string;
+            /** Baseline Value */
+            baseline_value: number;
+            /** Breached */
+            breached: boolean;
+            /** Channel Id */
+            channel_id: string;
+            /** Channel Observations */
+            channel_observations?: components["schemas"]["ChannelDriftObservation"][];
+            /** Delta Pct Pts */
+            delta_pct_pts: number;
+            evidence_ref: components["schemas"]["EvidenceRef"];
+            /** Freeze Budget Wan */
+            freeze_budget_wan: number;
+            /** Guard Id */
+            guard_id: string;
+            /**
+             * Metric Name
+             * @enum {string}
+             */
+            metric_name: "return_rate_pct" | "net_roi" | "cm2_margin_wan" | "gmv_drop_pct";
+            /**
+             * Observation Source
+             * @enum {string}
+             */
+            observation_source: "duckdb_silver_live" | "explicit_override";
+            /** Observed Month */
+            observed_month: string;
+            /** Observed Value */
+            observed_value: number;
+            /** Recommended Action */
+            recommended_action: string;
+            /**
+             * Recommended Action Code
+             * @enum {string}
+             */
+            recommended_action_code: "CONTINUE_MONITORING" | "FREEZE_BUDGET_AND_REOPEN_ADJUDICATION";
+            /** Reopen Adjudication */
+            reopen_adjudication: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "OK" | "DRIFT_BREACH_HIGH";
+            /** Threshold Margin */
+            threshold_margin: number;
+            /** Threshold Pct */
+            threshold_pct: number;
         };
         /**
          * DriftSlicePreview
@@ -1839,6 +2519,32 @@ export interface components {
             /** Value Wan */
             value_wan: number;
         };
+        /**
+         * EvidenceRef
+         * @description Deterministic provenance & k-anonymity receipt attached to every DA/DS output.
+         */
+        EvidenceRef: {
+            /** Audit Receipt Id */
+            audit_receipt_id?: string | null;
+            /** Contract Version Id */
+            contract_version_id: string;
+            /** Evidence Anchor Ids */
+            evidence_anchor_ids?: string[];
+            /** Fiscal Month */
+            fiscal_month: string;
+            /** K Min */
+            k_min: number;
+            /** Plan Hashes */
+            plan_hashes?: {
+                [key: string]: string;
+            };
+            /** Query Fingerprint */
+            query_fingerprint: string;
+            /** Source Schemas */
+            source_schemas?: string[];
+            /** View Hash */
+            view_hash: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1932,6 +2638,15 @@ export interface components {
             summary_zh: string;
             /** Title Zh */
             title_zh: string;
+        };
+        /**
+         * KbAssetDetailResponse
+         * @description PEP-audited single Knowledge Base asset detail payload with full Markdown & sanitized SVG.
+         */
+        KbAssetDetailResponse: {
+            asset: components["schemas"]["KbAssetRecord"];
+            /** Receipt Id */
+            receipt_id?: string | null;
         };
         /**
          * KbAssetRecord
@@ -3211,6 +3926,8 @@ export interface components {
             enterprise_name: string;
             /** Grants */
             grants: components["schemas"]["OrgAccessGrantRecord"][];
+            /** Pending Grants */
+            pending_grants?: components["schemas"]["PendingGrantRequestRecord"][];
             /** Permission Matrix */
             permission_matrix: components["schemas"]["OrgPermissionMatrixRow"][];
             /** Personas */
@@ -3346,6 +4063,47 @@ export interface components {
             status: "running" | "unavailable";
         };
         /**
+         * PendingGrantRequestRecord
+         * @description Persisted pending cross-BU elevation grant request (NEVER auto-granted by AI/MCP).
+         */
+        PendingGrantRequestRecord: {
+            /**
+             * Access Tier
+             * @enum {string}
+             */
+            access_tier: "PRIVATE_NEVER_CROSS" | "ELEVATION_GATED" | "BOUNDARY_AGGREGATE" | "SHARED_CONTRACT";
+            /** Audit Receipt Id */
+            audit_receipt_id: string;
+            /** Created At */
+            created_at: string;
+            /**
+             * Duration Hours
+             * @default 24
+             */
+            duration_hours: number;
+            /** Owner Bu */
+            owner_bu: string;
+            /** Reason Zh */
+            reason_zh: string;
+            /** Request Id */
+            request_id: string;
+            /**
+             * Requester Bu
+             * @enum {string}
+             */
+            requester_bu: "fin_bu" | "ecom_bu" | "federation_mediator";
+            /**
+             * Status
+             * @default pending
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "rejected" | "expired";
+            /** Table Name */
+            table_name: string;
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
          * PhysicalAnomaly
          * @description One detected Zone 0 physical dirty-data anomaly class.
          */
@@ -3461,6 +4219,20 @@ export interface components {
             tool_name: string;
             /** Workspace Id */
             workspace_id: string;
+        };
+        /**
+         * PortfolioDeltaVsFlatCut
+         * @description Portfolio comparison delta of a scenario relative to naive `flat_cut`.
+         */
+        PortfolioDeltaVsFlatCut: {
+            /** Delta Cm2 Wan */
+            delta_cm2_wan: number;
+            /** Delta Gmv Wan */
+            delta_gmv_wan: number;
+            /** Delta Net Rev Wan */
+            delta_net_rev_wan: number;
+            /** Delta Net Roi */
+            delta_net_roi: number;
         };
         /**
          * PreviewColumnMeta
@@ -3590,6 +4362,28 @@ export interface components {
             total_returns_t21_wan: number;
             /** Valid Sales To Net Rev Gap Wan */
             valid_sales_to_net_rev_gap_wan: number;
+        };
+        /**
+         * ScenarioConstraintsCheck
+         * @description Explicit guardrail verification report for one budget-cut scenario.
+         */
+        ScenarioConstraintsCheck: {
+            /** All Passed */
+            all_passed: boolean;
+            /** Budget Target Met */
+            budget_target_met: boolean;
+            /** Kol Accrual Accounted */
+            kol_accrual_accounted: boolean;
+            /** Protect Channels Satisfied */
+            protect_channels_satisfied: boolean;
+            /** Protect Vip Tiers Satisfied */
+            protect_vip_tiers_satisfied: boolean;
+            /** Single Channel Cap Satisfied */
+            single_channel_cap_satisfied: boolean;
+            /** V6 T30 Exemption Accounted */
+            v6_t30_exemption_accounted: boolean;
+            /** Violations */
+            violations?: string[];
         };
         /**
          * SeedManifest
@@ -3894,6 +4688,24 @@ export interface components {
             /** Workspace Id */
             workspace_id: string;
         };
+        /**
+         * V6ExemptionImpact
+         * @description Live contractual disclosure for V6 T+30 return exemption & historical T+22..T+28 clawbacks.
+         */
+        V6ExemptionImpact: {
+            /** Accounting Treatment Zh */
+            accounting_treatment_zh: string;
+            /** Estimated V6 T30 Exemption Reserve Wan */
+            estimated_v6_t30_exemption_reserve_wan: number;
+            /** Historical Late Clawback Rate Pct */
+            historical_late_clawback_rate_pct: number;
+            /** Observed Late Clawback T22 T28 Wan */
+            observed_late_clawback_t22_t28_wan: number;
+            /** V6 Gmv Wan */
+            v6_gmv_wan: number;
+            /** V6 Sample Count */
+            v6_sample_count: number;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -3906,6 +4718,32 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * WaterfallStep
+         * @description One bridge step in the Revenue or Marketing attribution waterfall.
+         */
+        WaterfallStep: {
+            /** Cumulative Wan */
+            cumulative_wan: number;
+            /** Delta Wan */
+            delta_wan: number;
+            /** Label Zh */
+            label_zh: string;
+            /**
+             * Note Zh
+             * @default
+             */
+            note_zh: string;
+            /** Share Of Start Pct */
+            share_of_start_pct?: number | null;
+            /** Step Id */
+            step_id: string;
+            /**
+             * Step Kind
+             * @enum {string}
+             */
+            step_kind: "start" | "addition" | "deduction" | "subtotal" | "end";
         };
         /**
          * Workspace
@@ -4035,7 +4873,9 @@ export interface operations {
     };
     get_doctor_api_doctor_get: {
         parameters: {
-            query?: never;
+            query?: {
+                refresh?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4049,6 +4889,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DoctorReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -5121,6 +5970,295 @@ export interface operations {
             };
         };
     };
+    check_decision_drift_api_workspaces__ws_id__decisions_drift_check_post: {
+        parameters: {
+            query?: {
+                actor_bu?: "fin_bu" | "ecom_bu" | "federation_mediator";
+                actor_role?: string;
+            };
+            header?: never;
+            path: {
+                ws_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DecisionDriftCheckRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionDriftCheckResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_decisions_overview_api_workspaces__ws_id__decisions_overview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ws_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOverviewResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sign_decision_adjudication_api_workspaces__ws_id__decisions_sign_post: {
+        parameters: {
+            query?: {
+                actor_bu?: ("fin_bu" | "ecom_bu" | "federation_mediator") | null;
+                actor_role?: string | null;
+            };
+            header?: never;
+            path: {
+                ws_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionSignRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionSignResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    simulate_decision_budget_api_workspaces__ws_id__decisions_simulate_post: {
+        parameters: {
+            query?: {
+                actor_bu?: "fin_bu" | "ecom_bu" | "federation_mediator";
+                actor_role?: string;
+            };
+            header?: never;
+            path: {
+                ws_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DecisionSimulateRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionSimulateResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     stream_events_api_workspaces__ws_id__events_get: {
         parameters: {
             query?: {
@@ -5177,6 +6315,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KbAssetRecord"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_kb_asset_detail_api_workspaces__ws_id__kb_assets__asset_id__get: {
+        parameters: {
+            query?: {
+                actor_bu?: "fin_bu" | "ecom_bu" | "federation_mediator";
+                actor_role?: string;
+            };
+            header?: never;
+            path: {
+                ws_id: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbAssetDetailResponse"];
                 };
             };
             /** @description Bad Request */
@@ -5374,6 +6583,7 @@ export interface operations {
                 actor_bu?: "fin_bu" | "ecom_bu" | "federation_mediator";
                 actor_role?: string;
                 library_scope?: "all" | "shared" | "fin_bu" | "ecom_bu";
+                include_content?: boolean;
             };
             header?: never;
             path: {
