@@ -555,7 +555,7 @@ window.__ModuleLoader__.load({
           const glossaries = Array.isArray(cat.glossary_assets) ? cat.glossary_assets : [];
           const docs = Array.isArray(cat.doc_multimodal_assets) ? cat.doc_multimodal_assets : [];
           const patch = { kbCatalog: cat, kbLibraryScope: scope };
-          if (activeModels.length > 0) patch.kbEntries = activeModels;
+          if (scope === "all") patch.kbEntries = activeModels;
 
           // Keep current selection if still valid, otherwise select first available asset cleanly
           const curSel = state.selectedKbItem;
@@ -793,7 +793,7 @@ window.__ModuleLoader__.load({
       }
 
       async function setKbLibraryScope(scope) {
-        setState({ kbLibraryScope: scope });
+        setState({ kbLibraryScope: scope, kbGraph: null, graphExpandedNodeId: null, graphSelectedNodeId: null });
         await refreshKbCatalog(scope);
         if (state.kbViewTab === "graph") await refreshKbGraph(state.graphIncludeFields, null, scope);
         if (state.kbSearchQuery.trim()) await searchKb(state.kbSearchQuery, scope);
@@ -816,6 +816,13 @@ window.__ModuleLoader__.load({
           superAdminMode: target.actor_role === "super_admin",
           identityMenuOpen: false,
           kbLibraryScope: nextLibScope,
+          kbGraph: null,
+          graphExpandedNodeId: null,
+          graphSelectedNodeId: null,
+          kbViewData: null,
+          compareRaw: null,
+          compareSilver: null,
+          previewData: isInInboxPreview ? state.previewData : null,
           previewTable: isInInboxPreview ? state.previewTable : defaultTbl,
           previewDenied: isInInboxPreview ? state.previewDenied : null,
           kbSearchResults: null,
@@ -2402,7 +2409,7 @@ window.__ModuleLoader__.load({
       const allowedLibs = getPermittedLibraries(persona);
       const cat = snap.kbCatalog || {};
       const counts = cat.library_counts || { all: snap.kbEntries.length, shared: 0, fin_bu: 0, ecom_bu: 0 };
-      const activeModels = Array.isArray(cat.active_models) && cat.active_models.length > 0 ? cat.active_models : (snap.kbEntries || []);
+      const activeModels = Array.isArray(cat.active_models) ? cat.active_models : (snap.kbEntries || []);
       const archivedModels = Array.isArray(cat.archived_models) ? cat.archived_models : [];
       const glossaries = Array.isArray(cat.glossary_assets) ? cat.glossary_assets : [];
       const docs = Array.isArray(cat.doc_multimodal_assets) ? cat.doc_multimodal_assets : [];
@@ -2784,12 +2791,14 @@ window.__ModuleLoader__.load({
                 className: `cantir-chip-btn${highlightField && highlightField.key === f.key ? " is-active" : ""}`,
                 onClick: () => setHighlightField(highlightField && highlightField.key === f.key ? null : f),
               }, `${f.label_zh} (${f.key})`))) : null,
-          h(LineageGraphSvg, {
-            lineage: viewData && viewData.lineage,
-            selectedNode: selectedLineageNode,
-            highlightField,
-            onSelectNode: setSelectedLineageNode,
-          }),
+          activeModel
+            ? h(LineageGraphSvg, {
+              lineage: viewData && viewData.lineage,
+              selectedNode: selectedLineageNode,
+              highlightField,
+              onSelectNode: setSelectedLineageNode,
+            })
+            : h("div", { className: "cantir-empty" }, "当前部门知识库暂无已上线的数据模型，请切换至「全部」或「🌐 跨部门共享库」查看血缘。"),
           selectedLineageNode ? h("div", { className: "cantir-node-inspector" },
             h("div", null,
               h("strong", null, `已选血缘节点：${selectedLineageNode.label_zh || selectedLineageNode.table_name || selectedLineageNode.id}`),

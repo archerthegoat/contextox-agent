@@ -498,16 +498,23 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
       return okJson({ workspace_id: "ws_demo", sources: sampleSources });
     }
     if (url.startsWith("/api/workspaces/ws_demo/kb/catalog")) {
+      const isFinScope = url.includes("library_scope=fin_bu");
       return okJson({
         workspace_id: "ws_demo",
-        actor_bu: "federation_mediator",
-        actor_role: "super_admin",
-        library_scope: "all",
+        actor_bu: url.includes("actor_bu=fin_bu") ? "fin_bu" : "federation_mediator",
+        actor_role: url.includes("actor_role=bu_analyst") ? "bu_analyst" : "super_admin",
+        library_scope: isFinScope ? "fin_bu" : "all",
         library_counts: { all: sampleEntries.length + glossaryAssets.length + docAssets.length, shared: 3, fin_bu: 1, ecom_bu: 1 },
-        active_models: sampleEntries,
-        archived_models: archivedEntries,
-        glossary_assets: glossaryAssets,
-        doc_multimodal_assets: docAssets,
+        active_models: isFinScope ? [] : sampleEntries,
+        archived_models: isFinScope ? [] : archivedEntries,
+        glossary_assets: isFinScope ? [{
+          asset_id: "kba_glossary_mktg_accrual", library_scope: "fin_bu", asset_kind: "glossary", lifecycle: "active_kb",
+          title_zh: "财务全口径营销费补计口径", summary_zh: "财务部专属口径", content_md: "- 补计 ¥140万",
+          mime_type: "text/markdown", media_svg: "", access_tier: "BOUNDARY_AGGREGATE", owner_bu: "fin_bu",
+          bound_tables: ["fin_accrued_mktg_ledger"], bound_fields: ["accrued_mktg_wan"], keywords: ["营销"],
+          metadata_json: { asset_kind: "glossary" }, version: "v1.0.0",
+        }] : glossaryAssets,
+        doc_multimodal_assets: isFinScope ? [] : docAssets,
         inbox_uploads: [],
         inbox_tables: sampleSources,
       });
@@ -537,10 +544,11 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
     }
     if (url.startsWith("/api/workspaces/ws_demo/kb/graph")) {
       const hasFields = url.includes("include_fields=true") || url.includes("expand_node_id=");
+      const isFinAnalyst = url.includes("actor_bu=fin_bu") && url.includes("actor_role=bu_analyst");
       const nodes = [
         { id: "dept:ecom_bu", kind: "department", label_zh: "电商部", subtitle_zh: "电商数据域", owner_bu: "ecom_bu", library_scope: "ecom_bu", access_tier: "SHARED_CONTRACT", locked: false, bound_fields: [], metadata_json: {} },
         { id: "model:kbe_baseline_channel_sku", kind: "data_model", label_zh: "渠道主数据标准库", subtitle_zh: "v1.0.0", owner_bu: "federation_mediator", library_scope: "shared", access_tier: "SHARED_CONTRACT", locked: false, bound_fields: ["channel_id"], metadata_json: {}, entry_id: "kbe_baseline_channel_sku" },
-        { id: "table:ods_ch_order_events_raw", kind: "source_table", label_zh: "电商订单流水原表", subtitle_zh: "320,000 行", owner_bu: "ecom_bu", library_scope: "ecom_bu", access_tier: "PRIVATE_NEVER_CROSS", locked: false, bound_fields: ["channel_id"], metadata_json: {}, table_name: "ods_ch_order_events_raw" },
+        { id: "table:ods_ch_order_events_raw", kind: "source_table", label_zh: "电商订单流水原表", subtitle_zh: "320,000 行", owner_bu: "ecom_bu", library_scope: "ecom_bu", access_tier: "PRIVATE_NEVER_CROSS", locked: isFinAnalyst, bound_fields: ["channel_id"], metadata_json: {}, table_name: "ods_ch_order_events_raw" },
         { id: "asset:kba_glossary_vip_v5_v6", kind: "glossary", label_zh: "V5/V6 VIP 分级定义", subtitle_zh: "业务词典", owner_bu: "ecom_bu", library_scope: "ecom_bu", access_tier: "SHARED_CONTRACT", locked: false, bound_fields: ["channel_id"], metadata_json: {}, asset_id: "kba_glossary_vip_v5_v6" },
         { id: "asset:kba_multimodal_channel_arch", kind: "doc_multimodal", label_zh: "多渠道履约架构图", subtitle_zh: "SVG", owner_bu: "federation_mediator", library_scope: "shared", access_tier: "SHARED_CONTRACT", locked: false, bound_fields: [], metadata_json: {}, asset_id: "kba_multimodal_channel_arch" },
       ];
@@ -953,8 +961,55 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
   assert.strictEqual(env.store.getSnapshot().kbViewTab, "graph");
   assert.strictEqual(env.store.getSnapshot().graphSelectedNodeId, "asset:kba_glossary_vip_v5_v6");
 
-  // 9. Identity switch + 403 Shield + 4-Tier Elevation Grants + Custom View CRUD + Clone/Approve + Redteam
+  // 9. Regression checks: (a) cross-persona PEP cache invalidation on kbGraph/kbViewData/compare*, (b) empty active_models[] in dept library filter
+  env.store.openSidecar("cantir-kb", { kbLifecycle: "active", kbViewTab: "graph" });
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(
+    env.store.getSnapshot().kbGraph.nodes.find((n) => n.id === "table:ods_ch_order_events_raw").locked,
+    false,
+    "Super admin graph must start unlocked"
+  );
+  env.store.setKbViewTab("catalog");
+  env.store.closeSidecar();
+  const graphCallsBeforeSwitch = env.fetchCalls.filter((c) => c.url.includes("/kb/graph")).length;
   await env.store.selectPersona("persona_fin_bp");
+  assert.strictEqual(env.store.getSnapshot().kbGraph, null, "selectPersona must clear cached kbGraph to avoid cross-persona PEP leak");
+  assert.strictEqual(env.store.getSnapshot().kbViewData, null, "selectPersona must clear cached kbViewData");
+  assert.strictEqual(env.store.getSnapshot().compareRaw, null, "selectPersona must clear cached compareRaw");
+  assert.strictEqual(env.store.getSnapshot().compareSilver, null, "selectPersona must clear cached compareSilver");
+  env.store.openSidecar("cantir-kb", { kbLifecycle: "active", kbViewTab: "graph" });
+  await new Promise((r) => setImmediate(r));
+  const finGraphCalls = env.fetchCalls.slice(graphCallsBeforeSwitch).filter((c) => c.url.includes("/kb/graph") && c.url.includes("actor_bu=fin_bu") && c.url.includes("actor_role=bu_analyst"));
+  assert(finGraphCalls.length >= 1, "Reopening graph after persona switch must refetch with fin_bu PEP scope");
+  assert.strictEqual(
+    env.store.getSnapshot().kbGraph.nodes.find((n) => n.id === "table:ods_ch_order_events_raw").locked,
+    true,
+    "fin_bu graph must reflect PEP locked=true on Ecom PRIVATE_NEVER_CROSS table"
+  );
+
+  // Regression (b): Department Library scope returning active_models: [] must NOT leak shared models from snap.kbEntries!
+  env.store.setKbViewTab("catalog");
+  await env.store.setKbLibraryScope("fin_bu");
+  assert.strictEqual(env.store.getSnapshot().kbGraph, null, "setKbLibraryScope must clear cached kbGraph");
+  assert.strictEqual(env.store.getSnapshot().kbCatalog.active_models.length, 0);
+  const extractText = (node) => {
+    if (node == null || typeof node === "boolean") return "";
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    if (Array.isArray(node)) return node.map(extractText).join(" ");
+    if (node.renderedChildren) return extractText(node.renderedChildren);
+    return "";
+  };
+  const overlaySlot = bySlot("shell.overlay")[0];
+  const finCatalogText = extractText(env.renderTree({ type: overlaySlot.comp, props: {} }));
+  assert(finCatalogText.includes("📊 数据模型 (0)"), "fin_bu library must display 0 data models when active_models is empty");
+  assert(finCatalogText.includes("财务全口径营销费补计口径"), "fin_bu library must render its Finance glossary asset");
+  assert(!finCatalogText.includes("渠道与商品主数据标准库"), "fin_bu library must NOT leak shared models via fallback");
+  env.store.setKbViewTab("graph");
+  await new Promise((r) => setImmediate(r));
+  assert(env.fetchCalls.some((c) => c.url.includes("/kb/graph") && c.url.includes("library_scope=fin_bu")), "Opening graph after library scope change must refetch scoped graph");
+  await env.store.setKbLibraryScope("all");
+
+  // 9b. Identity switch + 403 Shield + 4-Tier Elevation Grants + Custom View CRUD + Clone/Approve + Redteam
   assert.strictEqual(env.store.getSnapshot().superAdminMode, false);
   assert.strictEqual(env.store.getSnapshot().previewTable, "fin_recognized_rev_gl", "Finance persona must default to Finance table, NOT Ecom table!");
   await env.store.loadPreview("ods_ch_order_events_raw", "raw");
