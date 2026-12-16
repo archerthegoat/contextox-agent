@@ -1,266 +1,249 @@
-<p align="center"><img src="web/src/assets/contextox-mark.png" width="76" alt="数契 Logo"></p>
-<h1 align="center">数契 ContextOx</h1>
-<p align="center"><strong>让每一张表，都说清自己代表什么。</strong></p>
-<p align="center">把散落在表格、说明和人脑中的业务规则，整理成有证据、可确认、能继续交付的候选定义。</p>
-<p align="center"><code>Demo 1.0.0</code> · 本地优先 · 对话驱动 · MIT 开源</p>
 <p align="center">
-  <a href="https://archerthegoat.github.io/contextox-agent/">动态产品介绍</a> ·
-  <a href="https://archerthegoat.github.io/contextox-agent/downloads/contextox-demo-1.0.0-product-film.mp4">45 秒产品演示</a> ·
-  <a href="https://github.com/archerthegoat/contextox-agent/releases/tag/v1.0.0">获取 Demo 1.0.0</a>
-</p>
-<p align="center">语言 / Language: <strong>简体中文</strong> · <a href="README.en.md">English</a></p>
-<p align="center">
-  <a href="#problem">先看问题</a> ·
-  <a href="#workflow">工作方式</a> ·
-  <a href="#result">最终成果</a> ·
-  <a href="#scenarios">适用场景</a> ·
-  <a href="#difference">产品区别</a> ·
-  <a href="#start">开始体验</a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cantir-logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/cantir-logo-light.svg">
+    <img src="docs/assets/cantir-logo-light.svg" width="460" alt="Cantir — ContextOx v2">
+  </picture>
 </p>
 
-<a id="problem"></a>
+<h3 align="center">跨部门企业知识库与协同决策工作台 · 用轻量 Federated Harness 替代重型数据中台</h3>
 
-## 三个数都能算出来，真正没说清的是规则
+<p align="center">
+  直连企业现有只读多源数据库与多模态业务资料，在零跨部门原始数据泄漏的前提下，<br>
+  把分散在财务、业务与系统表中的口径冲突、隐性规则与血缘关系，治理为可审计的跨部门知识契约。
+</p>
 
-**同一份订单数据，华东金额到底是 689 元、440 元，还是 390 元？**
+<p align="center">
+  <code>Cantir · ContextOx v2</code> · <code>127.0.0.1 本地优先</code> · <code>DeepSeek Harness</code> · <code>MIT</code>
+</p>
 
-| 689 元 | 440 元 | 390 元 |
-| --- | --- | --- |
-| 所有状态直接相加 | 只统计已支付订单 | 已支付金额再扣除退款 |
+<p align="center">
+  <a href="https://archerthegoat.github.io/contextox-agent/"><strong>动态产品展示 (Live Showcase)</strong></a> ·
+  <a href="README.en.md"><strong>English</strong></a> ·
+  <a href="https://github.com/archerthegoat/contextox-agent/releases/tag/v1.0.0">v1.0.0 历史基线</a> ·
+  <a href="plugins/cantir-ui/README.md">Cordis UI 插件</a>
+</p>
 
-三个答案都有算法。真正影响结果的是：**哪些订单算进去、退款怎么处理、按哪个时间。**
+<p align="center">
+  <a href="#why-cantir">为什么需要 Cantir</a> ·
+  <a href="#workbench-preview">实时工作台</a> ·
+  <a href="#architecture">架构与核心能力</a> ·
+  <a href="#differentiation">差异化与边界</a> ·
+  <a href="#quickstart">快速启动</a> ·
+  <a href="#verification">验证与仓库结构</a>
+</p>
 
-现实里的业务问题也常常如此。一句“按地区统计订单金额”看起来很明确，真正开始做时才会发现，定义散落在字段、说明、历史代码和不同人的经验里。大家各自补上了一套默认理解，于是数字能算出来，却难以解释为什么这样算、谁决定过、以后还能不能继续用。
+---
 
-数契是一个本地优先的业务定义智能体。你选择资料、说出目标；它负责阅读证据、找出缺口，把会改变结果的问题交给人决定，再留下可以回看的候选定义。
+<a id="why-cantir"></a>
 
-> **模型负责理解、整理和追问；业务事实仍由人确认。**
+## 为什么需要 Cantir：同一份月度经营数据，为什么会吵出三个数字？
 
-*689、440、390 来自仓库中的公开合成资料，用于解释规则差异，不是客户数据，也不是数契已经执行并验证的业务计算结果。*
+当财务部与电商部坐在同一间会议室复盘 Q4 预算削减时，双方往往都带着“从库里跑出来、逻辑自洽”的报表——却完全对不上账。
 
-<a id="workflow"></a>
+仓库内置了一套**完全可复现的 505,600 行 / 11 张表人工合成脏数据集**（合成企业：**青岚轻户外 Qinglan Outdoor**，`2025-11` 至 `2026-11`，聚焦 `2026-10`「财务削减预算 × 电商执行」对账争议）：
 
-## 14 秒看懂一次完整工作过程
+### 1. 收入三数桥（2026-10）
 
-![数契：从选择资料到核对候选成果](docs/assets/demo-flow.webp)
+| 部门视角 | 指标口径 | 金额 | 关键差异项 |
+| --- | --- | ---: | --- |
+| **电商部** | 电商 GMV（支付口径） | **¥3,200 万** | 含平台优惠券与售前取消订单 |
+| **业务经营** | 电商有效成交 | **¥2,640 万** | 扣除平台补贴（`-¥230 万`）与 7 日售前取消（`-¥330 万`） |
+| **财务部** | 财务净确收（ASC 606 净额法） | **¥2,190 万** | 再扣减 T+8..21 售后退货（`-¥365 万`，T+21 退货合计 `-¥695 万`）及月末 3 日在途递延（`-¥85 万`） |
 
-| 01 选资料 | 02 说目标 | 03 人确认 | 04 看成果 |
+### 2. 营销费用与 ROI 桥（2026-10）
+
+| 部门视角 | 营销费用口径 | 费用金额 | 对应 ROI |
+| --- | --- | ---: | ---: |
+| **电商部** | 广告直投消耗（Direct Ad Spend） | **¥1,000 万** | **3.20x**（GMV ROI） |
+| **财务部** | 权责全口径营销（含 **`+¥140 万`** KOL 坑位费预提） | **¥1,140 万** | **1.92x**（净确收 ROI） |
+
+### 3. 更致命的隐性业务口径冲突：V5 / V6 VIP 权益例外
+
+如果只看统一 SQL 模型，系统会用全局 **T+21 退货窗口** 直接去评估高客单渠道的退货率并一刀切砍预算——却忽略了业务词典与 Q4 预算纪要里的关键规则：
+
+- **V5 资深露营家**（年有效消费 `≥ ¥5,000` 且近 12 个月复购 `≥ 3` 次）与 **V6 黑金装备官**（年有效消费 `≥ ¥15,000` 且复购 `≥ 6` 次）合计贡献 **41%** 的复购净确收，且平均退货率 `< 6%`。
+- **关键冲突点**：**V6 享有 T+30 退货豁免**，而统一知识模型的退货扣减口径是 **T+21**；直接拿统一 T+21 口径评价 V6 客群会系统性低估退货并误伤核心高价值客户留存。
+
+> **盲目 Text-to-SQL 读不懂非结构化业务红线；切片式向量 RAG 会把 V5/V6 阈值与 T+30/T+21 精确规则切碎。**
+>
+> Cantir 把结构化表模型、精确业务词典与多模态文档统一成**可检索、可溯源、受跨部门策略网关（PEP）保护的企业知识库**，让 AI 智能体在零越权的前提下直接发现口径冲突并交由双边人确认。
+
+*声明：青岚轻户外 505,600 行 / 11 张表数据集与上述经营数字均为仓库确定性生成的人工合成基准材料，非任何真实客户数据。*
+
+---
+
+<a id="workbench-preview"></a>
+
+## 实时工作台预览（Direction B 原生同屏协同）
+
+下图为本地实测截图：左侧为真实运行中的 **`DeepSeek-V4.1-Flash`** 对话智能体，右侧为零 iframe 嵌入的原生同屏知识库画布。
+
+<p align="center">
+  <img src="docs/assets/cantir-v2-workbench.png" width="960" alt="Cantir v2 Direction B 实时工作台：DeepSeek-V4.1-Flash 识别 V6 T+30 与 T+21 口径冲突，右侧同屏展示 23 节点 Obsidian 关联图谱与 BM25 检索">
+</p>
+
+- **左侧实时智能体协同**：模型调用受 PEP 保护的 BM25 MCP 工具 `kb_search_knowledge`，直接定位 **V6 享 T+30 退货豁免 vs 统一模型 T+21 退货口径** 的冲突点，并严格声明 `v1.0.0` 版本治理边界（不可由对话或单部门擅自改写口径）。
+- **右侧原生同屏 Sidecar（`shell.overlay`）**：左侧对话不跳转、不丢失上下文，右侧同屏提供 **23 节点 / 68 连线交互式 Obsidian 关联图谱**（支持按表与模型、业务概念、文档与多模态、部门过滤及展开字段层）、**SQLite FTS5 BM25 全文检索**、`上线知识库 / 导入与治理` 切换，以及可拖拽分屏 / `全屏` 展开。
+- **克制的 2 入口左侧导航**：仅保留 **知识库** 与 **组织与权限** 两个主入口 + 按当前角色 RBAC 动态过滤的 **部门工作空间**（跨部门协同 / 财务部 / 电商部）+ 左下角常驻模拟身份卡片（支持 `⌘K` 快速切换）。
+
+---
+
+<a id="architecture"></a>
+
+## 架构与核心能力
+
+<p align="center">
+  <img src="docs/assets/cantir-v2-architecture.svg" width="1040" alt="Cantir (ContextOx v2) 四层联邦跨部门知识库与决策架构图">
+</p>
+
+### 1. Direction B AI-Native 工作台（原生嵌入 `dsh --profile web`）
+
+- 通过零额外依赖、零构建步骤的原生 Cordis 插件 [`plugins/cantir-ui/`](plugins/cantir-ui/README.md) 直接挂载进 DeepSeek Harness Web UI。
+- **零 iframe、零外层套壳**：对话、轨迹、部门工作空间、右侧同屏 Sidecar（图谱 / 词典 / 血缘 / 治理池 / 组织权限）与 `127.0.0.1` 纯标准库 HTTP/WS 反向代理原生协同。
+
+### 2. 统一元数据 JSON + SQLite FTS5 BM25 + 多模态知识库（零向量库）
+
+- **在线库与治理池分离**：`上线知识库` 只呈现已生效知识资产，按 **跨部门共享库 / 财务部知识库 / 电商部知识库** 隔离；`导入与治理` 承载 3 阶段轻量治理流程与 **单活版本控制**（同一逻辑资产始终只有一个 Active 版本）。
+- **三种知识形态统一建模**：结构化数据模型、精确业务词典（如 V5/V6 分级与三数桥口径）、多模态文档（Markdown / SVG / PDF / 图片说明）统一封装为标准化 **Metadata JSON**，由 **SQLite FTS5 BM25** 提供毫秒级精确词法与口径检索——无需外接向量数据库，也不破坏精确数值与规则条款。
+- **双向图谱与实时数据核验**：同屏切换 **目录与内容**（含实时 DuckDB 只读样本预览）、**交互式 Obsidian 关联图谱** 与 **4 列字段级上下游血缘**。
+
+### 3. 零泄漏跨部门安全策略网关（PEP）与操作系统级进程隔离
+
+- **3 个 OS 隔离的 `dsh` 子进程**：`bu-finance`（`/bu/finance/`）、`bu-ecommerce`（`/bu/ecommerce/`）与 `federation-mediator`（`/bu/federation/`）各自拥有独立的 `DSH_HOME` 与会话存储。
+- **声明式 Lockdown Patch 强锁定**：在 Web 模式下禁用 **95 个**上游插件（SDK 模式禁用 68 个），关闭全部 **5 个**上游遥测与分析插件（`session-log-deepseek`、`otel`、`session-telemetry-otel`、`desktop-product-telemetry`、`product-analytics` 及相关反馈组件），**0 个** shell / 文件系统 / 编程 / 网页 / 子代理工具暴露，本地技能根目录严格锁定在仓库 `skills/` 下（`includeDefaultRoots: false`）。
+- **LLM 提示词之外的权威 Python PEP**：每个进程仅通过进程环境变量 `env` 接收一次性临时 `HMAC-SHA256` 能力令牌（永不落盘或写入 YAML），通过 `127.0.0.1/mcp/{bu_scope}`（`streamable-http`）访问 **16 个受 PEP 守卫的 MCP 工具**（`de_*` 6 个、`gov_*` 3 个、`kb_*` 7 个）。
+- **四级数据访问分级与不可变审计**：
+  - `PRIVATE_NEVER_CROSS`：PII、底价、公司总损益与薪酬表跨部门 **硬 403 拒绝**；
+  - `ELEVATION_GATED`：敏感成本字段仅支持带审计记录的 **临时提权授权**；
+  - `BOUNDARY_AGGREGATE`：跨部门聚合强制执行 **k-匿名底线（`HAVING COUNT(*) >= 10`）**；
+  - `SHARED_CONTRACT`：经双边确认并存证的跨部门共享契约；
+  - 每一次允许、拒绝、脱敏或抑制决策在返回前都会写入不可变的 SQLite `PolicyAuditReceipt`。
+
+### 4. 只读多源 `SourceAdapter` + 人工上传 + 确定性 8 类物理清洗
+
+- **绝不写源库**：假设企业已具备原始数据采集通道与异构数据库，通过只读 `SourceAdapter` 接入（已实现只读 **DuckDB** 与 **ClickHouse** 适配器，架构预留只读 **PostgreSQL** 接入能力）并支持手动上传 CSV / Parquet / Markdown / SVG / 图片。
+- **Zone 0 → Zone 1 确定性只读清洗视图**：在不改动任何原始表的前提下，确定性识别并隔离 **8 类物理脏数据异常**（重复订单版本、分/元单位混用与财务混排金额文本、UTC 与东八区跨月漂移、脏状态与 QA 测试污染/预提冲回、关联键格式漂移、重复退货 Webhook 重试、孤儿活动映射、PII 与受限字段剥离），编译为标准只读 Silver 视图。
+
+---
+
+<a id="differentiation"></a>
+
+## 诚实的差异化定位与 Demo v2 边界
+
+### 与常见工具路线的对比
+
+| 工具类型 | 核心假设与擅长场景 | 在跨部门口径争议中的局限 | Cantir (ContextOx v2) 的做法 |
 | --- | --- | --- | --- |
-| 明确这次允许查看哪些表格和说明 | 像和同事一样描述要解决的问题 | 智能体找出会改变结果的规则，由人回答 | 回看候选字段、资料关系、出处、变化和未知事项 |
+| **重型数据中台** | 集中式团队统一收口数仓、指标与权限 | 建设周期长、强耦合、难以适应自主部门敏捷迭代 | **联邦协同 Harness**：保留部门数据主权，用只读清洗视图 + PEP 网关 + 轻治理知识库替代重中台 |
+| **传统向量 RAG** | 语义近似检索非结构化文档 | 切块会割裂 V5/V6 阈值、T+21/T+30 规则与字段级血缘 | **Unified Metadata JSON + SQLite FTS5 BM25 + 关联图谱**：精确词法与结构化血缘并存，零向量库 |
+| **通用编程 Agent**（Codex / Claude Code） | 面向代码库执行开放式研发任务 | 默认依赖 shell/fs 读写权限，缺乏跨部门 4 级 PEP 与双边治理语义 | **声明式零编码沙箱**：禁用 shell/fs/telemetry，只暴露 16 个受审计 MCP 治理与检索工具 |
+| **BI 与 Text-to-SQL 工具** | 在已统一语义层上回答“现在是多少” | 口径未对齐时只会自动算出三个互相打架的数字 | 先通过清洗桥、业务词典与双边确认明确“**这个数应该怎么算**”，再输出可审计契约 |
 
-打开工作台，选中订单表、客户表和说明，然后直接发送：
+### Demo v2 明确边界（不夸大、不混同证据）
 
-> 我想按地区统计订单金额，并把退款和缺失金额的处理规则写清楚。
+- **严格本地回环**：服务与 MCP 网关强制仅绑定 `127.0.0.1`，不提供云托管、远程访问、云同步或远程多人实时协作。
+- **本地模拟身份**：部门与角色切换属于单机演示模拟（`local-simulated-bu-actor`），不是企业级 SSO。
+- **合成基准数据集**：505,600 行 / 11 张表青岚轻户外数据是确定性生成的合成脏数据，用于验证清洗、冲突发现与跨部门零泄漏隔离，不构成真实商业客户价值证明。
+- **严格区分证据通道**：自动化单测、构建、浏览器检查、真实模型试跑、人工工作台验收（在人工签字前始终保持 `PENDING`）与用户价值彼此独立，低层级通过绝不自动推导高层级通过。
+- **完成语义边界**：`agent_end`、单部门回复或单边点击不等于任务完成或跨部门契约发布；只有具备双边确认存证与证据锚点的状态跃迁才构成契约发布。
 
-资料与目标足够明确时，发送消息就会推进。遇到证据无法决定的业务规则，智能体会停下来说明为什么要问、不同回答会影响什么；人的回答会先被整理成可核对的卡片，确认后再继续更新候选成果。
+---
 
-没有模型密钥也可以点击 **体验公开示例**，先查看一份已经完成的合成候选成果，再亲自走一遍完整流程。
+<a id="quickstart"></a>
 
-<details>
-<summary>查看当前工作台静态大图</summary>
+## 快速启动（本地运行）
 
-![回答确认后的候选字段与关系](docs/assets/demo-real.jpg)
+### 环境要求
 
-</details>
+- Python **`3.14.7`**（见 `.python-version`）
+- [UV](https://docs.astral.sh/uv/)（使用锁定 `uv.lock`）
+- Node.js **`22.19+`**（用于检查原生 Cordis 插件及构建可选静态前端）
 
-<a id="result"></a>
+### 4 条命令启动 Cantir v2 工作台
 
-## 最后留下的，不只是一段对话
-
-![从资料、问题和人的决定形成可回看的候选定义](docs/assets/readme-definition-package.svg)
-
-一次任务完成后，重要的不是智能体说了多少，而是后来的人还能不能回答这些问题：
-
-- **它代表什么：** 字段、指标、关系或规则的业务含义是什么？
-- **依据在哪里：** 使用了哪些资料版本，引用了哪一行、哪一段或哪个字段？
-- **人决定了什么：** 哪些规则不能从数据推断，由谁在本轮确认？
-- **这次改了什么：** 回答前后，候选定义发生了哪些变化？
-- **还有什么不知道：** 哪些缺口、例外和风险仍然没有解决？
-
-Demo 1.0.0 的终点是**可核对的候选定义**，不是正式批准的企业定义。正式发布、跨任务批准知识复用、负责人和适用范围治理，以及下游自动交付，仍属于后续方向。
-
-<a id="scenarios"></a>
-
-## 不是只有报表对不上时才需要它
-
-数契面向的是一类共同任务：资料已经不少，但真正决定结果的业务意思还没有被完整写下来。
-
-| 当你遇到 | 可以带入的资料 | 数契帮助梳理 | 当前形成的结果 |
-| --- | --- | --- | --- |
-| **同一个数字有多种算法** | 订单、退款、客户表和指标说明 | 状态范围、退款归属、时间口径、地区来源 | 带出处和未知事项的候选字段与规则 |
-| **准备调整埋点、数仓或分析逻辑** | 事件表、DDL、查询、说明和性能记录 | 事件唯一键、去重层级、用户标识、时间窗口、漏斗顺序 | 改造前需要确认的定义、证据与验收问题 |
-| **要把业务需求交给 Codex 或数据团队实现** | 需求文档、样例数据、表结构和历史讨论 | 粒度、身份、时间、映射、例外与缺失处理 | 可人工交接的候选定义，减少执行阶段继续猜测 |
-
-例如，在日均数亿条埋点的行为分析系统里，表模型、排序、索引、预聚合和漏斗计算看起来都是性能选择，背后却同时包含事件怎样去重、用户怎样识别、跨天怎样合并、漏斗怎样判定，以及如何证明结果没有算错。数契当前不会替你优化数据库；它帮助你在动代码之前，先把这些决定、依据和待确认问题整理清楚。
-
-公开合成案例也可以作为一次业务定义练习：学习者不仅要得到答案，还要能解释判断依据、识别仍缺少的信息，并在新案例中重新完成关键步骤。练习中的确认只代表模拟裁决，不会被写成真实企业事实。
-
-这些都是产品希望验证的任务类型，不是客户案例、性能基准或已经证明的提效结果。
-
-<a id="difference"></a>
-
-## 和 Codex、问数工具、数据平台有什么区别
-
-数契不试图替代这些工具。它聚焦的是它们之前经常被忽略的一步：**当目标看起来明确、业务定义其实还有多种理解时，先把意思说清楚。**
-
-| 工具类型 | 通常从哪里开始 | 主要产出 | 和数契的关系 |
-| --- | --- | --- | --- |
-| **通用智能体，如 Codex、Claude Code** | 一个需要完成的目标，以及可用的代码和上下文 | 代码、研究、文档或其他任务结果 | 定义明确后适合继续执行；配置充分时也能完成定义整理，是数契必须正面对比的基线 |
-| **BI 与问数工具** | 已经建设好的指标体系或语义模型 | 查询结果、图表和分析 | 擅长回答“现在是多少”；数契先处理“这个数究竟应该怎么算” |
-| **数据目录与治理平台** | 企业元数据、血缘、权限和资产目录 | 可发现、可管理的数据资产 | 数契未来可以读取这些上下文，但不重复建设企业数据底座 |
-| **数契当前方向** | 一组授权资料，以及仍存在多种理解的业务问题 | 有证据、有人确认、保留变化与未知的候选定义 | 作为业务、数据与后续执行工具之间的定义交接层 |
-
-数契真正下注的不是聊天界面、提示词、资料读取或“拥有记忆”。这些能力通用智能体同样可以具备。它更关注把下面几件事做成稳定的产品状态：
-
-1. 定义必须能回到证据，而不是只给出听起来合理的结论。
-2. 证据不能决定的地方，要转成具体、可回答、能说明影响的问题。
-3. 人的回答、候选内容、已确认事实和仍未知事项必须保持区别。
-4. 每次变化都应留下版本、原因和可复核路径，之后才能安全复用或交接。
-
-这仍是**待验证的产品差异化**，不是已经成立的绝对优势。数契会使用同一材料、任务和时间边界，与配置合理的 Codex／Claude Code 比较关键遗漏、澄清质量、人工修改和后续复用成本；如果结果和总投入相当，就应如实保留结论并重新评估产品价值。
-
-<a id="roadmap"></a>
-
-## 现在、接下来和更远处
-
-| 阶段 | 要解决的问题 | 状态 |
-| --- | --- | --- |
-| **现在：把一次争议说清楚** | 在本地选择资料、连续对话、提出澄清、确认回答，形成字段和关系候选，回看出处、变化和未知事项 | Demo 1.0.0 已提供；真实业务价值仍待验证 |
-| **接下来：让确认过的定义可以复用** | 补齐适用范围、版本、负责人和验收条件，在后续任务中使用已批准内容而不是重新猜测 | 产品方向，尚未作为 1.0.0 能力交付 |
-| **更远处：让定义参与真实交付** | 把已确认定义交给 Codex、数据团队或其他工程智能体，把实现与验证结果接回同一条记录 | 长期愿景，取决于真实任务和安全边界 |
-| **有实际需要后：连接企业上下文** | 在权限、范围、版本和审计可控时，只读连接数据库元数据、数据目录和业务文档 | 条件性方向，不预先建设连接器生态 |
-
-数契想成为业务、数据与智能体之间的**定义交接层**：让每个字段、指标和数据改造都能回答，它代表什么、依据在哪里、谁做了决定、改了什么，以及怎样证明没有算错。
-
-它不是一个更会写 SQL 的聊天框，也不会为了远期愿景提前变成数据目录、权限平台、通用编程智能体或生产数据库操作工具。
-
-<a id="start"></a>
-
-## 开始体验
-
-### 先看公开演示
-
-- [打开动态产品介绍](https://archerthegoat.github.io/contextox-agent/)：无需安装，了解问题、过程、区别和边界。
-- [观看 45 秒产品演示](https://archerthegoat.github.io/contextox-agent/downloads/contextox-demo-1.0.0-product-film.mp4)：连续查看一轮工作台操作。
-- [English dynamic introduction](https://archerthegoat.github.io/contextox-agent/presentation-en.html#1)：英文版动态 HTML、对比和产品边界。
-- [English product film](https://archerthegoat.github.io/contextox-agent/downloads/contextox-demo-1.0.0-product-film-en.mp4)：英文字幕与同一套 45 秒工作流。
-- [English presentation PDF](https://archerthegoat.github.io/contextox-agent/downloads/contextox-demo-1.0.0-presentation-en.pdf) · [English one-pager](https://archerthegoat.github.io/contextox-agent/downloads/contextox-demo-1.0.0-one-pager-en.pdf)
-- [查看 Demo 1.0.0 Release](https://github.com/archerthegoat/contextox-agent/releases/tag/v1.0.0)：当前提供源码和公开合成示例。
-
-动态介绍在浏览器中运行，右上角的 **English** / **Chinese** 会保留当前页码，在两种语言之间切换。
-
-### 在本机运行
-
-需要 Python `3.14.7`、[UV](https://docs.astral.sh/uv/) 和 Node.js `22.19.0` 以上版本：
-
-~~~sh
+```bash
 git clone https://github.com/archerthegoat/contextox-agent.git
 cd contextox-agent
-uv sync --locked
-npm --prefix web ci --ignore-scripts
-npm --prefix web run build
-uv run --locked contextox start --agent-profile demo-fast --open-browser
-~~~
+uv sync --frozen
+uv run cantir doctor
 
-服务默认打开 <http://127.0.0.1:8787>。保持终端运行，按 `Ctrl+C` 停止。当前 Release 还没有预构建安装包；首次体验请按源码方式启动。
+# 方式 A：离线 / 确定性本地体验（无需 API Key，完整体验知识库、BM25、图谱、清洗与 403 安全沙箱）
+uv run cantir start --host 127.0.0.1 --port 8765
 
-公开示例不需要模型密钥。亲自分析资料时，在工作台左下角打开 **模型设置**，填入自己的 DeepSeek 模型密钥。默认保存在 macOS Keychain，不会写入工作区数据库或浏览器存储；保存设置本身不会调用模型，只有发送消息才可能产生费用。
+# 方式 B：接入实时 DeepSeek 模型（默认模型 deepseek-flash = DeepSeek-V4.1-Flash）
+uv run cantir start --host 127.0.0.1 --port 8765 --env-file .env
+```
+
+启动后在浏览器打开 **`http://127.0.0.1:8765/`**（自动进入 `/bu/federation/` 跨部门协同视图，并按需拉起隔离的财务部与电商部进程）。按 `Ctrl+C` 停止并回收全部子进程。
 
 <details>
-<summary>通过环境变量或本地配置文件提供模型密钥</summary>
+<summary><strong>模型密钥与确定性数据集选项</strong></summary>
 
-读取顺序为：`DEEPSEEK_API_KEY` 环境变量 → `--env-file` 指定文件 → macOS Keychain。
-
-~~~dotenv
-DEEPSEEK_API_KEY=your-deepseek-api-key
-~~~
-
-~~~sh
-chmod 600 contextox.env
-uv run --locked contextox start --agent-profile demo-fast --env-file ./contextox.env --open-browser
-~~~
-
-程序不会自动寻找 `.env`，网页也不会创建或改写配置文件。
+- **密钥读取优先级**：`DEEPSEEK_API_KEY` 环境变量 → 显式传入的 `--env-file <path>` → macOS Keychain。程序**不会**自动扫描或上传 `.env`，请确保本地密钥文件权限为 `chmod 600` 且永不提交至 Git。
+- **手动生成 505,600 行合成数据集**（首次启动已自动初始化，也可独立运行）：
+  ```bash
+  uv run cantir data seed --output data/generated/finance-ecom-v2 --seed 42
+  ```
+- **兼容 CLI 别名**：`uv run cantir ...` 与 `uv run contextox ...` 指向同一入口。
 
 </details>
 
-## 数据与能力边界
+---
 
-| 需要知道的事 | Demo 1.0.0 的处理方式 |
-| --- | --- |
-| **资料范围** | 只处理你在当前工作区明确选择和授权的资料，不枚举任意路径 |
-| **本地保存** | 工作区、资料、对话、草案、回答和执行记录保存在 `~/Library/Application Support/ContextOx/` |
-| **发送给模型** | 导入与预览在本机完成；发送消息后，只有本轮选定范围内、受预算限制的必要上下文会交给 DeepSeek |
-| **服务边界** | 只绑定 `127.0.0.1`，不提供远程访问、云同步或多人协作 |
-| **执行权限** | 不提供任意文件、SQL、Shell 或代码执行，不写生产数据库 |
-| **成果状态** | 字段、关系和规则始终是待核对的候选内容，不自动成为正式企业定义 |
+<a id="verification"></a>
 
-**当前已经包含：** 连续对话、精确资料范围、发送即推进、澄清卡片、回答确认、字段与关系候选、引用、导出和失败恢复。
+## 验证命令与仓库结构
 
-**当前暂未包含：** 正式定义发布、跨任务批准知识复用、云同步、多用户协作、其他模型供应商，以及 Windows／Linux 运行包。
+### 本地验证命令
 
-工程测试、合成模型响应、真实模型试跑、浏览器检查、人工验收和真实用户价值会分别记录，不互相替代。请只导入和发送你有权使用的资料。
+```bash
+# 1. 运行环境、dsh 二进制、DuckDB、MCP 与 Lockdown Patch 自检
+uv run cantir doctor
 
-## 带一个真实问题，一起把它做成
+# 2. Python 语法编译与全部标准库单元测试（含零泄漏、Token 伪造、k-匿名、BM25、图谱、Cordis 插件与 E2E）
+uv run python -m compileall -q src tests
+uv run python -m unittest discover -s tests -v
 
-数契现在最需要的不只是更多代码，还需要那些真正发生在指标会、数据仓库、BI、数据治理和交付现场里的问题：**同一个词为什么有三种算法？这列到底该听谁的？改完以后谁会受影响？**
+# 3. 原生 Cordis UI 插件语法校验
+node --check plugins/cantir-ui/index.js && node --check plugins/cantir-ui/client.js
 
-- 带一个可以脱敏或改写为合成数据的问题，一起打磨产品。
-- 贡献业务定义方法、演示案例、交互建议、代码、测试或文档。
-- 在 [GitHub Issues](https://github.com/archerthegoat/contextox-agent/issues) 留下问题，或联系维护者 [@archerthegoat](https://github.com/archerthegoat)。中文和英文都可以。
-
-提交案例时请只使用合成或已脱敏材料，不要上传模型密钥、客户资料、私人数据或原始模型响应。
-
-<details>
-<summary><strong>面向贡献者：架构、目录与检查</strong></summary>
-
-### 最小架构
-
-~~~text
-浏览器 Workbench
-       │ HTTP / SSE
-       ▼
-本地 Python 服务 ── SQLite 状态与审计
-       │ 受限请求
-       ▼
-配置的模型服务
-~~~
-
-ContextOx 自己负责资料范围、任务状态、澄清、确认、证据、持久化和完成语义；模型只在受限上下文中参与理解、整理和工具选择。模型停止输出不等于任务完成，普通聊天也不会自动成为已确认事实。
-
-### 仓库目录
-
-~~~text
-src/contextox/   Python 服务、业务状态与智能体循环
-web/             React + TypeScript 工作台
-site/            动态产品介绍与 GitHub Pages 内容
-video/           45 秒产品演示的 Remotion 工程
-tests/           Python 标准库测试
-scripts/         生成、检查、演示与发布脚本
-docs/            架构、验收、交付记录与展示素材
-~~~
-
-### 本地检查
-
-~~~sh
-uv run --locked contextox doctor
-uv run --locked python -m compileall -q src tests
-uv run --locked python -m unittest discover -s tests
+# 4. OpenAPI → TypeScript 契约零漂移检查与前端构建测试
+npm --prefix web ci --ignore-scripts
 npm --prefix web run check:api
 npm --prefix web run typecheck
 npm --prefix web test
 npm --prefix web run build
-~~~
+
+# 5. 展示站点与文档链接校验
+python3 scripts/check_showcase.py
+```
+
+### 仓库目录结构
+
+```text
+src/contextox/       Python 控制面：FastAPI API、Authoritative PEP、Loopback MCP 网关、
+                     3-BU dsh 隔离运行时、SQLite/FTS5 BM25 存储、Zone 1 清洗引擎与 SourceAdapter
+plugins/cantir-ui/   Direction B 原生 Cordis UI 插件（零额外依赖、零构建、同屏 Sidecar 与 Obsidian 图谱）
+skills/              仓库内锁定技能目录（如 skills/de-semantic-profiler/SKILL.md，隔离宿主机技能）
+tests/               Python 标准库测试套件（Lockdown、PEP 403、清洗、BM25、图谱、RBAC、插件与 E2E）
+scripts/             数据集生成、OpenAPI 类型生成、展示站点检查与发布辅助脚本
+site/                中英文双语交互式产品展示站（GitHub Pages）
+web/                 React + TypeScript 类型生成契约测试与旧版独立 SPA 回退入口
+docs/                v2 架构与迁移报告、品牌/架构可视化素材（docs/assets/）及 v1 历史归档（docs/archive/v1/）
+```
 
 ### 进一步阅读
 
-- [Demo 1.0.0 Release 说明](docs/releases/v1.0.0.md)
-- [开发路径图](开发路径图.md)
-- [架构与迁移报告](docs/架构与迁移报告.md)
-- [Agent 主导 Workbench 本地验收](docs/Agent主导Workbench本地验收.md)
+- [`plugins/cantir-ui/README.md`](plugins/cantir-ui/README.md) — Direction B 原生 Cordis UI 插件架构与挂载槽位说明
+- [`docs/架构与迁移报告.md`](docs/架构与迁移报告.md) — ContextOx v2 架构、隔离模型、失败态与验收权威文档
+- [`开发路径图.md`](开发路径图.md) — 人工维护的产品与开发路径图
+- [`docs/archive/v1/releases/v1.0.0.md`](docs/archive/v1/releases/v1.0.0.md) — `v1.0.0` 历史基线归档说明
 
-</details>
+---
 
-## License
+## 开源协议与贡献规范
 
-[MIT](LICENSE) · 公开示例全部为人工合成材料。
+- 本项目基于 [**MIT License**](LICENSE) 开源。
+- 欢迎在 [GitHub Issues](https://github.com/archerthegoat/contextox-agent/issues) 分享脱敏或合成的跨部门指标争议案例、清洗规则、测试或交互反馈，或联系维护者 [@archerthegoat](https://github.com/archerthegoat)。
+- **安全红线**：提交 Issue、PR 或案例时，**严禁上传任何模型 API Key、真实企业/客户私有数据、未脱敏数据库导出或原始模型供应商载荷**；请仅使用人工合成或彻底脱敏材料。

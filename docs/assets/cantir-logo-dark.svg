@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 88" width="500" height="88" role="img" aria-label="Cantir — ContextOx v2">
+  <title>Cantir — ContextOx v2</title>
+  <g transform="translate(16 24) scale(1.25)">
+    <path d="M0 8H8V24H44V32H0Z" fill="#F8FAFC"/>
+    <path d="M16 0H60V24H52V8H16Z" fill="#F8FAFC"/>
+    <rect x="16" y="15" width="28" height="2" fill="#22D3EE"/>
+  </g>
+  <line x1="112" y1="20" x2="112" y2="68" stroke="#334155" stroke-width="1.5"/>
+  <text x="132" y="50" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="38" font-weight="700" letter-spacing="-0.8">Cantir</text>
+  <rect x="254" y="25" width="144" height="26" rx="13" fill="#083344" stroke="#22D3EE" stroke-opacity="0.45" stroke-width="1"/>
+  <circle cx="269" cy="38" r="3.5" fill="#22D3EE"/>
+  <text x="280" y="42" fill="#67E8F9" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.6">CONTEXTOX v2</text>
+  <text x="133" y="71" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500">Cross-BU Knowledge Base &amp; Federated Decision Harness</text>
+</svg>
