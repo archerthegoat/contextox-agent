@@ -281,6 +281,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{ws_id}/kb/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Kb Asset */
+        post: operations["create_kb_asset_api_workspaces__ws_id__kb_assets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{ws_id}/kb/business-confirm": {
         parameters: {
             query?: never;
@@ -308,6 +325,23 @@ export interface paths {
         get?: never;
         /** Update Kb Canvas Tables */
         put: operations["update_kb_canvas_tables_api_workspaces__ws_id__kb_canvas_tables_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/kb/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Kb Catalog */
+        get: operations["get_kb_catalog_api_workspaces__ws_id__kb_catalog_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -417,6 +451,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{ws_id}/kb/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Kb Graph */
+        get: operations["get_kb_graph_api_workspaces__ws_id__kb_graph_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{ws_id}/kb/pipeline": {
         parameters: {
             query?: never;
@@ -461,6 +512,23 @@ export interface paths {
         get?: never;
         /** Update Kb Schema Draft */
         put: operations["update_kb_schema_draft_api_workspaces__ws_id__kb_schema_draft_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{ws_id}/kb/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search Kb */
+        get: operations["search_kb_api_workspaces__ws_id__kb_search_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1813,6 +1881,137 @@ export interface components {
             version: string;
         };
         /**
+         * KbAssetCreateRequest
+         * @description Validated request to publish a Glossary or Doc/Multimodal asset into KB v2.
+         */
+        KbAssetCreateRequest: {
+            /**
+             * Access Tier
+             * @default SHARED_CONTRACT
+             * @enum {string}
+             */
+            access_tier: "PRIVATE_NEVER_CROSS" | "ELEVATION_GATED" | "BOUNDARY_AGGREGATE" | "SHARED_CONTRACT";
+            /**
+             * Asset Kind
+             * @enum {string}
+             */
+            asset_kind: "glossary" | "doc_multimodal";
+            /** Bound Fields */
+            bound_fields?: string[];
+            /** Bound Tables */
+            bound_tables?: string[];
+            /** Content Md */
+            content_md: string;
+            /** Keywords */
+            keywords?: string[];
+            /**
+             * Library Scope
+             * @default shared
+             * @enum {string}
+             */
+            library_scope: "shared" | "fin_bu" | "ecom_bu";
+            /**
+             * Media Svg
+             * @default
+             */
+            media_svg: string;
+            /**
+             * Mime Type
+             * @default text/markdown
+             */
+            mime_type: string;
+            /**
+             * Owner Bu
+             * @default federation_mediator
+             * @enum {string}
+             */
+            owner_bu: "fin_bu" | "ecom_bu" | "federation_mediator";
+            /** Source Upload Id */
+            source_upload_id?: string | null;
+            /** Summary Zh */
+            summary_zh: string;
+            /** Title Zh */
+            title_zh: string;
+        };
+        /**
+         * KbAssetRecord
+         * @description Unified Metadata JSON knowledge asset (business glossary, doc, or multimodal SVG/media).
+         */
+        KbAssetRecord: {
+            /**
+             * Access Tier
+             * @default SHARED_CONTRACT
+             * @enum {string}
+             */
+            access_tier: "PRIVATE_NEVER_CROSS" | "ELEVATION_GATED" | "BOUNDARY_AGGREGATE" | "SHARED_CONTRACT";
+            /** Asset Id */
+            asset_id: string;
+            /**
+             * Asset Kind
+             * @enum {string}
+             */
+            asset_kind: "data_model" | "glossary" | "doc_multimodal";
+            /** Bound Fields */
+            bound_fields?: string[];
+            /** Bound Tables */
+            bound_tables?: string[];
+            /** Content Md */
+            content_md: string;
+            /** Created At */
+            created_at: string;
+            /** Keywords */
+            keywords?: string[];
+            /**
+             * Library Scope
+             * @enum {string}
+             */
+            library_scope: "shared" | "fin_bu" | "ecom_bu";
+            /**
+             * Lifecycle
+             * @default active_kb
+             * @enum {string}
+             */
+            lifecycle: "inbox_raw" | "active_kb" | "archived";
+            /**
+             * Media Svg
+             * @default
+             */
+            media_svg: string;
+            /** Metadata Json */
+            metadata_json?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Mime Type
+             * @default text/markdown
+             */
+            mime_type: string;
+            /**
+             * Owner Bu
+             * @default federation_mediator
+             * @enum {string}
+             */
+            owner_bu: "fin_bu" | "ecom_bu" | "federation_mediator";
+            /**
+             * Source Ref
+             * @default
+             */
+            source_ref: string;
+            /** Summary Zh */
+            summary_zh: string;
+            /** Title Zh */
+            title_zh: string;
+            /** Updated At */
+            updated_at: string;
+            /**
+             * Version
+             * @default v1.0.0
+             */
+            version: string;
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
          * KbBusinessConfirmRequest
          * @description CAS-protected Step 5 business-side confirmation by Finance BU or E-commerce BU.
          */
@@ -1904,6 +2103,39 @@ export interface components {
             tables: string[];
         };
         /**
+         * KbCatalogResponse
+         * @description PEP-filtered unified Enterprise Knowledge Base catalog (models, glossaries, docs, inbox).
+         */
+        KbCatalogResponse: {
+            /** Active Models */
+            active_models: components["schemas"]["KnowledgeBaseEntryRecord"][];
+            /**
+             * Actor Bu
+             * @enum {string}
+             */
+            actor_bu: "fin_bu" | "ecom_bu" | "federation_mediator";
+            /** Actor Role */
+            actor_role: string;
+            /** Archived Models */
+            archived_models: components["schemas"]["KnowledgeBaseEntryRecord"][];
+            /** Doc Multimodal Assets */
+            doc_multimodal_assets: components["schemas"]["KbAssetRecord"][];
+            /** Glossary Assets */
+            glossary_assets: components["schemas"]["KbAssetRecord"][];
+            /** Inbox Tables */
+            inbox_tables: components["schemas"]["DataSourceRecord"][];
+            /** Inbox Uploads */
+            inbox_uploads: components["schemas"]["UploadedFileRecord"][];
+            library_counts: components["schemas"]["KbLibraryCounts"];
+            /**
+             * Library Scope
+             * @enum {string}
+             */
+            library_scope: "all" | "shared" | "fin_bu" | "ecom_bu";
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
          * KbCloneDraftRequest
          * @description Optional overrides when cloning an existing Enterprise KB entry into Step 4 draft.
          */
@@ -1968,6 +2200,10 @@ export interface components {
          * @description List of active/published Enterprise Knowledge Base entries for a workspace.
          */
         KbEntryListResponse: {
+            /** Active Entries */
+            active_entries?: components["schemas"]["KnowledgeBaseEntryRecord"][];
+            /** Archived Versions */
+            archived_versions?: components["schemas"]["KnowledgeBaseEntryRecord"][];
             /** Entries */
             entries: components["schemas"]["KnowledgeBaseEntryRecord"][];
             /** Workspace Id */
@@ -2061,6 +2297,140 @@ export interface components {
              */
             idempotent_replay: boolean;
             schema_draft: components["schemas"]["KbSchemaDraftRecord"];
+        };
+        /**
+         * KbGraphEdge
+         * @description Directed or bidirectional typed link inside the Enterprise Knowledge Graph.
+         */
+        KbGraphEdge: {
+            /**
+             * Dashed
+             * @default false
+             */
+            dashed: boolean;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "join_key" | "defines_concept" | "documents" | "cleanses_into" | "owned_by" | "restricted_boundary" | "has_field";
+            /** Label Zh */
+            label_zh: string;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+        };
+        /**
+         * KbGraphNode
+         * @description Node inside the Obsidian-style bidirectional Enterprise Knowledge Graph.
+         */
+        KbGraphNode: {
+            /**
+             * Access Tier
+             * @enum {string}
+             */
+            access_tier: "PRIVATE_NEVER_CROSS" | "ELEVATION_GATED" | "BOUNDARY_AGGREGATE" | "SHARED_CONTRACT";
+            /** Asset Id */
+            asset_id?: string | null;
+            /** Bound Fields */
+            bound_fields?: string[];
+            /** Entry Id */
+            entry_id?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "department" | "data_model" | "source_table" | "glossary" | "doc_multimodal" | "field";
+            /** Label Zh */
+            label_zh: string;
+            /**
+             * Library Scope
+             * @enum {string}
+             */
+            library_scope: "shared" | "fin_bu" | "ecom_bu";
+            /**
+             * Locked
+             * @default false
+             */
+            locked: boolean;
+            /** Metadata Json */
+            metadata_json?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Owner Bu
+             * @enum {string}
+             */
+            owner_bu: "fin_bu" | "ecom_bu" | "federation_mediator";
+            /** Subtitle Zh */
+            subtitle_zh: string;
+            /** Table Name */
+            table_name?: string | null;
+        };
+        /**
+         * KbGraphResponse
+         * @description Obsidian-style bidirectional Knowledge Graph payload with PEP boundary locks.
+         */
+        KbGraphResponse: {
+            /** Edges */
+            edges: components["schemas"]["KbGraphEdge"][];
+            /** Include Fields */
+            include_fields: boolean;
+            /** Nodes */
+            nodes: components["schemas"]["KbGraphNode"][];
+            stats: components["schemas"]["KbGraphStats"];
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
+         * KbGraphStats
+         * @description Summary counts for the rendered Enterprise Knowledge Graph.
+         */
+        KbGraphStats: {
+            /** Doc Count */
+            doc_count: number;
+            /** Edge Count */
+            edge_count: number;
+            /** Field Count */
+            field_count: number;
+            /** Glossary Count */
+            glossary_count: number;
+            /** Model Count */
+            model_count: number;
+            /** Node Count */
+            node_count: number;
+            /** Table Count */
+            table_count: number;
+        };
+        /**
+         * KbLibraryCounts
+         * @description PEP-filtered active knowledge asset counts per library scope.
+         */
+        KbLibraryCounts: {
+            /**
+             * All
+             * @default 0
+             */
+            all: number;
+            /**
+             * Ecom Bu
+             * @default 0
+             */
+            ecom_bu: number;
+            /**
+             * Fin Bu
+             * @default 0
+             */
+            fin_bu: number;
+            /**
+             * Shared
+             * @default 0
+             */
+            shared: number;
         };
         /**
          * KbLineageConsumerNode
@@ -2354,6 +2724,72 @@ export interface components {
              * @default
              */
             source_mapping: string;
+        };
+        /**
+         * KbSearchHit
+         * @description Single SQLite FTS5 BM25 ranked search hit across glossaries, docs, and active models.
+         */
+        KbSearchHit: {
+            /**
+             * Access Tier
+             * @enum {string}
+             */
+            access_tier: "PRIVATE_NEVER_CROSS" | "ELEVATION_GATED" | "BOUNDARY_AGGREGATE" | "SHARED_CONTRACT";
+            /** Asset Id */
+            asset_id: string;
+            /**
+             * Asset Kind
+             * @enum {string}
+             */
+            asset_kind: "data_model" | "glossary" | "doc_multimodal";
+            /** Bound Fields */
+            bound_fields?: string[];
+            /** Bound Tables */
+            bound_tables?: string[];
+            /**
+             * Library Scope
+             * @enum {string}
+             */
+            library_scope: "shared" | "fin_bu" | "ecom_bu";
+            /** Metadata Json */
+            metadata_json?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Owner Bu
+             * @enum {string}
+             */
+            owner_bu: "fin_bu" | "ecom_bu" | "federation_mediator";
+            /** Score */
+            score: number;
+            /** Snippet Zh */
+            snippet_zh: string;
+            /** Summary Zh */
+            summary_zh: string;
+            /** Title Zh */
+            title_zh: string;
+        };
+        /**
+         * KbSearchResponse
+         * @description PEP-audited SQLite FTS5 BM25 search response (zero Vector DB).
+         */
+        KbSearchResponse: {
+            /**
+             * Engine
+             * @default sqlite_fts5_bm25
+             * @constant
+             */
+            engine: "sqlite_fts5_bm25";
+            /** Hits */
+            hits: components["schemas"]["KbSearchHit"][];
+            /** Query */
+            query: string;
+            /** Receipt Id */
+            receipt_id: string;
+            /** Total Hits */
+            total_hits: number;
+            /** Workspace Id */
+            workspace_id: string;
         };
         /**
          * KbSuperAdminQuickConfirmRequest
@@ -3439,7 +3875,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "csv" | "json" | "md" | "txt" | "xlsx";
+            kind: "csv" | "json" | "md" | "txt" | "xlsx" | "pdf" | "png" | "jpg" | "jpeg" | "webp" | "svg";
             /** Relative Path */
             relative_path: string;
             /** Row Count */
@@ -4719,6 +5155,77 @@ export interface operations {
             };
         };
     };
+    create_kb_asset_api_workspaces__ws_id__kb_assets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ws_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KbAssetCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbAssetRecord"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     confirm_kb_business_api_workspaces__ws_id__kb_business_confirm_post: {
         parameters: {
             query?: never;
@@ -4812,6 +5319,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KbCanvasTablesResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_kb_catalog_api_workspaces__ws_id__kb_catalog_get: {
+        parameters: {
+            query?: {
+                actor_bu?: "fin_bu" | "ecom_bu" | "federation_mediator";
+                actor_role?: string;
+                library_scope?: "all" | "shared" | "fin_bu" | "ecom_bu";
+            };
+            header?: never;
+            path: {
+                ws_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbCatalogResponse"];
                 };
             };
             /** @description Bad Request */
@@ -5284,6 +5862,79 @@ export interface operations {
             };
         };
     };
+    get_kb_graph_api_workspaces__ws_id__kb_graph_get: {
+        parameters: {
+            query?: {
+                actor_bu?: "fin_bu" | "ecom_bu" | "federation_mediator";
+                actor_role?: string;
+                library_scope?: "all" | "shared" | "fin_bu" | "ecom_bu";
+                include_fields?: boolean;
+                expand_node_id?: string | null;
+            };
+            header?: never;
+            path: {
+                ws_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbGraphResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_kb_pipeline_api_workspaces__ws_id__kb_pipeline_get: {
         parameters: {
             query?: never;
@@ -5444,6 +6095,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KbSchemaDraftRecord"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_kb_api_workspaces__ws_id__kb_search_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                actor_bu?: "fin_bu" | "ecom_bu" | "federation_mediator";
+                actor_role?: string;
+                library_scope?: "all" | "shared" | "fin_bu" | "ecom_bu";
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                ws_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbSearchResponse"];
                 };
             };
             /** @description Bad Request */
@@ -6511,7 +7235,7 @@ export interface operations {
                      * @default auto
                      * @enum {string}
                      */
-                    kind?: "auto" | "csv" | "json" | "md" | "txt" | "xlsx";
+                    kind?: "auto" | "csv" | "json" | "md" | "txt" | "xlsx" | "pdf" | "png" | "jpg" | "jpeg" | "webp" | "svg";
                 };
                 "multipart/form-data": {
                     /** @default ecom_bu */

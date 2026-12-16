@@ -59,16 +59,21 @@ from contextox.models import (
     DoctorReport,
     ErrorResponse,
     HealthResponse,
+    KbAssetCreateRequest,
+    KbAssetRecord,
     KbBusinessConfirmRequest,
     KbBusinessConfirmResponse,
     KbCanvasTablesResponse,
     KbCanvasTablesUpdateRequest,
+    KbCatalogResponse,
     KbCloneDraftRequest,
     KbCloneDraftResponse,
     KbEntryListResponse,
     KbEntryViewDataResponse,
     KbFinalApproveRequest,
     KbFinalApproveResponse,
+    KbGraphResponse,
+    KbLibraryScopeFilter,
     KbPipelineResponse,
     KbPushReviewRequest,
     KbSavedViewCreateRequest,
@@ -76,6 +81,7 @@ from contextox.models import (
     KbSavedViewRecord,
     KbSchemaDraftRecord,
     KbSchemaDraftUpdateRequest,
+    KbSearchResponse,
     KbSuperAdminQuickConfirmRequest,
     KbSuperAdminQuickConfirmResponse,
     MissionListResponse,
@@ -1018,6 +1024,21 @@ def create_app(
                 "sha256": record.sha256,
             },
         )
+        events.publish(
+            workspace_id=ws_id,
+            bu_id=record.bu_id,
+            event_type="kb_catalog_updated",
+            phase="kb_catalog",
+            title=f"知识库待治理收件箱已新增文件：{record.filename}",
+            detail=f"类型 {record.kind.upper()} · {record.byte_size:,} 字节",
+            payload={
+                "action": "upload_created",
+                "upload_id": record.upload_id,
+                "filename": record.filename,
+                "kind": record.kind,
+                "emitted_at": utc_now_rfc3339(),
+            },
+        )
         return record
 
     @app.get(
@@ -1174,9 +1195,146 @@ def create_app(
         tags=["kb-pipeline"],
     )
     def list_kb_entries(ws_id: str) -> KbEntryListResponse:
+        all_entries = store.list_kb_entries(ws_id)
         return KbEntryListResponse(
             workspace_id=ws_id,
-            entries=store.list_kb_entries(ws_id),
+            entries=all_entries,
+            active_entries=[e for e in all_entries if e.status == "active"],
+            archived_versions=[e for e in all_entries if e.status != "active"],
+        )
+
+    @app.get(
+        "/api/workspaces/{ws_id}/kb/catalog",
+        response_model=KbCatalogResponse,
+        responses=error_responses,
+        tags=["kb-v2"],
+    )
+    def get_kb_catalog(
+        ws_id: str,
+        actor_bu: BuId = Query(default="federation_mediator"),
+        actor_role: str = Query(default="bu_analyst"),
+        library_scope: KbLibraryScopeFilter = Query(default="all"),
+    ) -> KbCatalogResponse:
+        return store.get_kb_catalog(
+            ws_id,
+            actor_bu=actor_bu,
+            actor_role=actor_role,
+            library_scope=library_scope,
+        )
+
+    @app.post(
+        "/api/workspaces/{ws_id}/kb/assets",
+        response_model=KbAssetRecord,
+        status_code=201,
+        responses=error_responses,
+        tags=["kb-v2"],
+    )
+    def create_kb_asset(
+        ws_id: str,
+        payload: KbAssetCreateRequest,
+    ) -> KbAssetRecord:
+        record = store.create_kb_asset(
+            workspace_id=ws_id,
+            title_zh=payload.title_zh,
+            asset_kind=payload.asset_kind,
+            library_scope=payload.library_scope,
+            summary_zh=payload.summary_zh,
+            content_md=payload.content_md,
+            access_tier=payload.access_tier,
+            owner_bu=payload.owner_bu,
+            bound_tables=payload.bound_tables,
+            bound_fields=payload.bound_fields,
+            keywords=payload.keywords,
+            mime_type=payload.mime_type,
+            media_svg=payload.media_svg,
+            source_upload_id=payload.source_upload_id,
+        )
+        events.publish(
+            workspace_id=ws_id,
+            bu_id=record.owner_bu,
+            event_type="kb_catalog_updated",
+            phase="kb_catalog",
+            title=f"知识库新增{'业务词典' if record.asset_kind == 'glossary' else '文档/多模态'}资产：{record.title_zh}",
+            detail=f"归属库 {record.library_scope} · 已建 SQLite FTS5 BM25 索引",
+            payload={
+                "action": "asset_created",
+                "asset_id": record.asset_id,
+                "asset_kind": record.asset_kind,
+                "library_scope": record.library_scope,
+                "title_zh": record.title_zh,
+                "emitted_at": utc_now_rfc3339(),
+            },
+        )
+        return record
+
+    @app.get(
+        "/api/workspaces/{ws_id}/kb/search",
+        response_model=KbSearchResponse,
+        responses=error_responses,
+        tags=["kb-v2"],
+    )
+    def search_kb(
+        ws_id: str,
+        q: str = Query(default="", max_length=300),
+        actor_bu: BuId = Query(default="federation_mediator"),
+        actor_role: str = Query(default="bu_analyst"),
+        library_scope: KbLibraryScopeFilter = Query(default="all"),
+        limit: int = Query(default=10, ge=1, le=50),
+    ) -> KbSearchResponse:
+        cleaned_q = q.strip()
+        hits = store.search_kb_bm25(
+            ws_id,
+            query=cleaned_q,
+            actor_bu=actor_bu,
+            actor_role=actor_role,
+            library_scope=library_scope,
+            limit=limit,
+        )
+        receipt = store.append_policy_audit_receipt(
+            workspace_id=ws_id,
+            bu_id=actor_bu,
+            actor_role=actor_role,
+            tool_name="kb_search_knowledge",
+            target_resource=f"kb_search:{library_scope}",
+            requested_tier="SHARED_CONTRACT",
+            decision="allow",
+            reason_code="kb_bm25_search_allowed",
+            detail=(
+                f"SQLite FTS5 BM25 检索完成（scope={library_scope}，命中 {len(hits)} 条受控资产，"
+                "已执行 4 级密级 PEP 过滤）。"
+            ),
+        )
+        policy._emit_receipt(receipt)
+        return KbSearchResponse(
+            workspace_id=ws_id,
+            query=cleaned_q,
+            engine="sqlite_fts5_bm25",
+            total_hits=len(hits),
+            hits=hits,
+            receipt_id=receipt.receipt_id,
+        )
+
+    @app.get(
+        "/api/workspaces/{ws_id}/kb/graph",
+        response_model=KbGraphResponse,
+        responses=error_responses,
+        tags=["kb-v2"],
+    )
+    def get_kb_graph(
+        ws_id: str,
+        actor_bu: BuId = Query(default="federation_mediator"),
+        actor_role: str = Query(default="bu_analyst"),
+        library_scope: KbLibraryScopeFilter = Query(default="all"),
+        include_fields: bool = Query(default=False),
+        expand_node_id: str | None = Query(default=None),
+    ) -> KbGraphResponse:
+        return store.build_kb_graph(
+            ws_id,
+            actor_bu=actor_bu,
+            actor_role=actor_role,
+            library_scope=library_scope,
+            include_fields=include_fields,
+            expand_node_id=expand_node_id,
         )
 
     @app.get(
@@ -1811,6 +1969,20 @@ def create_app(
                     "schema_sha256": resp.entry.schema_sha256,
                     "approved_by": resp.entry.approved_by,
                     "audit_receipt_id": resp.audit_receipt.receipt_id,
+                },
+            )
+            events.publish(
+                workspace_id=ws_id,
+                bu_id="federation_mediator",
+                event_type="kb_catalog_updated",
+                phase="kb_catalog",
+                title=f"知识库模型已发布新版本：{resp.entry.title_zh}（{resp.entry.version}）",
+                detail="旧版本已自动归档留存，当前仅最新版本保持生效中。",
+                payload={
+                    "action": "model_published",
+                    "entry_id": resp.entry.entry_id,
+                    "version": resp.entry.version,
+                    "emitted_at": utc_now_rfc3339(),
                 },
             )
         return resp

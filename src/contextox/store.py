@@ -22,6 +22,7 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import struct
 import threading
 from typing import Any, Callable, Iterator
 from uuid import uuid4
@@ -58,14 +59,27 @@ from contextox.models import (
     DirtyCellHighlight,
     DualBuAdjudicationRecord,
     ExecutionMode,
+    KbAssetKind,
+    KbAssetLifecycle,
+    KbAssetRecord,
     KbBusinessConfirmResponse,
     KbBusinessReviewState,
     KbCanvasTablesResponse,
+    KbCatalogResponse,
     KbCloneDraftResponse,
     KbConfirmDecision,
     KbConfirmationRecord,
     KbFinalApprovalState,
     KbFinalApproveResponse,
+    KbGraphEdge,
+    KbGraphEdgeKind,
+    KbGraphNode,
+    KbGraphNodeKind,
+    KbGraphResponse,
+    KbGraphStats,
+    KbLibraryCounts,
+    KbLibraryScope,
+    KbLibraryScopeFilter,
     KbLineageConsumerNode,
     KbLineageEdge,
     KbLineageGraph,
@@ -78,6 +92,7 @@ from contextox.models import (
     KbSavedViewRecord,
     KbSchemaDraftRecord,
     KbSchemaField,
+    KbSearchHit,
     KbSuperAdminQuickConfirmResponse,
     KbViewDataColumn,
     KbViewType,
@@ -517,17 +532,48 @@ CREATE TABLE IF NOT EXISTS kb_workspace_canvas (
 CREATE INDEX IF NOT EXISTS idx_kb_entries_ws_merged
     ON knowledge_base_entries (workspace_id, merged_at DESC);
 
-CREATE TRIGGER IF NOT EXISTS trg_kb_entries_no_update
-BEFORE UPDATE ON knowledge_base_entries
-BEGIN
-    SELECT RAISE(ABORT, 'knowledge_base_entries are immutable');
-END;
-
 CREATE TRIGGER IF NOT EXISTS trg_kb_entries_no_delete
 BEFORE DELETE ON knowledge_base_entries
 BEGIN
     SELECT RAISE(ABORT, 'knowledge_base_entries are immutable');
 END;
+
+CREATE TABLE IF NOT EXISTS kb_assets (
+    asset_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    library_scope TEXT NOT NULL DEFAULT 'shared',
+    asset_kind TEXT NOT NULL,
+    lifecycle TEXT NOT NULL DEFAULT 'active_kb',
+    title_zh TEXT NOT NULL,
+    summary_zh TEXT NOT NULL DEFAULT '',
+    content_md TEXT NOT NULL DEFAULT '',
+    mime_type TEXT NOT NULL DEFAULT 'text/markdown',
+    media_svg TEXT NOT NULL DEFAULT '',
+    access_tier TEXT NOT NULL DEFAULT 'SHARED_CONTRACT',
+    owner_bu TEXT NOT NULL DEFAULT 'federation_mediator',
+    bound_tables_json TEXT NOT NULL DEFAULT '[]',
+    bound_fields_json TEXT NOT NULL DEFAULT '[]',
+    keywords_json TEXT NOT NULL DEFAULT '[]',
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    version TEXT NOT NULL DEFAULT 'v1.0.0',
+    source_ref TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_kb_assets_ws_scope
+    ON kb_assets (workspace_id, library_scope, asset_kind, lifecycle);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS kb_assets_fts USING fts5(
+    doc_id UNINDEXED,
+    workspace_id UNINDEXED,
+    doc_type UNINDEXED,
+    title_tokens,
+    keywords_tokens,
+    body_tokens,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
 
 CREATE TABLE IF NOT EXISTS org_departments (
     workspace_id TEXT NOT NULL,
@@ -683,6 +729,40 @@ class GovernanceStore:
                     con.execute(
                         "ALTER TABLE knowledge_base_entries ADD COLUMN status TEXT NOT NULL DEFAULT 'active'"
                     )
+                # Ensure column-scoped immutability trigger (permits ONLY monotonic active -> archived/superseded archival)
+                con.execute("DROP TRIGGER IF EXISTS trg_kb_entries_no_update")
+                con.execute(
+                    """
+                    CREATE TRIGGER trg_kb_entries_no_update
+                    BEFORE UPDATE ON knowledge_base_entries
+                    WHEN NOT (
+                        OLD.status = 'active'
+                        AND NEW.status IN ('archived', 'superseded')
+                        AND OLD.entry_id IS NEW.entry_id
+                        AND OLD.workspace_id IS NEW.workspace_id
+                        AND OLD.draft_id IS NEW.draft_id
+                        AND OLD.version IS NEW.version
+                        AND OLD.title_zh IS NEW.title_zh
+                        AND OLD.summary_zh IS NEW.summary_zh
+                        AND OLD.source_tables_json IS NEW.source_tables_json
+                        AND OLD.fields_json IS NEW.fields_json
+                        AND OLD.schema_version IS NEW.schema_version
+                        AND OLD.schema_sha256 IS NEW.schema_sha256
+                        AND OLD.contract_sha256 IS NEW.contract_sha256
+                        AND OLD.compiled_json_schema_json IS NEW.compiled_json_schema_json
+                        AND OLD.fields_count IS NEW.fields_count
+                        AND OLD.business_confirmers_json IS NEW.business_confirmers_json
+                        AND OLD.approved_by IS NEW.approved_by
+                        AND OLD.approver_role IS NEW.approver_role
+                        AND OLD.approval_note IS NEW.approval_note
+                        AND OLD.audit_receipt_id IS NEW.audit_receipt_id
+                        AND OLD.merged_at IS NEW.merged_at
+                    )
+                    BEGIN
+                        SELECT RAISE(ABORT, 'knowledge_base_entries are immutable');
+                    END;
+                    """
+                )
                 now = utc_now_rfc3339()
                 con.execute(
                     """
@@ -967,6 +1047,8 @@ class GovernanceStore:
             self._ensure_seeded_canvas_in_tx(con, ws_id)
             self._ensure_baseline_kb_entries_in_tx(con, ws_id)
             self._ensure_org_baseline_in_tx(con, ws_id)
+            self._ensure_baseline_kb_assets_in_tx(con, ws_id)
+            self._ensure_fts_index_synced_in_tx(con, ws_id)
             row = con.execute("SELECT * FROM workspaces WHERE workspace_id = ?", (ws_id,)).fetchone()
             assert row is not None
             return self._hydrate_workspace(con, row)
@@ -2313,8 +2395,17 @@ class GovernanceStore:
         effective_tier: AccessTier = (
             "SHARED_CONTRACT" if bu_id == "federation_mediator" else access_tier
         )
-        row_count, columns, snippet = _profile_uploaded_bytes(raw_bytes, resolved_kind)
-        file_sha = hashlib.sha256(raw_bytes).hexdigest()
+        effective_bytes = raw_bytes
+        if resolved_kind == "svg":
+            try:
+                raw_svg_text = raw_bytes.decode("utf-8-sig")
+            except UnicodeDecodeError as exc:
+                raise StoreValidationError("invalid_svg_upload", "SVG 文件必须是合法 UTF-8 文本。") from exc
+            clean_svg_text = _sanitize_svg_text(raw_svg_text)
+            effective_bytes = clean_svg_text.encode("utf-8")
+
+        row_count, columns, snippet = _profile_uploaded_bytes(effective_bytes, resolved_kind)
+        file_sha = hashlib.sha256(effective_bytes).hexdigest()
         upload_id = f"upl_{uuid4().hex[:12]}"
         uploads_dir = self.workspace_uploads_dir(ws_id)
         stored_name = f"{upload_id}_{safe_filename}"
@@ -2325,7 +2416,7 @@ class GovernanceStore:
                 "检测到非法路径跳转，上传已拦截。",
             )
 
-        dest_path.write_bytes(raw_bytes)
+        dest_path.write_bytes(effective_bytes)
         rel_path = f"uploads/{ws_id}/{stored_name}"
         now = utc_now_rfc3339()
 
@@ -2361,7 +2452,7 @@ class GovernanceStore:
                     resolved_kind,
                     rel_path,
                     effective_tier,
-                    len(raw_bytes),
+                    len(effective_bytes),
                     row_count,
                     len(columns),
                     json.dumps(columns, ensure_ascii=False),
@@ -2673,6 +2764,42 @@ class GovernanceStore:
         )
         return default_tables
 
+    def _ensure_single_active_kb_versions_in_tx(
+        self, con: sqlite3.Connection, ws_id: str
+    ) -> list[str]:
+        """Ensure each logical KB model has at most ONE `status='active'` row (latest wins; older archived)."""
+        active_rows = con.execute(
+            """
+            SELECT entry_id, title_zh
+            FROM knowledge_base_entries
+            WHERE workspace_id = ? AND status = 'active'
+            ORDER BY merged_at DESC, rowid DESC
+            """,
+            (ws_id,),
+        ).fetchall()
+        seen_logical_names: set[str] = set()
+        archived_ids: list[str] = []
+        for row in active_rows:
+            canon = _canonical_kb_model_name(str(row["title_zh"]))
+            entry_id = str(row["entry_id"])
+            if canon in seen_logical_names:
+                con.execute(
+                    """
+                    UPDATE knowledge_base_entries
+                    SET status = 'archived'
+                    WHERE workspace_id = ? AND entry_id = ? AND status = 'active'
+                    """,
+                    (ws_id, entry_id),
+                )
+                con.execute(
+                    "DELETE FROM kb_assets_fts WHERE workspace_id = ? AND doc_id = ?",
+                    (ws_id, entry_id),
+                )
+                archived_ids.append(entry_id)
+            else:
+                seen_logical_names.add(canon)
+        return archived_ids
+
     def _ensure_baseline_kb_entries_in_tx(self, con: sqlite3.Connection, ws_id: str) -> None:
         ws_row = con.execute(
             "SELECT seeded FROM workspaces WHERE workspace_id = ?",
@@ -2680,29 +2807,33 @@ class GovernanceStore:
         ).fetchone()
         if ws_row is None or not bool(ws_row["seeded"]):
             return
-        cnt_row = con.execute(
-            "SELECT COUNT(*) AS cnt FROM knowledge_base_entries WHERE workspace_id = ?",
-            (ws_id,),
-        ).fetchone()
-        if cnt_row is not None and int(cnt_row["cnt"]) > 0:
-            return
 
         draft_row = self._ensure_draft_row_in_tx(con, ws_id)
         draft_id = str(draft_row["draft_id"])
         approver_name = "陈明（企业超管）"
+        inserted_any = False
 
         for spec in _baseline_kb_entry_specs():
             base_entry_id = str(spec["entry_id"])
+            disambig_id = f"{base_entry_id}_{ws_id[-6:]}"
+            # Idempotent backfill by deterministic baseline entry_id (even when older custom entries already exist!)
+            already_in_ws = con.execute(
+                """
+                SELECT 1 FROM knowledge_base_entries
+                WHERE workspace_id = ? AND (entry_id = ? OR entry_id = ?)
+                LIMIT 1
+                """,
+                (ws_id, base_entry_id, disambig_id),
+            ).fetchone()
+            if already_in_ws is not None:
+                continue
+
             # Preserve exact canonical ID for primary workspace; disambiguate if another workspace in the same DB holds it.
             clash = con.execute(
                 "SELECT workspace_id FROM knowledge_base_entries WHERE entry_id = ?",
                 (base_entry_id,),
             ).fetchone()
-            entry_id = (
-                base_entry_id
-                if clash is None
-                else f"{base_entry_id}_{ws_id[-6:]}"
-            )
+            entry_id = base_entry_id if clash is None else disambig_id
             title_zh = str(spec["title_zh"])
             summary_zh = str(spec["summary_zh"])
             source_tables: list[str] = list(spec["source_tables"])
@@ -2766,6 +2897,11 @@ class GovernanceStore:
                     merged_at,
                 ),
             )
+            inserted_any = True
+
+        self._ensure_single_active_kb_versions_in_tx(con, ws_id)
+        if inserted_any:
+            self._ensure_fts_index_synced_in_tx(con, ws_id)
 
     def _ensure_draft_row_in_tx(self, con: sqlite3.Connection, ws_id: str) -> sqlite3.Row:
         row = con.execute(
@@ -3380,16 +3516,48 @@ class GovernanceStore:
                     "缺少财务部或电商部对当前版本的有效确认回执，终审已拒绝。",
                 )
 
-            existing_cnt_row = con.execute(
+            draft_obj = self._row_to_kb_schema_draft(cur)
+            target_canonical = _canonical_kb_model_name(draft_obj.entity_name_zh)
+
+            all_ws_entries = con.execute(
                 """
-                SELECT COUNT(*) AS cnt FROM knowledge_base_entries
-                WHERE workspace_id = ? AND entry_id NOT LIKE 'kbe_baseline_%'
+                SELECT entry_id, title_zh, status
+                FROM knowledge_base_entries
+                WHERE workspace_id = ?
                 """,
                 (ws_id,),
-            ).fetchone()
-            minor_idx = int(existing_cnt_row["cnt"]) if existing_cnt_row is not None else 0
+            ).fetchall()
+            non_baseline_cnt = sum(
+                1 for r in all_ws_entries if not str(r["entry_id"]).startswith("kbe_baseline_")
+            )
+            same_logical_cnt = sum(
+                1
+                for r in all_ws_entries
+                if _canonical_kb_model_name(str(r["title_zh"])) == target_canonical
+            )
+            minor_idx = max(non_baseline_cnt, same_logical_cnt)
             semver = f"v1.{minor_idx}.0"
             entry_id = f"kbe_{uuid4().hex[:12]}"
+
+            # Single-Active Version Lifecycle: archive any prior active version of the same logical model
+            for prev_row in all_ws_entries:
+                if (
+                    str(prev_row["status"]) == "active"
+                    and _canonical_kb_model_name(str(prev_row["title_zh"])) == target_canonical
+                ):
+                    prev_id = str(prev_row["entry_id"])
+                    con.execute(
+                        """
+                        UPDATE knowledge_base_entries
+                        SET status = 'archived'
+                        WHERE workspace_id = ? AND entry_id = ? AND status = 'active'
+                        """,
+                        (ws_id, prev_id),
+                    )
+                    con.execute(
+                        "DELETE FROM kb_assets_fts WHERE workspace_id = ? AND doc_id = ?",
+                        (ws_id, prev_id),
+                    )
 
             contract_rows = con.execute(
                 """
@@ -3405,7 +3573,6 @@ class GovernanceStore:
             elif len(contract_rows) > 1:
                 contract_sha = canonical_sha256([str(r["payload_sha256"]) for r in contract_rows])
 
-            draft_obj = self._row_to_kb_schema_draft(cur)
             selected_fields_list = [f for f in draft_obj.fields if f.selected]
             selected_count = len(selected_fields_list)
             canvas_tables = self._ensure_seeded_canvas_in_tx(con, ws_id)
@@ -3500,8 +3667,10 @@ class GovernanceStore:
                 (ws_id, draft_id),
             ).fetchone()
             assert entry_row is not None and updated_draft is not None
+            published_entry = self._row_to_kb_entry(entry_row)
+            self._upsert_kb_entry_fts_in_tx(con, published_entry)
             return KbFinalApproveResponse(
-                entry=self._row_to_kb_entry(entry_row),
+                entry=published_entry,
                 schema_draft=self._row_to_kb_schema_draft(updated_draft),
                 audit_receipt=audit_receipt,
                 idempotent_replay=False,
@@ -3510,23 +3679,20 @@ class GovernanceStore:
     def list_kb_entries(self, workspace_id: str) -> list[KnowledgeBaseEntryRecord]:
         ws_id = _validate_id(workspace_id, "workspace_id")
         ws = self.get_workspace(ws_id)
-        if ws.seeded:
-            with self._tx(immediate=True) as con:
+        with self._tx(immediate=True) as con:
+            if ws.seeded:
                 self._ensure_baseline_kb_entries_in_tx(con, ws_id)
-        with self._lock:
-            con = self._connect()
-            try:
-                rows = con.execute(
-                    """
-                    SELECT * FROM knowledge_base_entries
-                    WHERE workspace_id = ?
-                    ORDER BY merged_at DESC, rowid DESC
-                    """,
-                    (ws_id,),
-                ).fetchall()
-                return [self._row_to_kb_entry(r) for r in rows]
-            finally:
-                con.close()
+            else:
+                self._ensure_single_active_kb_versions_in_tx(con, ws_id)
+            rows = con.execute(
+                """
+                SELECT * FROM knowledge_base_entries
+                WHERE workspace_id = ?
+                ORDER BY merged_at DESC, rowid DESC
+                """,
+                (ws_id,),
+            ).fetchall()
+            return [self._row_to_kb_entry(r) for r in rows]
 
     def get_workspace_canvas_tables(self, workspace_id: str) -> list[str]:
         ws_id = _validate_id(workspace_id, "workspace_id")
@@ -3707,6 +3873,8 @@ class GovernanceStore:
         with self._tx(immediate=True) as con:
             if ws.seeded:
                 self._ensure_baseline_kb_entries_in_tx(con, ws_id)
+            else:
+                self._ensure_single_active_kb_versions_in_tx(con, ws_id)
             selected_tables = self._ensure_seeded_canvas_in_tx(con, ws_id)
             draft_row = self._ensure_draft_row_in_tx(con, ws_id)
             draft = self._row_to_kb_schema_draft(draft_row)
@@ -5527,6 +5695,1194 @@ class GovernanceStore:
 
         return target_view, total_rows, columns, rows
 
+    # -----------------------------------------------------------------------
+    # Enterprise Knowledge Base v2: Metadata JSON Assets, FTS5 BM25 & Graph
+    # -----------------------------------------------------------------------
+
+    def _row_to_kb_asset(self, row: sqlite3.Row) -> KbAssetRecord:
+        return KbAssetRecord(
+            asset_id=str(row["asset_id"]),
+            workspace_id=str(row["workspace_id"]),
+            library_scope=row["library_scope"],
+            asset_kind=row["asset_kind"],
+            lifecycle=row["lifecycle"],
+            title_zh=str(row["title_zh"]),
+            summary_zh=str(row["summary_zh"] or ""),
+            content_md=str(row["content_md"] or ""),
+            mime_type=str(row["mime_type"] or "text/markdown"),
+            media_svg=str(row["media_svg"] or ""),
+            access_tier=row["access_tier"],
+            owner_bu=row["owner_bu"],
+            bound_tables=list(json.loads(row["bound_tables_json"] or "[]")),
+            bound_fields=list(json.loads(row["bound_fields_json"] or "[]")),
+            keywords=list(json.loads(row["keywords_json"] or "[]")),
+            metadata_json=dict(json.loads(row["metadata_json"] or "{}")),
+            version=str(row["version"] or "v1.0.0"),
+            source_ref=str(row["source_ref"] or ""),
+            created_at=str(row["created_at"]),
+            updated_at=str(row["updated_at"]),
+        )
+
+    def _upsert_kb_asset_fts_in_tx(
+        self, con: sqlite3.Connection, asset: KbAssetRecord
+    ) -> None:
+        con.execute(
+            "DELETE FROM kb_assets_fts WHERE workspace_id = ? AND doc_id = ?",
+            (asset.workspace_id, asset.asset_id),
+        )
+        if asset.lifecycle != "active_kb":
+            return
+        title_tokens = _tokenize_for_fts(asset.title_zh)
+        kw_parts = [
+            *asset.keywords,
+            *asset.bound_tables,
+            *asset.bound_fields,
+            asset.asset_kind,
+            asset.library_scope,
+            asset.owner_bu,
+            asset.mime_type,
+        ]
+        keywords_tokens = _tokenize_for_fts(" ".join(kw_parts))
+        body_parts = [
+            asset.summary_zh,
+            asset.content_md,
+            json.dumps(asset.metadata_json, ensure_ascii=False),
+        ]
+        body_tokens = _tokenize_for_fts("\n".join(body_parts))
+        con.execute(
+            """
+            INSERT INTO kb_assets_fts
+                (doc_id, workspace_id, doc_type, title_tokens, keywords_tokens, body_tokens)
+            VALUES (?, ?, 'asset', ?, ?, ?)
+            """,
+            (
+                asset.asset_id,
+                asset.workspace_id,
+                title_tokens,
+                keywords_tokens,
+                body_tokens,
+            ),
+        )
+
+    def _upsert_kb_entry_fts_in_tx(
+        self, con: sqlite3.Connection, entry: KnowledgeBaseEntryRecord
+    ) -> None:
+        con.execute(
+            "DELETE FROM kb_assets_fts WHERE workspace_id = ? AND doc_id = ?",
+            (entry.workspace_id, entry.entry_id),
+        )
+        if entry.status != "active":
+            return
+        title_tokens = _tokenize_for_fts(entry.title_zh)
+        field_keys = [f.key for f in entry.fields]
+        field_labels = [f.label_zh for f in entry.fields]
+        keywords_tokens = _tokenize_for_fts(
+            " ".join([*entry.source_tables, *field_keys, *field_labels, entry.version, "数据模型"])
+        )
+        field_body = "\n".join(
+            f"{f.key} {f.label_zh} {f.source_mapping} {f.formula_zh} {f.description_zh}"
+            for f in entry.fields
+        )
+        body_tokens = _tokenize_for_fts(f"{entry.summary_zh}\n{field_body}")
+        con.execute(
+            """
+            INSERT INTO kb_assets_fts
+                (doc_id, workspace_id, doc_type, title_tokens, keywords_tokens, body_tokens)
+            VALUES (?, ?, 'data_model', ?, ?, ?)
+            """,
+            (
+                entry.entry_id,
+                entry.workspace_id,
+                title_tokens,
+                keywords_tokens,
+                body_tokens,
+            ),
+        )
+
+    def _ensure_baseline_kb_assets_in_tx(
+        self, con: sqlite3.Connection, ws_id: str
+    ) -> None:
+        """Idempotently pre-seed the 6 Qinglan Outdoor business glossaries & multimodal assets."""
+        for spec in _baseline_kb_asset_specs():
+            base_id = str(spec["asset_id"])
+            disambig_id = f"{base_id}_{ws_id[-6:]}"
+            already_in_ws = con.execute(
+                """
+                SELECT 1 FROM kb_assets
+                WHERE workspace_id = ? AND (asset_id = ? OR asset_id = ?)
+                LIMIT 1
+                """,
+                (ws_id, base_id, disambig_id),
+            ).fetchone()
+            if already_in_ws is not None:
+                continue
+
+            clash = con.execute(
+                "SELECT workspace_id FROM kb_assets WHERE asset_id = ?",
+                (base_id,),
+            ).fetchone()
+            asset_id = base_id if clash is None else disambig_id
+            created_at = str(spec["created_at"])
+            bound_tables = list(spec["bound_tables"])
+            bound_fields = list(spec["bound_fields"])
+            keywords = list(spec["keywords"])
+            media_svg = str(spec.get("media_svg") or "")
+            if media_svg:
+                media_svg = _sanitize_svg_text(media_svg)
+            metadata_json = _build_asset_metadata_json(
+                asset_id=asset_id,
+                workspace_id=ws_id,
+                asset_kind=spec["asset_kind"],
+                library_scope=spec["library_scope"],
+                owner_bu=spec["owner_bu"],
+                access_tier=spec["access_tier"],
+                version=str(spec.get("version") or "v1.0.0"),
+                mime_type=str(spec.get("mime_type") or "text/markdown"),
+                bound_tables=bound_tables,
+                bound_fields=bound_fields,
+                keywords=keywords,
+                content_md=str(spec["content_md"]),
+                media_svg=media_svg,
+                source_ref=str(spec.get("source_ref") or f"seed:{base_id}"),
+                domain_zh=str(spec.get("domain_zh") or "青岚轻户外企业知识库"),
+                created_at=created_at,
+            )
+            con.execute(
+                """
+                INSERT INTO kb_assets
+                    (asset_id, workspace_id, library_scope, asset_kind, lifecycle,
+                     title_zh, summary_zh, content_md, mime_type, media_svg,
+                     access_tier, owner_bu, bound_tables_json, bound_fields_json,
+                     keywords_json, metadata_json, version, source_ref, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'active_kb', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    asset_id,
+                    ws_id,
+                    spec["library_scope"],
+                    spec["asset_kind"],
+                    str(spec["title_zh"]),
+                    str(spec["summary_zh"]),
+                    str(spec["content_md"]),
+                    str(spec.get("mime_type") or "text/markdown"),
+                    media_svg,
+                    spec["access_tier"],
+                    spec["owner_bu"],
+                    json.dumps(bound_tables, ensure_ascii=False),
+                    json.dumps(bound_fields, ensure_ascii=False),
+                    json.dumps(keywords, ensure_ascii=False),
+                    json.dumps(metadata_json, ensure_ascii=False),
+                    str(spec.get("version") or "v1.0.0"),
+                    str(spec.get("source_ref") or f"seed:{base_id}"),
+                    created_at,
+                    created_at,
+                ),
+            )
+            inserted_row = con.execute(
+                "SELECT * FROM kb_assets WHERE workspace_id = ? AND asset_id = ?",
+                (ws_id, asset_id),
+            ).fetchone()
+            if inserted_row is not None:
+                self._upsert_kb_asset_fts_in_tx(con, self._row_to_kb_asset(inserted_row))
+
+    def _ensure_fts_index_synced_in_tx(
+        self, con: sqlite3.Connection, ws_id: str
+    ) -> None:
+        """Guarantee `kb_assets_fts` matches active `kb_assets` + active `knowledge_base_entries`."""
+        expected_asset_ids = {
+            str(r["asset_id"])
+            for r in con.execute(
+                "SELECT asset_id FROM kb_assets WHERE workspace_id = ? AND lifecycle = 'active_kb'",
+                (ws_id,),
+            ).fetchall()
+        }
+        expected_entry_ids = {
+            str(r["entry_id"])
+            for r in con.execute(
+                "SELECT entry_id FROM knowledge_base_entries WHERE workspace_id = ? AND status = 'active'",
+                (ws_id,),
+            ).fetchall()
+        }
+        expected_all = expected_asset_ids | expected_entry_ids
+        indexed_ids = {
+            str(r["doc_id"])
+            for r in con.execute(
+                "SELECT doc_id FROM kb_assets_fts WHERE workspace_id = ?",
+                (ws_id,),
+            ).fetchall()
+        }
+        if indexed_ids == expected_all:
+            return
+        con.execute("DELETE FROM kb_assets_fts WHERE workspace_id = ?", (ws_id,))
+        for r in con.execute(
+            "SELECT * FROM kb_assets WHERE workspace_id = ? AND lifecycle = 'active_kb'",
+            (ws_id,),
+        ).fetchall():
+            self._upsert_kb_asset_fts_in_tx(con, self._row_to_kb_asset(r))
+        for r in con.execute(
+            "SELECT * FROM knowledge_base_entries WHERE workspace_id = ? AND status = 'active'",
+            (ws_id,),
+        ).fetchall():
+            self._upsert_kb_entry_fts_in_tx(con, self._row_to_kb_entry(r))
+
+    def list_kb_assets(
+        self,
+        workspace_id: str,
+        *,
+        actor_bu: BuId = "federation_mediator",
+        actor_role: str = "bu_analyst",
+        library_scope: KbLibraryScopeFilter = "all",
+    ) -> list[KbAssetRecord]:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_workspace(ws_id)
+        active_grants = {
+            g.target_resource for g in self.list_active_grants(ws_id, grantee_bu=actor_bu)
+        }
+        active_org_grants = {
+            g.target_table for g in self.list_org_grants(ws_id, grantee_bu=actor_bu, active_only=True)
+        }
+        elevated = active_grants | active_org_grants
+        with self._tx(immediate=True) as con:
+            self._ensure_baseline_kb_assets_in_tx(con, ws_id)
+            rows = con.execute(
+                """
+                SELECT * FROM kb_assets
+                WHERE workspace_id = ? AND lifecycle = 'active_kb'
+                ORDER BY created_at DESC, asset_id ASC
+                """,
+                (ws_id,),
+            ).fetchall()
+            assets = [self._row_to_kb_asset(r) for r in rows]
+        visible = [
+            a
+            for a in assets
+            if _is_asset_visible_to_actor(
+                owner_bu=a.owner_bu,
+                access_tier=a.access_tier,
+                resource_id=a.asset_id,
+                actor_bu=actor_bu,
+                actor_role=actor_role,
+                elevated_resources=elevated,
+            )
+        ]
+        if library_scope != "all":
+            visible = [a for a in visible if a.library_scope == library_scope]
+        return visible
+
+    def create_kb_asset(
+        self,
+        *,
+        workspace_id: str,
+        title_zh: str,
+        asset_kind: Literal["glossary", "doc_multimodal"],
+        library_scope: KbLibraryScope,
+        summary_zh: str,
+        content_md: str,
+        access_tier: AccessTier,
+        owner_bu: BuId,
+        bound_tables: list[str] | None = None,
+        bound_fields: list[str] | None = None,
+        keywords: list[str] | None = None,
+        mime_type: str = "text/markdown",
+        media_svg: str = "",
+        source_upload_id: str | None = None,
+    ) -> KbAssetRecord:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        self.get_workspace(ws_id)
+
+        cleaned_tables = list(dict.fromkeys(str(t).strip() for t in (bound_tables or []) if str(t).strip()))
+        cleaned_fields = list(dict.fromkeys(str(f).strip() for f in (bound_fields or []) if str(f).strip()))
+        cleaned_keywords = list(dict.fromkeys(str(k).strip() for k in (keywords or []) if str(k).strip()))
+
+        clean_svg = _sanitize_svg_text(media_svg) if media_svg.strip() else ""
+        source_ref = "manual:workbench"
+        eff_mime = mime_type.strip() or "text/markdown"
+
+        if source_upload_id:
+            upload = self.get_uploaded_file(ws_id, source_upload_id.strip())
+            if upload is None:
+                raise StoreNotFoundError(
+                    "upload_not_found",
+                    f"工作区 {ws_id!r} 中未找到上传文件 {source_upload_id!r}。",
+                )
+            source_ref = f"upload:{upload.upload_id}"
+            if not clean_svg and upload.kind == "svg":
+                svg_path = (self.data_dir / upload.relative_path).resolve()
+                if self.data_dir.resolve() in svg_path.parents and svg_path.is_file():
+                    clean_svg = _sanitize_svg_text(svg_path.read_text(encoding="utf-8", errors="replace"))
+                    eff_mime = "image/svg+xml"
+            elif eff_mime == "text/markdown" and upload.kind in _MULTIMODAL_MIME_BY_KIND:
+                eff_mime = _MULTIMODAL_MIME_BY_KIND[upload.kind]
+
+        asset_id = f"kba_{uuid4().hex[:12]}"
+        now = utc_now_rfc3339()
+        metadata_json = _build_asset_metadata_json(
+            asset_id=asset_id,
+            workspace_id=ws_id,
+            asset_kind=asset_kind,
+            library_scope=library_scope,
+            owner_bu=owner_bu,
+            access_tier=access_tier,
+            version="v1.0.0",
+            mime_type=eff_mime,
+            bound_tables=cleaned_tables,
+            bound_fields=cleaned_fields,
+            keywords=cleaned_keywords,
+            content_md=content_md.strip(),
+            media_svg=clean_svg,
+            source_ref=source_ref,
+            domain_zh=("业务词典与指标口径" if asset_kind == "glossary" else "文档与多模态知识资产"),
+            created_at=now,
+        )
+
+        with self._tx(immediate=True) as con:
+            self._ensure_baseline_kb_assets_in_tx(con, ws_id)
+            con.execute(
+                """
+                INSERT INTO kb_assets
+                    (asset_id, workspace_id, library_scope, asset_kind, lifecycle,
+                     title_zh, summary_zh, content_md, mime_type, media_svg,
+                     access_tier, owner_bu, bound_tables_json, bound_fields_json,
+                     keywords_json, metadata_json, version, source_ref, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'active_kb', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'v1.0.0', ?, ?, ?)
+                """,
+                (
+                    asset_id,
+                    ws_id,
+                    library_scope,
+                    asset_kind,
+                    title_zh.strip(),
+                    summary_zh.strip(),
+                    content_md.strip(),
+                    eff_mime,
+                    clean_svg,
+                    access_tier,
+                    owner_bu,
+                    json.dumps(cleaned_tables, ensure_ascii=False),
+                    json.dumps(cleaned_fields, ensure_ascii=False),
+                    json.dumps(cleaned_keywords, ensure_ascii=False),
+                    json.dumps(metadata_json, ensure_ascii=False),
+                    source_ref,
+                    now,
+                    now,
+                ),
+            )
+            row = con.execute(
+                "SELECT * FROM kb_assets WHERE workspace_id = ? AND asset_id = ?",
+                (ws_id, asset_id),
+            ).fetchone()
+            assert row is not None
+            record = self._row_to_kb_asset(row)
+            self._upsert_kb_asset_fts_in_tx(con, record)
+            return record
+
+    def get_kb_catalog(
+        self,
+        workspace_id: str,
+        *,
+        actor_bu: BuId = "federation_mediator",
+        actor_role: str = "bu_analyst",
+        library_scope: KbLibraryScopeFilter = "all",
+    ) -> KbCatalogResponse:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        ws = self.get_workspace(ws_id)
+        active_grants = {
+            g.target_resource for g in self.list_active_grants(ws_id, grantee_bu=actor_bu)
+        }
+        active_org_grants = {
+            g.target_table for g in self.list_org_grants(ws_id, grantee_bu=actor_bu, active_only=True)
+        }
+        elevated = active_grants | active_org_grants
+
+        with self._tx(immediate=True) as con:
+            if ws.seeded:
+                self._ensure_baseline_kb_entries_in_tx(con, ws_id)
+            else:
+                self._ensure_single_active_kb_versions_in_tx(con, ws_id)
+            self._ensure_baseline_kb_assets_in_tx(con, ws_id)
+            self._ensure_fts_index_synced_in_tx(con, ws_id)
+
+            entry_rows = con.execute(
+                """
+                SELECT * FROM knowledge_base_entries
+                WHERE workspace_id = ?
+                ORDER BY merged_at DESC, rowid DESC
+                """,
+                (ws_id,),
+            ).fetchall()
+            all_entries = [self._row_to_kb_entry(r) for r in entry_rows]
+
+            asset_rows = con.execute(
+                """
+                SELECT * FROM kb_assets
+                WHERE workspace_id = ? AND lifecycle = 'active_kb'
+                ORDER BY created_at DESC, asset_id ASC
+                """,
+                (ws_id,),
+            ).fetchall()
+            all_assets = [self._row_to_kb_asset(r) for r in asset_rows]
+
+            upload_rows = con.execute(
+                """
+                SELECT * FROM uploaded_files
+                WHERE workspace_id = ?
+                ORDER BY created_at DESC, upload_id DESC
+                """,
+                (ws_id,),
+            ).fetchall()
+            all_uploads = [self._row_to_uploaded_file(r) for r in upload_rows]
+
+        inbox_tables_all = self.annotate_sources_for_bu(
+            ws_id,
+            actor_bu,
+            active_grant_resources=active_grants,
+            actor_role=actor_role,
+            active_org_grant_resources=active_org_grants,
+        )
+        owner_by_table = {s.table_name: s.bu_id for s in inbox_tables_all}
+
+        # PEP-filter assets and uploads
+        permitted_assets = [
+            a
+            for a in all_assets
+            if _is_asset_visible_to_actor(
+                owner_bu=a.owner_bu,
+                access_tier=a.access_tier,
+                resource_id=a.asset_id,
+                actor_bu=actor_bu,
+                actor_role=actor_role,
+                elevated_resources=elevated,
+            )
+        ]
+        permitted_uploads = [
+            u
+            for u in all_uploads
+            if _is_asset_visible_to_actor(
+                owner_bu=u.bu_id,
+                access_tier=u.access_tier,
+                resource_id=u.table_name,
+                actor_bu=actor_bu,
+                actor_role=actor_role,
+                elevated_resources=elevated,
+            )
+        ]
+
+        active_models_all = [e for e in all_entries if e.status == "active"]
+        archived_models_all = [e for e in all_entries if e.status != "active"]
+        model_scope_by_id: dict[str, KbLibraryScope] = {
+            e.entry_id: _infer_model_library_scope(e, owner_by_table) for e in all_entries
+        }
+
+        # Compute PEP-filtered library counts across all scopes
+        counts = {"shared": 0, "fin_bu": 0, "ecom_bu": 0}
+        for e in active_models_all:
+            counts[model_scope_by_id[e.entry_id]] += 1
+        for a in permitted_assets:
+            counts[a.library_scope] += 1
+        library_counts = KbLibraryCounts(
+            all=counts["shared"] + counts["fin_bu"] + counts["ecom_bu"],
+            shared=counts["shared"],
+            fin_bu=counts["fin_bu"],
+            ecom_bu=counts["ecom_bu"],
+        )
+
+        # Apply library_scope filter
+        if library_scope == "all":
+            active_models = active_models_all
+            archived_models = archived_models_all
+            scoped_assets = permitted_assets
+            inbox_uploads = permitted_uploads
+            inbox_tables = inbox_tables_all
+        else:
+            active_models = [
+                e for e in active_models_all if model_scope_by_id[e.entry_id] == library_scope
+            ]
+            archived_models = [
+                e for e in archived_models_all if model_scope_by_id[e.entry_id] == library_scope
+            ]
+            scoped_assets = [a for a in permitted_assets if a.library_scope == library_scope]
+            if library_scope == "shared":
+                inbox_uploads = [
+                    u
+                    for u in permitted_uploads
+                    if u.bu_id == "federation_mediator" or u.access_tier == "SHARED_CONTRACT"
+                ]
+                inbox_tables = [
+                    t for t in inbox_tables_all if t.access_tier == "SHARED_CONTRACT"
+                ]
+            else:
+                inbox_uploads = [u for u in permitted_uploads if u.bu_id == library_scope]
+                inbox_tables = [t for t in inbox_tables_all if t.bu_id == library_scope]
+
+        glossary_assets = [a for a in scoped_assets if a.asset_kind == "glossary"]
+        doc_multimodal_assets = [a for a in scoped_assets if a.asset_kind == "doc_multimodal"]
+
+        return KbCatalogResponse(
+            workspace_id=ws_id,
+            actor_bu=actor_bu,
+            actor_role=actor_role,
+            library_scope=library_scope,
+            library_counts=library_counts,
+            active_models=active_models,
+            archived_models=archived_models,
+            glossary_assets=glossary_assets,
+            doc_multimodal_assets=doc_multimodal_assets,
+            inbox_uploads=inbox_uploads,
+            inbox_tables=inbox_tables,
+        )
+
+    def search_kb_bm25(
+        self,
+        workspace_id: str,
+        *,
+        query: str,
+        actor_bu: BuId = "federation_mediator",
+        actor_role: str = "bu_analyst",
+        library_scope: KbLibraryScopeFilter = "all",
+        limit: int = 10,
+    ) -> list[KbSearchHit]:
+        """Run PEP-enforced SQLite FTS5 BM25 search across kb_assets & active knowledge_base_entries."""
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        ws = self.get_workspace(ws_id)
+        bounded_limit = max(1, min(int(limit), 50))
+        cleaned_query = (query or "").strip()
+
+        active_grants = {
+            g.target_resource for g in self.list_active_grants(ws_id, grantee_bu=actor_bu)
+        }
+        active_org_grants = {
+            g.target_table for g in self.list_org_grants(ws_id, grantee_bu=actor_bu, active_only=True)
+        }
+        elevated = active_grants | active_org_grants
+
+        with self._tx(immediate=True) as con:
+            if ws.seeded:
+                self._ensure_baseline_kb_entries_in_tx(con, ws_id)
+            else:
+                self._ensure_single_active_kb_versions_in_tx(con, ws_id)
+            self._ensure_baseline_kb_assets_in_tx(con, ws_id)
+            self._ensure_fts_index_synced_in_tx(con, ws_id)
+
+            if not cleaned_query:
+                return []
+
+            strict_expr, relaxed_expr = _build_fts5_queries(cleaned_query)
+            if not strict_expr and not relaxed_expr:
+                return []
+
+            candidate_scores: dict[str, tuple[str, float]] = {}
+            fetch_cap = max(bounded_limit * 4, 24)
+
+            if strict_expr:
+                strict_rows = con.execute(
+                    """
+                    SELECT doc_id, doc_type, bm25(kb_assets_fts, 10.0, 6.0, 1.0) AS rank_score
+                    FROM kb_assets_fts
+                    WHERE workspace_id = ? AND kb_assets_fts MATCH ?
+                    ORDER BY rank_score ASC
+                    LIMIT ?
+                    """,
+                    (ws_id, strict_expr, fetch_cap),
+                ).fetchall()
+                for r in strict_rows:
+                    doc_id = str(r["doc_id"])
+                    # SQLite bm25() returns more negative values for stronger matches.
+                    pos_score = round(max(0.01, -float(r["rank_score"])) + 100.0, 4)
+                    candidate_scores[doc_id] = (str(r["doc_type"]), pos_score)
+
+            if relaxed_expr and relaxed_expr != strict_expr and len(candidate_scores) < fetch_cap:
+                relaxed_rows = con.execute(
+                    """
+                    SELECT doc_id, doc_type, bm25(kb_assets_fts, 10.0, 6.0, 1.0) AS rank_score
+                    FROM kb_assets_fts
+                    WHERE workspace_id = ? AND kb_assets_fts MATCH ?
+                    ORDER BY rank_score ASC
+                    LIMIT ?
+                    """,
+                    (ws_id, relaxed_expr, fetch_cap),
+                ).fetchall()
+                for r in relaxed_rows:
+                    doc_id = str(r["doc_id"])
+                    if doc_id not in candidate_scores:
+                        pos_score = round(max(0.01, -float(r["rank_score"])), 4)
+                        candidate_scores[doc_id] = (str(r["doc_type"]), pos_score)
+
+            if not candidate_scores:
+                return []
+
+            asset_map: dict[str, KbAssetRecord] = {
+                str(r["asset_id"]): self._row_to_kb_asset(r)
+                for r in con.execute(
+                    "SELECT * FROM kb_assets WHERE workspace_id = ? AND lifecycle = 'active_kb'",
+                    (ws_id,),
+                ).fetchall()
+            }
+            entry_map: dict[str, KnowledgeBaseEntryRecord] = {
+                str(r["entry_id"]): self._row_to_kb_entry(r)
+                for r in con.execute(
+                    "SELECT * FROM knowledge_base_entries WHERE workspace_id = ? AND status = 'active'",
+                    (ws_id,),
+                ).fetchall()
+            }
+            owner_by_table = {
+                str(r["table_name"]): str(r["bu_id"])
+                for r in con.execute(
+                    "SELECT table_name, bu_id FROM source_tables WHERE workspace_id = ?",
+                    (ws_id,),
+                ).fetchall()
+            }
+
+        ranked = sorted(candidate_scores.items(), key=lambda item: (-item[1][1], item[0]))
+        hits: list[KbSearchHit] = []
+        for doc_id, (doc_type, score) in ranked:
+            if len(hits) >= bounded_limit:
+                break
+            if doc_type == "asset":
+                asset = asset_map.get(doc_id)
+                if asset is None:
+                    continue
+                if not _is_asset_visible_to_actor(
+                    owner_bu=asset.owner_bu,
+                    access_tier=asset.access_tier,
+                    resource_id=asset.asset_id,
+                    actor_bu=actor_bu,
+                    actor_role=actor_role,
+                    elevated_resources=elevated,
+                ):
+                    continue
+                if library_scope != "all" and asset.library_scope != library_scope:
+                    continue
+                snippet = _make_search_snippet(
+                    cleaned_query,
+                    f"{asset.summary_zh}\n{asset.content_md}",
+                )
+                hits.append(
+                    KbSearchHit(
+                        asset_id=asset.asset_id,
+                        asset_kind=asset.asset_kind,
+                        library_scope=asset.library_scope,
+                        title_zh=asset.title_zh,
+                        summary_zh=asset.summary_zh,
+                        snippet_zh=snippet,
+                        score=score,
+                        access_tier=asset.access_tier,
+                        owner_bu=asset.owner_bu,
+                        bound_tables=list(asset.bound_tables),
+                        bound_fields=list(asset.bound_fields),
+                        metadata_json=dict(asset.metadata_json),
+                    )
+                )
+            else:
+                entry = entry_map.get(doc_id)
+                if entry is None:
+                    continue
+                model_scope = _infer_model_library_scope(entry, owner_by_table)
+                if library_scope != "all" and model_scope != library_scope:
+                    continue
+                model_owner: BuId = (
+                    "federation_mediator" if model_scope == "shared" else model_scope
+                )
+                field_keys = [f.key for f in entry.fields]
+                field_text = "；".join(
+                    f"{f.label_zh}({f.key}): {f.formula_zh or f.description_zh}"
+                    for f in entry.fields
+                )
+                snippet = _make_search_snippet(
+                    cleaned_query,
+                    f"{entry.summary_zh}\n{field_text}",
+                )
+                hits.append(
+                    KbSearchHit(
+                        asset_id=entry.entry_id,
+                        asset_kind="data_model",
+                        library_scope=model_scope,
+                        title_zh=entry.title_zh,
+                        summary_zh=entry.summary_zh,
+                        snippet_zh=snippet,
+                        score=score,
+                        access_tier="SHARED_CONTRACT",
+                        owner_bu=model_owner,
+                        bound_tables=list(entry.source_tables),
+                        bound_fields=field_keys,
+                        metadata_json=_build_model_metadata_json(entry, model_scope),
+                    )
+                )
+        return hits
+
+    def build_kb_graph(
+        self,
+        workspace_id: str,
+        *,
+        actor_bu: BuId = "federation_mediator",
+        actor_role: str = "bu_analyst",
+        library_scope: KbLibraryScopeFilter = "all",
+        include_fields: bool = False,
+        expand_node_id: str | None = None,
+    ) -> KbGraphResponse:
+        """Build the Obsidian-style bidirectional Enterprise Knowledge Graph with PEP boundary locks."""
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        ws = self.get_workspace(ws_id)
+        active_grants = {
+            g.target_resource for g in self.list_active_grants(ws_id, grantee_bu=actor_bu)
+        }
+        active_org_grants = {
+            g.target_table for g in self.list_org_grants(ws_id, grantee_bu=actor_bu, active_only=True)
+        }
+        elevated = active_grants | active_org_grants
+
+        with self._tx(immediate=True) as con:
+            self._ensure_org_baseline_in_tx(con, ws_id)
+            if ws.seeded:
+                self._ensure_baseline_kb_entries_in_tx(con, ws_id)
+            else:
+                self._ensure_single_active_kb_versions_in_tx(con, ws_id)
+            self._ensure_baseline_kb_assets_in_tx(con, ws_id)
+
+            dept_rows = con.execute(
+                """
+                SELECT * FROM org_departments
+                WHERE workspace_id = ?
+                ORDER BY
+                    CASE dept_id
+                        WHEN 'federation_mediator' THEN 0
+                        WHEN 'fin_bu' THEN 1
+                        WHEN 'ecom_bu' THEN 2
+                        ELSE 3
+                    END,
+                    created_at ASC
+                """,
+                (ws_id,),
+            ).fetchall()
+            entry_rows = con.execute(
+                """
+                SELECT * FROM knowledge_base_entries
+                WHERE workspace_id = ? AND status = 'active'
+                ORDER BY merged_at DESC, rowid DESC
+                """,
+                (ws_id,),
+            ).fetchall()
+            asset_rows = con.execute(
+                """
+                SELECT * FROM kb_assets
+                WHERE workspace_id = ? AND lifecycle = 'active_kb'
+                ORDER BY created_at DESC, asset_id ASC
+                """,
+                (ws_id,),
+            ).fetchall()
+
+        active_entries = [self._row_to_kb_entry(r) for r in entry_rows]
+        all_assets = [self._row_to_kb_asset(r) for r in asset_rows]
+        visible_assets = [
+            a
+            for a in all_assets
+            if _is_asset_visible_to_actor(
+                owner_bu=a.owner_bu,
+                access_tier=a.access_tier,
+                resource_id=a.asset_id,
+                actor_bu=actor_bu,
+                actor_role=actor_role,
+                elevated_resources=elevated,
+            )
+        ]
+
+        sources = self.annotate_sources_for_bu(
+            ws_id,
+            actor_bu,
+            active_grant_resources=active_grants,
+            actor_role=actor_role,
+            active_org_grant_resources=active_org_grants,
+        )
+        owner_by_table: dict[str, BuId] = {s.table_name: s.bu_id for s in sources}
+
+        nodes_by_id: dict[str, KbGraphNode] = {}
+        edges_by_id: dict[str, KbGraphEdge] = {}
+
+        def _add_edge(
+            source: str,
+            target: str,
+            kind: KbGraphEdgeKind,
+            label_zh: str,
+            *,
+            dashed: bool = False,
+        ) -> None:
+            if source == target:
+                return
+            eid = f"edge:{kind}:{source}->{target}"
+            if eid not in edges_by_id:
+                edges_by_id[eid] = KbGraphEdge(
+                    id=eid,
+                    source=source,
+                    target=target,
+                    kind=kind,
+                    label_zh=label_zh,
+                    dashed=dashed,
+                )
+
+        # 1. Department nodes
+        for d in dept_rows:
+            dept_id = str(d["dept_id"])
+            scope_bu: BuId = d["dsh_bu_scope"]
+            lib_scope: KbLibraryScope = (
+                "shared" if scope_bu == "federation_mediator" else scope_bu
+            )
+            nid = f"dept:{dept_id}"
+            nodes_by_id[nid] = KbGraphNode(
+                id=nid,
+                kind="department",
+                label_zh=str(d["name_zh"]),
+                subtitle_zh=f"负责人 {d['owner_name']} · {d['description_zh'][:36]}",
+                owner_bu=scope_bu,
+                library_scope=lib_scope,
+                access_tier="SHARED_CONTRACT",
+                locked=False,
+                bound_fields=[],
+                metadata_json={
+                    "dept_id": dept_id,
+                    "owner_name": str(d["owner_name"]),
+                    "dsh_bu_scope": scope_bu,
+                    "accent_color": str(d["accent_color"]),
+                },
+            )
+
+        # 2. Source table nodes (with PEP locked status, zero raw rows or PII values!)
+        locked_tables: set[str] = set()
+        table_fields_map: dict[str, list[tuple[str, str, AccessTier]]] = {}
+        for src in sources:
+            tname = src.table_name
+            is_locked = (
+                actor_role != "super_admin"
+                and src.bu_id != actor_bu
+                and (
+                    src.access_tier == "PRIVATE_NEVER_CROSS"
+                    or (src.access_tier == "ELEVATION_GATED" and not bool(src.preview_allowed))
+                )
+            )
+            if is_locked:
+                locked_tables.add(tname)
+
+            safe_fields = list(_CANONICAL_TABLE_SAFE_FIELDS.get(tname, ()))
+            table_fields_map[tname] = safe_fields
+            table_scope: KbLibraryScope = (
+                "shared" if src.access_tier == "SHARED_CONTRACT" else src.bu_id
+            )
+            nid = f"table:{tname}"
+            tier_zh = _GRAPH_TIER_ZH.get(src.access_tier, src.access_tier)
+            nodes_by_id[nid] = KbGraphNode(
+                id=nid,
+                kind="source_table",
+                label_zh=_TABLE_LABEL_ZH.get(tname, tname),
+                subtitle_zh=(
+                    f"{tname} · {tier_zh}（已锁定 · 403 隔离）"
+                    if is_locked
+                    else f"{tname} · {src.row_count:,} 行 · {tier_zh}"
+                ),
+                owner_bu=src.bu_id,
+                library_scope=table_scope,
+                access_tier=src.access_tier,
+                locked=is_locked,
+                bound_fields=[f[0] for f in safe_fields],
+                metadata_json={
+                    "schema_version": "cantir.kb.metadata.v2",
+                    "table_name": tname,
+                    "owner_bu": src.bu_id,
+                    "access_tier": src.access_tier,
+                    "post_silver_tier": src.post_silver_tier,
+                    "row_count": src.row_count,
+                    "locked": is_locked,
+                    "access_status": src.access_status,
+                },
+                table_name=tname,
+            )
+            owner_dept = f"dept:{src.bu_id}"
+            if owner_dept in nodes_by_id:
+                _add_edge(nid, owner_dept, "owned_by", "归属部门")
+            if is_locked:
+                actor_dept = f"dept:{actor_bu}"
+                if actor_dept in nodes_by_id:
+                    _add_edge(
+                        actor_dept,
+                        nid,
+                        "restricted_boundary",
+                        "403 密级隔离（禁止原始跨部门读取）",
+                        dashed=True,
+                    )
+
+        # 3. Canonical table-to-table join_key edges
+        for left_tbl, right_tbl, join_label in _CANONICAL_TABLE_JOIN_EDGES:
+            left_id = f"table:{left_tbl}"
+            right_id = f"table:{right_tbl}"
+            if left_id in nodes_by_id and right_id in nodes_by_id:
+                edge_dashed = (left_tbl in locked_tables) or (right_tbl in locked_tables)
+                _add_edge(left_id, right_id, "join_key", join_label, dashed=edge_dashed)
+
+        # 4. Active data model nodes + cleanses_into edges
+        model_field_map: dict[str, list[KbSchemaField]] = {}
+        for entry in active_entries:
+            m_scope = _infer_model_library_scope(entry, owner_by_table)
+            m_owner: BuId = "federation_mediator" if m_scope == "shared" else m_scope
+            mid = f"model:{entry.entry_id}"
+            model_field_map[mid] = list(entry.fields)
+            nodes_by_id[mid] = KbGraphNode(
+                id=mid,
+                kind="data_model",
+                label_zh=entry.title_zh,
+                subtitle_zh=f"{entry.version} · {len(entry.fields) or entry.fields_count} 项治理字段 · 生效中",
+                owner_bu=m_owner,
+                library_scope=m_scope,
+                access_tier="SHARED_CONTRACT",
+                locked=False,
+                bound_fields=[f.key for f in entry.fields],
+                metadata_json=_build_model_metadata_json(entry, m_scope),
+                entry_id=entry.entry_id,
+            )
+            owner_dept = f"dept:{m_owner}"
+            if owner_dept in nodes_by_id:
+                _add_edge(mid, owner_dept, "owned_by", "归属治理域")
+            for src_tbl in entry.source_tables:
+                tid = f"table:{src_tbl}"
+                if tid in nodes_by_id:
+                    is_tbl_locked = src_tbl in locked_tables
+                    _add_edge(
+                        tid,
+                        mid,
+                        "cleanses_into",
+                        "只读清洗入模（k≥10 聚合）" if is_tbl_locked else "只读清洗入模",
+                        dashed=is_tbl_locked,
+                    )
+
+        # 5. Glossary & Doc/Multimodal nodes + defines_concept / documents edges
+        glossary_by_id: dict[str, KbAssetRecord] = {}
+        doc_assets_list: list[KbAssetRecord] = []
+        for asset in visible_assets:
+            aid = f"asset:{asset.asset_id}"
+            kind: KbGraphNodeKind = (
+                "glossary" if asset.asset_kind == "glossary" else "doc_multimodal"
+            )
+            if kind == "glossary":
+                glossary_by_id[aid] = asset
+            else:
+                doc_assets_list.append(asset)
+            tier_zh = _GRAPH_TIER_ZH.get(asset.access_tier, asset.access_tier)
+            nodes_by_id[aid] = KbGraphNode(
+                id=aid,
+                kind=kind,
+                label_zh=asset.title_zh,
+                subtitle_zh=(
+                    f"业务词典 · {asset.version} · {tier_zh}"
+                    if kind == "glossary"
+                    else f"文档/多模态 ({asset.mime_type}) · {tier_zh}"
+                ),
+                owner_bu=asset.owner_bu,
+                library_scope=asset.library_scope,
+                access_tier=asset.access_tier,
+                locked=False,
+                bound_fields=list(asset.bound_fields),
+                metadata_json=dict(asset.metadata_json),
+                asset_id=asset.asset_id,
+            )
+            owner_dept = f"dept:{asset.owner_bu}"
+            if owner_dept in nodes_by_id:
+                _add_edge(aid, owner_dept, "owned_by", "归属部门")
+
+            edge_kind: KbGraphEdgeKind = (
+                "defines_concept" if kind == "glossary" else "documents"
+            )
+            table_edge_label = "定义业务口径" if kind == "glossary" else "文档/架构关联"
+            model_edge_label = "约束模型口径" if kind == "glossary" else "业务背景说明"
+
+            asset_tables_set = set(asset.bound_tables)
+            asset_fields_set = set(asset.bound_fields)
+            for bt in asset.bound_tables:
+                tid = f"table:{bt}"
+                if tid in nodes_by_id:
+                    _add_edge(
+                        aid,
+                        tid,
+                        edge_kind,
+                        table_edge_label,
+                        dashed=(bt in locked_tables),
+                    )
+            for entry in active_entries:
+                mid = f"model:{entry.entry_id}"
+                entry_tables_set = set(entry.source_tables)
+                entry_fields_set = {f.key for f in entry.fields}
+                if (asset_tables_set & entry_tables_set) or (asset_fields_set & entry_fields_set):
+                    _add_edge(aid, mid, edge_kind, model_edge_label)
+
+        # Cross-link doc_multimodal assets to related glossaries when concepts/keywords overlap (e.g. Q4 Budget Memo -> V5/V6 VIP)
+        for doc_asset in doc_assets_list:
+            doc_nid = f"asset:{doc_asset.asset_id}"
+            doc_text = f"{doc_asset.title_zh} {doc_asset.summary_zh} {doc_asset.content_md} {' '.join(doc_asset.keywords)}".upper()
+            for gl_nid, gl_asset in glossary_by_id.items():
+                if gl_asset.asset_id.startswith("kba_glossary_vip_v5_v6") and (
+                    "V5" in doc_text or "V6" in doc_text or "VIP" in doc_text
+                ):
+                    _add_edge(doc_nid, gl_nid, "documents", "引用 V5/V6 高价值客群口径")
+                elif gl_asset.asset_id.startswith("kba_glossary_mktg_accrual") and (
+                    "ROI" in doc_text or "营销" in doc_text
+                ):
+                    _add_edge(doc_nid, gl_nid, "documents", "引用全口径营销费标准")
+                elif gl_asset.asset_id.startswith("kba_glossary_rev_bridge") and (
+                    "确收" in doc_text or "退货" in doc_text
+                ):
+                    _add_edge(doc_nid, gl_nid, "documents", "引用三数确收桥口径")
+
+        # 6. Optional field-layer expansion (`include_fields=True` or targeted `expand_node_id`)
+        resolved_expand_id: str | None = None
+        if expand_node_id and expand_node_id.strip():
+            raw_exp = expand_node_id.strip()
+            if raw_exp in nodes_by_id:
+                resolved_expand_id = raw_exp
+            elif f"table:{raw_exp}" in nodes_by_id:
+                resolved_expand_id = f"table:{raw_exp}"
+            elif f"model:{raw_exp}" in nodes_by_id:
+                resolved_expand_id = f"model:{raw_exp}"
+            elif f"asset:{raw_exp}" in nodes_by_id:
+                resolved_expand_id = f"asset:{raw_exp}"
+
+        expand_targets: set[str] = set()
+        if include_fields:
+            for nid, node in list(nodes_by_id.items()):
+                if node.kind in ("data_model", "source_table"):
+                    expand_targets.add(nid)
+        elif resolved_expand_id is not None:
+            expand_targets.add(resolved_expand_id)
+
+        def _ensure_field_node(
+            fkey: str,
+            label_zh: str,
+            tier: AccessTier,
+            owner: BuId,
+            scope: KbLibraryScope,
+            subtitle_zh: str,
+            meta: dict[str, Any],
+        ) -> str:
+            fid = f"field:{fkey}"
+            if fid not in nodes_by_id:
+                nodes_by_id[fid] = KbGraphNode(
+                    id=fid,
+                    kind="field",
+                    label_zh=label_zh,
+                    subtitle_zh=subtitle_zh,
+                    owner_bu=owner,
+                    library_scope=scope,
+                    access_tier=tier,
+                    locked=False,
+                    bound_fields=[fkey],
+                    metadata_json=meta,
+                )
+            return fid
+
+        expanded_field_keys: set[str] = set()
+        for target_nid in sorted(expand_targets):
+            target_node = nodes_by_id.get(target_nid)
+            if target_node is None:
+                continue
+            if target_node.kind == "data_model":
+                for f in model_field_map.get(target_nid, []):
+                    fid = _ensure_field_node(
+                        f.key,
+                        f"{f.label_zh} ({f.key})",
+                        f.access_tier,
+                        target_node.owner_bu,
+                        target_node.library_scope,
+                        f.formula_zh or f.description_zh or f.source_mapping,
+                        {
+                            "field_key": f.key,
+                            "label_zh": f.label_zh,
+                            "json_type": f.json_type,
+                            "source_mapping": f.source_mapping,
+                            "formula_zh": f.formula_zh,
+                            "access_tier": f.access_tier,
+                        },
+                    )
+                    expanded_field_keys.add(f.key)
+                    _add_edge(target_nid, fid, "has_field", "包含治理字段")
+            elif target_node.kind == "source_table" and target_node.table_name:
+                for fkey, flabel, ftier in table_fields_map.get(target_node.table_name, []):
+                    fid = _ensure_field_node(
+                        fkey,
+                        f"{flabel} ({fkey})",
+                        ftier,
+                        target_node.owner_bu,
+                        target_node.library_scope,
+                        f"{target_node.table_name}.{fkey}",
+                        {
+                            "field_key": fkey,
+                            "label_zh": flabel,
+                            "table_name": target_node.table_name,
+                            "access_tier": ftier,
+                        },
+                    )
+                    expanded_field_keys.add(fkey)
+                    _add_edge(
+                        target_nid,
+                        fid,
+                        "has_field",
+                        "表结构字段",
+                        dashed=target_node.locked,
+                    )
+
+        # Link visible glossaries/docs to any expanded fields they govern
+        if expanded_field_keys:
+            for asset in visible_assets:
+                aid = f"asset:{asset.asset_id}"
+                if aid not in nodes_by_id:
+                    continue
+                ekind: KbGraphEdgeKind = (
+                    "defines_concept" if asset.asset_kind == "glossary" else "documents"
+                )
+                elabel = "定义字段口径" if asset.asset_kind == "glossary" else "文档提及字段"
+                for bf in asset.bound_fields:
+                    if bf in expanded_field_keys:
+                        _add_edge(aid, f"field:{bf}", ekind, elabel)
+
+        # 7. Optional library_scope subgraph filtering (never leave dangling edges!)
+        if library_scope != "all":
+            primary_ids = {
+                nid
+                for nid, node in nodes_by_id.items()
+                if node.library_scope == library_scope
+                or (
+                    library_scope in ("fin_bu", "ecom_bu")
+                    and node.owner_bu == library_scope
+                )
+            }
+            if resolved_expand_id and resolved_expand_id in nodes_by_id:
+                primary_ids.add(resolved_expand_id)
+            keep_ids = set(primary_ids)
+            for edge in edges_by_id.values():
+                if edge.source in primary_ids:
+                    keep_ids.add(edge.target)
+                elif edge.target in primary_ids:
+                    keep_ids.add(edge.source)
+            final_nodes = [n for nid, n in nodes_by_id.items() if nid in keep_ids]
+            final_edges = [
+                e
+                for e in edges_by_id.values()
+                if e.source in keep_ids and e.target in keep_ids
+            ]
+        else:
+            final_nodes = list(nodes_by_id.values())
+            final_edges = list(edges_by_id.values())
+
+        stats = KbGraphStats(
+            node_count=len(final_nodes),
+            edge_count=len(final_edges),
+            model_count=sum(1 for n in final_nodes if n.kind == "data_model"),
+            glossary_count=sum(1 for n in final_nodes if n.kind == "glossary"),
+            doc_count=sum(1 for n in final_nodes if n.kind == "doc_multimodal"),
+            table_count=sum(1 for n in final_nodes if n.kind == "source_table"),
+            field_count=sum(1 for n in final_nodes if n.kind == "field"),
+        )
+        return KbGraphResponse(
+            workspace_id=ws_id,
+            include_fields=bool(include_fields or resolved_expand_id is not None),
+            nodes=final_nodes,
+            edges=final_edges,
+            stats=stats,
+        )
+
 
 # ---------------------------------------------------------------------------
 # Pure Deterministic Helpers for Uploads, Schema Compilation & Dirty Highlights
@@ -5540,6 +6896,115 @@ _ALLOWED_UPLOAD_EXTENSIONS: dict[str, UploadFileKind] = {
     ".md": "md",
     ".txt": "txt",
     ".xlsx": "xlsx",
+    ".pdf": "pdf",
+    ".png": "png",
+    ".jpg": "jpg",
+    ".jpeg": "jpeg",
+    ".webp": "webp",
+    ".svg": "svg",
+}
+_MULTIMODAL_UPLOAD_KINDS: frozenset[str] = frozenset(
+    {"pdf", "png", "jpg", "jpeg", "webp", "svg"}
+)
+_MULTIMODAL_MIME_BY_KIND: dict[str, str] = {
+    "pdf": "application/pdf",
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "webp": "image/webp",
+    "svg": "image/svg+xml",
+}
+_GRAPH_TIER_ZH: dict[str, str] = {
+    "PRIVATE_NEVER_CROSS": "绝密不跨境",
+    "ELEVATION_GATED": "审批脱敏可见",
+    "BOUNDARY_AGGREGATE": "仅聚合可见",
+    "SHARED_CONTRACT": "共享口径",
+}
+_SVG_FORBIDDEN_TAG_RE = re.compile(
+    r"<\s*(script|foreignObject|iframe|object|embed|applet|meta|link)\b[^>]*>.*?<\s*/\s*\1\s*>|"
+    r"<\s*(script|foreignObject|iframe|object|embed|applet|meta|link)\b[^>]*/?\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_SVG_EVENT_ATTR_RE = re.compile(
+    r"""\s+on[a-zA-Z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""",
+    re.IGNORECASE,
+)
+_SVG_DANGEROUS_URI_RE = re.compile(
+    r"""(?:javascript|vbscript)\s*:|data\s*:\s*text/html""",
+    re.IGNORECASE,
+)
+_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
+_ASCII_TOKEN_RE = re.compile(r"[a-zA-Z0-9]+(?:_[a-zA-Z0-9]+)*")
+_T_PLUS_NUM_RE = re.compile(r"\b([a-zA-Z])\+([0-9]+)\b")
+_CANONICAL_TABLE_JOIN_EDGES: tuple[tuple[str, str, str], ...] = (
+    ("ods_ch_order_events_raw", "fin_recognized_rev_gl", "via channel_id · fiscal_month"),
+    ("ods_ch_order_events_raw", "ods_erp_returns_clawbacks_raw", "via order_key"),
+    ("ods_ch_order_events_raw", "dim_channel_campaign_map_dirty", "via campaign_id"),
+    ("ods_ad_spend_daily_raw", "fin_accrued_mktg_ledger", "via channel_id · month"),
+    ("ods_ch_order_events_raw", "ods_wms_logistics_cost_raw", "via order_key · sku_key"),
+    ("ods_ch_order_events_raw", "ecom_sku_supplier_cost", "via sku_key"),
+)
+_CANONICAL_TABLE_SAFE_FIELDS: dict[str, tuple[tuple[str, str, AccessTier], ...]] = {
+    "ods_ch_order_events_raw": (
+        ("channel_id", "渠道编码", "SHARED_CONTRACT"),
+        ("campaign_id", "投放活动ID", "SHARED_CONTRACT"),
+        ("sku_key", "商品标准SKU", "SHARED_CONTRACT"),
+        ("event_ts_shanghai", "北京时间事件戳", "SHARED_CONTRACT"),
+        ("net_amount_cny", "清洗后订单净额", "BOUNDARY_AGGREGATE"),
+        ("gmv_paid_wan", "支付GMV(万元)", "BOUNDARY_AGGREGATE"),
+    ),
+    "ods_erp_returns_clawbacks_raw": (
+        ("order_key", "关联订单主键", "BOUNDARY_AGGREGATE"),
+        ("channel_id", "渠道编码", "SHARED_CONTRACT"),
+        ("t21_return_wan", "T+21退货冲减(万元)", "BOUNDARY_AGGREGATE"),
+        ("fiscal_month", "原订单归属月份", "SHARED_CONTRACT"),
+    ),
+    "ods_ad_spend_daily_raw": (
+        ("channel_id", "渠道编码", "SHARED_CONTRACT"),
+        ("campaign_id", "投放活动ID", "SHARED_CONTRACT"),
+        ("fiscal_month", "投放月份", "SHARED_CONTRACT"),
+        ("ecom_direct_ad_spend_wan", "电商直投消耗(万元)", "BOUNDARY_AGGREGATE"),
+    ),
+    "ods_wms_logistics_cost_raw": (
+        ("order_key", "履约订单键", "BOUNDARY_AGGREGATE"),
+        ("sku_key", "商品标准SKU", "SHARED_CONTRACT"),
+        ("channel_id", "渠道编码", "SHARED_CONTRACT"),
+        ("cm2_wan", "履约后二级毛利CM2", "BOUNDARY_AGGREGATE"),
+    ),
+    "ecom_sku_supplier_cost": (
+        ("sku_key", "商品标准SKU", "SHARED_CONTRACT"),
+        ("sku_category", "商品核心品类", "SHARED_CONTRACT"),
+        ("cm2_wan", "毛利核算关联", "ELEVATION_GATED"),
+    ),
+    "ecom_ad_creatives_bids": (
+        ("campaign_id", "投放活动ID", "SHARED_CONTRACT"),
+        ("channel_id", "渠道编码", "SHARED_CONTRACT"),
+    ),
+    "dim_channel_campaign_map_dirty": (
+        ("channel_id", "标准渠道编码", "SHARED_CONTRACT"),
+        ("channel_name_zh", "渠道中文名", "SHARED_CONTRACT"),
+        ("campaign_id", "标准投放活动ID", "SHARED_CONTRACT"),
+        ("sku_category", "商品核心品类", "SHARED_CONTRACT"),
+    ),
+    "fin_accrued_mktg_ledger": (
+        ("channel_id", "渠道编码", "SHARED_CONTRACT"),
+        ("fiscal_month", "财报归属月份", "SHARED_CONTRACT"),
+        ("fin_total_mktg_wan", "财务全口径营销费(万元)", "BOUNDARY_AGGREGATE"),
+        ("net_roi_ratio", "财务净口径ROI", "SHARED_CONTRACT"),
+        ("cm2_wan", "渠道二级贡献毛利CM2", "BOUNDARY_AGGREGATE"),
+    ),
+    "fin_recognized_rev_gl": (
+        ("channel_id", "渠道编码", "SHARED_CONTRACT"),
+        ("fiscal_month", "财报归属月份", "SHARED_CONTRACT"),
+        ("valid_order_wan", "有效成交额(万元)", "BOUNDARY_AGGREGATE"),
+        ("fin_net_revenue_wan", "财务净确收收入(万元)", "BOUNDARY_AGGREGATE"),
+    ),
+    "fin_company_pnl": (
+        ("fiscal_month", "财报月份", "PRIVATE_NEVER_CROSS"),
+    ),
+    "fin_fixed_cost_payroll": (
+        ("fiscal_month", "财报月份", "PRIVATE_NEVER_CROSS"),
+    ),
 }
 _DEFAULT_KB_ENTITY_NAME_ZH = "青岚轻户外 · 跨部门经营与营销统一知识模型"
 _DEFAULT_SEEDED_CANVAS_TABLES: tuple[str, ...] = (
@@ -5857,7 +7322,7 @@ def _sanitize_upload_filename(
     if ext not in _ALLOWED_UPLOAD_EXTENSIONS:
         raise StoreValidationError(
             "unsupported_upload_extension",
-            f"不支持的文件格式 {ext or '(无后缀)'}，仅支持 .csv / .json / .md / .txt / .xlsx。",
+            f"不支持的文件格式 {ext or '(无后缀)'}，仅支持 .csv / .json / .md / .txt / .xlsx / .pdf / .png / .jpg / .jpeg / .webp / .svg。",
         )
     inferred_kind = _ALLOWED_UPLOAD_EXTENSIONS[ext]
     if requested_kind not in ("auto", inferred_kind):
@@ -5967,6 +7432,27 @@ def _profile_uploaded_bytes(raw_bytes: bytes, kind: UploadFileKind) -> tuple[int
         snippet = json.dumps(rows[:2], ensure_ascii=False)[:300]
         return total_rows, headers, snippet
 
+    if kind in _MULTIMODAL_UPLOAD_KINDS:
+        file_sha = hashlib.sha256(raw_bytes).hexdigest()
+        mime = _MULTIMODAL_MIME_BY_KIND.get(kind, "application/octet-stream")
+        cols = ["asset_type", "mime_type", "byte_size", "sha256_prefix", "summary"]
+        if kind == "svg":
+            svg_text = raw_bytes.decode("utf-8", errors="replace")
+            extracted = _extract_svg_text_summary(svg_text)
+            summary = (
+                f"SVG 矢量架构图（{len(raw_bytes):,} 字节，SHA-256: {file_sha[:12]}…）：{extracted}"
+                if extracted
+                else f"SVG 矢量图资产（{len(raw_bytes):,} 字节，SHA-256: {file_sha[:12]}…）"
+            )
+            return 1, cols, summary[:300]
+        if kind == "pdf":
+            summary = f"PDF 文档资产（{len(raw_bytes):,} 字节，SHA-256: {file_sha[:12]}…）"
+            return 1, cols, summary
+        dim_hint = _inspect_image_dimensions(raw_bytes, kind)
+        dim_part = f"，尺寸 {dim_hint}" if dim_hint else ""
+        summary = f"多模态图片资产 {kind.upper()}（{mime}，{len(raw_bytes):,} 字节{dim_part}，SHA-256: {file_sha[:12]}…）"
+        return 1, cols, summary
+
     try:
         text = raw_bytes.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -6018,6 +7504,22 @@ def _read_uploaded_preview_rows(
         cols = [PreviewColumnMeta(name=h, dtype="VARCHAR", sensitive_stripped=False) for h in headers]
         return total_rows, cols, rows[:limit]
 
+    if kind in _MULTIMODAL_UPLOAD_KINDS:
+        _, col_names, summary = _profile_uploaded_bytes(raw_bytes, kind)
+        file_sha = hashlib.sha256(raw_bytes).hexdigest()
+        mime = _MULTIMODAL_MIME_BY_KIND.get(kind, "application/octet-stream")
+        cols = [PreviewColumnMeta(name=c, dtype="VARCHAR", sensitive_stripped=False) for c in col_names]
+        rows = [
+            {
+                "asset_type": kind.upper(),
+                "mime_type": mime,
+                "byte_size": len(raw_bytes),
+                "sha256_prefix": file_sha[:16],
+                "summary": summary,
+            }
+        ]
+        return 1, cols, rows
+
     try:
         text = raw_bytes.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -6066,6 +7568,603 @@ def _read_uploaded_preview_rows(
     ]
     rows = [{"line_no": ln, "content": content} for ln, content in lines[:limit]]
     return total_rows, cols, rows
+
+
+def _canonical_kb_model_name(title_zh: str) -> str:
+    """Normalize a Knowledge Base entry title to its base logical model name."""
+    s = (title_zh or "").strip()
+    while True:
+        prev = s
+        for suffix in ("（迭代修订版）", "(迭代修订版)", "（修订版）", "(修订版)"):
+            if s.endswith(suffix):
+                s = s[: -len(suffix)].strip()
+        if s == prev:
+            break
+    return s
+
+
+def _sanitize_svg_text(raw_svg: str) -> str:
+    """Fail-closed SVG sanitizer: strips active tags/handlers/JS URIs and validates safe SVG root."""
+    text = (raw_svg or "").strip()
+    if not text:
+        raise StoreValidationError("invalid_svg_upload", "SVG 内容不能为空。")
+    if "<!ENTITY" in text.upper() or "<!DOCTYPE" in text.upper():
+        raise StoreValidationError(
+            "invalid_svg_upload",
+            "安全网关拒绝包含 DTD/ENTITY 声明的 SVG 文件。",
+        )
+    cleaned = _SVG_FORBIDDEN_TAG_RE.sub("", text)
+    cleaned = _SVG_EVENT_ATTR_RE.sub("", cleaned)
+    cleaned = _SVG_DANGEROUS_URI_RE.sub("blocked:", cleaned)
+    cleaned = cleaned.strip()
+    # Strip optional XML header for root check
+    probe = re.sub(r"^<\?xml[^?]*\?>\s*", "", cleaned, flags=re.IGNORECASE).strip()
+    if not probe.lower().startswith("<svg"):
+        raise StoreValidationError(
+            "invalid_svg_upload",
+            "无效的 SVG 文件：根节点必须为 <svg>。",
+        )
+    try:
+        root = ET.fromstring(cleaned)
+    except ET.ParseError as exc:
+        raise StoreValidationError(
+            "invalid_svg_upload",
+            f"SVG XML 语法无效：{exc}",
+        ) from exc
+    tag_name = root.tag.split("}", 1)[-1].lower()
+    if tag_name != "svg":
+        raise StoreValidationError(
+            "invalid_svg_upload",
+            f"无效的 SVG 根标签：{tag_name!r}。",
+        )
+    return cleaned
+
+
+def _extract_svg_text_summary(svg_text: str) -> str:
+    try:
+        root = ET.fromstring(svg_text)
+    except ET.ParseError:
+        return ""
+    texts: list[str] = []
+    for elem in root.iter():
+        if elem.text and elem.text.strip():
+            texts.append(elem.text.strip())
+    return " · ".join(dict.fromkeys(texts))[:200]
+
+
+def _inspect_image_dimensions(raw_bytes: bytes, kind: UploadFileKind) -> str:
+    if kind == "png" and len(raw_bytes) >= 24 and raw_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+        w, h = struct.unpack(">II", raw_bytes[16:24])
+        return f"{w}x{h}"
+    return ""
+
+
+def _tokenize_for_fts(text: str) -> str:
+    """Deterministic pure-stdlib CJK bigram + ASCII word tokenizer for SQLite FTS5 BM25."""
+    if not text:
+        return ""
+    tokens: list[str] = []
+    # Normalize patterns like T+21 -> t21
+    for m in _T_PLUS_NUM_RE.finditer(text):
+        tokens.append(f"{m.group(1).lower()}{m.group(2)}")
+    for m in _ASCII_TOKEN_RE.finditer(text):
+        tok = m.group(0).lower()
+        tokens.append(tok)
+        if "_" in tok:
+            for part in tok.split("_"):
+                if part:
+                    tokens.append(part)
+    for m in _CJK_RUN_RE.finditer(text):
+        run = m.group(0)
+        if len(run) == 1:
+            tokens.append(run)
+        else:
+            if len(run) <= 4:
+                tokens.append(run)
+            for idx in range(len(run) - 1):
+                tokens.append(run[idx : idx + 2])
+    return " ".join(tokens)
+
+
+def _fts_quote(token: str) -> str:
+    escaped = token.replace('"', '""')
+    return f'"{escaped}"'
+
+
+def _build_fts5_queries(raw_query: str) -> tuple[str | None, str | None]:
+    """Build safe (strict_AND, relaxed_OR) SQLite FTS5 MATCH expressions for CJK + English queries."""
+    cleaned = (raw_query or "").strip()
+    if not cleaned:
+        return None, None
+    raw_clauses = [c for c in re.split(r"[\s,，、/|+]+", cleaned) if c]
+    clause_exprs: list[str] = []
+    all_terms: list[str] = []
+
+    # Also capture T+21 style terms before splitting on '+'
+    for m in _T_PLUS_NUM_RE.finditer(cleaned):
+        t_tok = _fts_quote(f"{m.group(1).lower()}{m.group(2)}")
+        if t_tok not in all_terms:
+            all_terms.append(t_tok)
+
+    for clause in raw_clauses:
+        sub_terms: list[str] = []
+        for m in _ASCII_TOKEN_RE.finditer(clause):
+            tok = m.group(0).lower()
+            qtok = _fts_quote(tok)
+            if qtok not in sub_terms:
+                sub_terms.append(qtok)
+            if qtok not in all_terms:
+                all_terms.append(qtok)
+        for m in _CJK_RUN_RE.finditer(clause):
+            run = m.group(0)
+            if len(run) == 1:
+                qtok = f"{_fts_quote(run)}*"
+                if qtok not in sub_terms:
+                    sub_terms.append(qtok)
+                if qtok not in all_terms:
+                    all_terms.append(qtok)
+            else:
+                for idx in range(len(run) - 1):
+                    bg = _fts_quote(run[idx : idx + 2])
+                    if bg not in sub_terms:
+                        sub_terms.append(bg)
+                    if bg not in all_terms:
+                        all_terms.append(bg)
+        if sub_terms:
+            clause_exprs.append(
+                sub_terms[0] if len(sub_terms) == 1 else f"({' AND '.join(sub_terms)})"
+            )
+
+    if not all_terms:
+        return None, None
+    strict_expr = " AND ".join(clause_exprs) if clause_exprs else None
+    relaxed_expr = " OR ".join(all_terms)
+    return strict_expr, relaxed_expr
+
+
+def _make_search_snippet(query: str, text: str, max_len: int = 180) -> str:
+    flat = re.sub(r"\s+", " ", (text or "").strip())
+    if len(flat) <= max_len:
+        return flat
+    lowered = flat.lower()
+    terms = [t.strip().lower() for t in re.split(r"[\s,，、/+]+", query) if t.strip()]
+    best_pos = -1
+    for term in terms:
+        pos = lowered.find(term)
+        if pos != -1 and (best_pos == -1 or pos < best_pos):
+            best_pos = pos
+    if best_pos == -1:
+        return flat[: max_len - 1] + "…"
+    start = max(0, best_pos - 40)
+    end = min(len(flat), start + max_len)
+    prefix = "…" if start > 0 else ""
+    suffix = "…" if end < len(flat) else ""
+    return f"{prefix}{flat[start:end]}{suffix}"
+
+
+def _is_asset_visible_to_actor(
+    *,
+    owner_bu: BuId,
+    access_tier: AccessTier,
+    resource_id: str,
+    actor_bu: BuId,
+    actor_role: str,
+    elevated_resources: set[str],
+) -> bool:
+    """Authoritative PEP visibility predicate for KB catalog, BM25 search, and Knowledge Graph."""
+    if actor_role == "super_admin":
+        return True
+    if owner_bu == actor_bu:
+        return True
+    if access_tier == "PRIVATE_NEVER_CROSS":
+        return False
+    if access_tier == "ELEVATION_GATED":
+        return resource_id in elevated_resources
+    if access_tier in ("SHARED_CONTRACT", "BOUNDARY_AGGREGATE"):
+        return True
+    return False
+
+
+def _infer_model_library_scope(
+    entry: KnowledgeBaseEntryRecord,
+    owner_by_table: dict[str, str],
+) -> KbLibraryScope:
+    confirmed_bus = {c.actor_bu for c in entry.business_confirmers}
+    if {"fin_bu", "ecom_bu"}.issubset(confirmed_bus):
+        return "shared"
+    owners = {owner_by_table.get(t) for t in entry.source_tables if owner_by_table.get(t)}
+    if owners == {"fin_bu"}:
+        return "fin_bu"
+    if owners == {"ecom_bu"}:
+        return "ecom_bu"
+    return "shared"
+
+
+def _build_asset_metadata_json(
+    *,
+    asset_id: str,
+    workspace_id: str,
+    asset_kind: KbAssetKind,
+    library_scope: KbLibraryScope,
+    owner_bu: BuId,
+    access_tier: AccessTier,
+    version: str,
+    mime_type: str,
+    bound_tables: list[str],
+    bound_fields: list[str],
+    keywords: list[str],
+    content_md: str,
+    media_svg: str,
+    source_ref: str,
+    domain_zh: str,
+    created_at: str,
+) -> dict[str, Any]:
+    content_sha = canonical_sha256(
+        {
+            "asset_id": asset_id,
+            "content_md": content_md,
+            "media_svg": media_svg,
+            "bound_tables": bound_tables,
+            "bound_fields": bound_fields,
+        }
+    )
+    return {
+        "schema_version": "cantir.kb.metadata.v2",
+        "asset_id": asset_id,
+        "workspace_id": workspace_id,
+        "asset_kind": asset_kind,
+        "library_scope": library_scope,
+        "owner_bu": owner_bu,
+        "access_tier": access_tier,
+        "version": version,
+        "mime_type": mime_type,
+        "domain_zh": domain_zh,
+        "bound_tables": list(bound_tables),
+        "bound_fields": list(bound_fields),
+        "keywords": list(keywords),
+        "source_ref": source_ref,
+        "has_media_svg": bool(media_svg),
+        "content_sha256": content_sha,
+        "created_at": created_at,
+    }
+
+
+def _build_model_metadata_json(
+    entry: KnowledgeBaseEntryRecord,
+    library_scope: KbLibraryScope,
+) -> dict[str, Any]:
+    return {
+        "schema_version": "cantir.kb.metadata.v2",
+        "asset_id": entry.entry_id,
+        "workspace_id": entry.workspace_id,
+        "asset_kind": "data_model",
+        "library_scope": library_scope,
+        "owner_bu": ("federation_mediator" if library_scope == "shared" else library_scope),
+        "access_tier": "SHARED_CONTRACT",
+        "version": entry.version,
+        "status": entry.status,
+        "mime_type": "application/schema+json",
+        "bound_tables": list(entry.source_tables),
+        "bound_fields": [f.key for f in entry.fields],
+        "fields_count": entry.fields_count,
+        "schema_sha256": entry.schema_sha256,
+        "approved_by": entry.approved_by,
+        "audit_receipt_id": entry.audit_receipt_id,
+        "merged_at": entry.merged_at,
+    }
+
+
+_QINGLAN_CHANNEL_ARCH_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 340" width="880" height="340">'
+    '<rect width="880" height="340" rx="14" fill="#0F172A"/>'
+    '<text x="28" y="34" fill="#E2E8F0" font-family="sans-serif" font-size="16" font-weight="700">'
+    '青岚轻户外 · 多渠道履约与数据流转架构示意图（源库只读 · 4级权限隔离）'
+    '</text>'
+    '<rect x="24" y="56" width="220" height="256" rx="10" fill="#1E293B" stroke="#334155" stroke-width="1.5"/>'
+    '<text x="40" y="80" fill="#38BDF8" font-family="sans-serif" font-size="13" font-weight="700">Zone 0 只读业务源库</text>'
+    '<rect x="38" y="96" width="192" height="54" rx="8" fill="#0F172A" stroke="#22D3EE" stroke-width="1.2"/>'
+    '<text x="50" y="118" fill="#F8FAFC" font-family="sans-serif" font-size="12" font-weight="600">ods_ch_order_events_raw</text>'
+    '<text x="50" y="138" fill="#94A3B8" font-family="sans-serif" font-size="11">电商订单流水 · 32万行 · 绝密不跨境</text>'
+    '<rect x="38" y="164" width="192" height="54" rx="8" fill="#0F172A" stroke="#38BDF8" stroke-width="1.2"/>'
+    '<text x="50" y="186" fill="#F8FAFC" font-family="sans-serif" font-size="12" font-weight="600">ods_wms_logistics_cost_raw</text>'
+    '<text x="50" y="206" fill="#94A3B8" font-family="sans-serif" font-size="11">WMS 仓储履约与逆向运费 · 仅聚合</text>'
+    '<rect x="38" y="232" width="192" height="54" rx="8" fill="#0F172A" stroke="#F59E0B" stroke-width="1.2"/>'
+    '<text x="50" y="254" fill="#F8FAFC" font-family="sans-serif" font-size="12" font-weight="600">fin_recognized_rev_gl</text>'
+    '<text x="50" y="274" fill="#94A3B8" font-family="sans-serif" font-size="11">财务 ASC 606 净确收总账 · ¥2,190万</text>'
+    '<rect x="292" y="56" width="236" height="256" rx="10" fill="#1E293B" stroke="#6366F1" stroke-width="1.5"/>'
+    '<text x="308" y="80" fill="#A5B4FC" font-family="sans-serif" font-size="13" font-weight="700">Zone 1 只读物理清洗 + PEP 网关</text>'
+    '<rect x="308" y="102" width="204" height="74" rx="8" fill="#111827" stroke="#818CF8" stroke-width="1.2"/>'
+    '<text x="320" y="124" fill="#F8FAFC" font-family="sans-serif" font-size="12" font-weight="600">8类脏数据确定性清洗视图</text>'
+    '<text x="320" y="144" fill="#CBD5E1" font-family="sans-serif" font-size="11">分转元 · UTC+8 · 去重 · 压测隔离</text>'
+    '<text x="320" y="162" fill="#94A3B8" font-family="sans-serif" font-size="11">silver_ecom.* / silver_fin.*</text>'
+    '<rect x="308" y="196" width="204" height="90" rx="8" fill="#111827" stroke="#EF4444" stroke-width="1.2" stroke-dasharray="5,3"/>'
+    '<text x="320" y="220" fill="#FCA5A5" font-family="sans-serif" font-size="12" font-weight="600">Python PEP 4级密级隔离墙</text>'
+    '<text x="320" y="240" fill="#CBD5E1" font-family="sans-serif" font-size="11">剥离手机号/地址/高管薪资/底价</text>'
+    '<text x="320" y="258" fill="#CBD5E1" font-family="sans-serif" font-size="11">强制 k≥10 匿名聚合 + 审计存证</text>'
+    '<text x="320" y="276" fill="#94A3B8" font-family="sans-serif" font-size="10">越权读取必返 HTTP 403</text>'
+    '<rect x="576" y="56" width="280" height="256" rx="10" fill="#1E293B" stroke="#10B981" stroke-width="1.5"/>'
+    '<text x="592" y="80" fill="#34D399" font-family="sans-serif" font-size="13" font-weight="700">Enterprise KB v2 &amp; 受控协同</text>'
+    '<rect x="592" y="102" width="248" height="60" rx="8" fill="#064E3B" stroke="#10B981" stroke-width="1.2"/>'
+    '<text x="604" y="124" fill="#ECFDF5" font-family="sans-serif" font-size="12" font-weight="600">统一语义数据模型 + 元数据 JSON</text>'
+    '<text x="604" y="144" fill="#A7F3D0" font-family="sans-serif" font-size="11">channel_id · fin_net_revenue_wan</text>'
+    '<rect x="592" y="176" width="248" height="54" rx="8" fill="#0F172A" stroke="#38BDF8" stroke-width="1.2"/>'
+    '<text x="604" y="198" fill="#F8FAFC" font-family="sans-serif" font-size="12" font-weight="600">SQLite FTS5 BM25 词典 &amp; 图谱</text>'
+    '<text x="604" y="216" fill="#94A3B8" font-family="sans-serif" font-size="11">V5/V6 VIP · 三数口径 · Q4 预算纪要</text>'
+    '<rect x="592" y="244" width="248" height="48" rx="8" fill="#0F172A" stroke="#F59E0B" stroke-width="1.2"/>'
+    '<text x="604" y="264" fill="#FDE68A" font-family="sans-serif" font-size="12" font-weight="600">3 进程隔离智能体（MCP 16 工具）</text>'
+    '<text x="604" y="282" fill="#94A3B8" font-family="sans-serif" font-size="11">财务部 · 电商部 · 跨部门总控</text>'
+    '<line x1="230" y1="123" x2="306" y2="123" stroke="#22D3EE" stroke-width="2"/>'
+    '<line x1="230" y1="191" x2="306" y2="150" stroke="#38BDF8" stroke-width="2"/>'
+    '<line x1="230" y1="259" x2="306" y2="236" stroke="#F59E0B" stroke-width="2"/>'
+    '<line x1="512" y1="138" x2="590" y2="132" stroke="#10B981" stroke-width="2"/>'
+    '<line x1="512" y1="236" x2="590" y2="204" stroke="#818CF8" stroke-width="2"/>'
+    '</svg>'
+)
+
+
+def _baseline_kb_asset_specs() -> list[dict[str, Any]]:
+    """6 pre-seeded realistic Qinglan Outdoor business context glossaries & multimodal assets."""
+    return [
+        {
+            "asset_id": "kba_glossary_vip_v5_v6",
+            "asset_kind": "glossary",
+            "library_scope": "ecom_bu",
+            "access_tier": "SHARED_CONTRACT",
+            "owner_bu": "ecom_bu",
+            "title_zh": "青岚会员 VIP 分级定义（V5 / V6 高价值客群口径）",
+            "summary_zh": (
+                "定义青岚轻户外 V1–V6 会员等级门槛与核心权益：V5 资深露营家（年有效消费 ≥ ¥5,000 且近 12 个月复购 ≥ 3 次，92 折专属券）"
+                "与 V6 黑金装备官（年有效消费 ≥ ¥15,000 且复购 ≥ 6 次，免费顺丰逆向换货 + 新品内测 + T+30 退货豁免）。"
+            ),
+            "content_md": (
+                "# 青岚轻户外会员 VIP 分级定义（2026-Q4 生效口径）\n\n"
+                "跨部门预算分配与留存复盘统一遵循以下 V1–V6 会员分级标准（按去重且剔除 T+21 退货后的年度有效成交金额核算）：\n\n"
+                "| 等级 | 称号 | 年度有效消费门槛 | 近 12 个月复购次数 | 核心权益与治理口径 |\n"
+                "|---|---|---|---|---|\n"
+                "| **V1** | 轻徒步新手 | ¥0 – ¥499 | ≥ 1 次 | 新客满减券 + 常规 T+7 无理由退换 |\n"
+                "| **V2** | 城市探索者 | ¥500 – ¥1,499 | ≥ 1 次 | 98 折会员价 + 积分 1.0x |\n"
+                "| **V3** | 山野常客 | ¥1,500 – ¥2,999 | ≥ 2 次 | 96 折会员价 + 生日装备礼券 |\n"
+                "| **V4** | 户外进阶玩家 | ¥3,000 – ¥4,999 | ≥ 2 次 | 95 折专属券 + 优先发货 |\n"
+                "| **V5** | **资深露营家** | **年有效消费 ≥ ¥5,000** | **近 12 个月复购 ≥ 3 次** | **92 折专属券 + 露营地联名活动优先名额 + 专属客服** |\n"
+                "| **V6** | **黑金装备官** | **年有效消费 ≥ ¥15,000** | **近 12 个月复购 ≥ 6 次** | **免费顺丰逆向换货 + 新品内测资格 + T+30 退货豁免** |\n\n"
+                "## 关联分析与风控注意\n"
+                "- **高价值客群留存红线**：V5 与 V6 客群贡献全渠道 41% 的复购净确收且平均退货率低于 6%，Q4 营销预算削减时严禁削减 V5/V6 私域留存与售后权益。\n"
+                "- **隐私合规**：订单流水 `ods_ch_order_events_raw` 中的会员手机号/地址属「绝密不跨境」，跨部门仅允许按 `channel_id` 与会员等级做 `k ≥ 10` 聚合分析。\n"
+            ),
+            "mime_type": "text/markdown",
+            "media_svg": "",
+            "bound_tables": ["ods_ch_order_events_raw"],
+            "bound_fields": ["sku_key", "channel_id", "gmv_paid_wan"],
+            "keywords": [
+                "V5",
+                "V6",
+                "VIP",
+                "会员分级",
+                "资深露营家",
+                "黑金装备官",
+                "高价值客群",
+                "复购",
+                "92折专属券",
+                "T+30退货豁免",
+                "顺丰逆向换货",
+            ],
+            "domain_zh": "会员分级与高价值客群运营",
+            "version": "v1.0.0",
+            "created_at": "2026-10-02T09:00:00Z",
+        },
+        {
+            "asset_id": "kba_glossary_rev_bridge",
+            "asset_kind": "glossary",
+            "library_scope": "shared",
+            "access_tier": "SHARED_CONTRACT",
+            "owner_bu": "federation_mediator",
+            "title_zh": "电商 GMV → 有效成交 → 财务净确收三数口径（含 T+21 退货）",
+            "summary_zh": (
+                "权威定义 2026-10 青岚三数收入桥：电商支付 GMV（¥3,200万）→ 剔除发货前取消后有效成交（¥2,640万）"
+                "→ 扣减平台补贴、T+21 跨期退货与在途递延后的财务 ASC 606 净确收（¥2,190万）。"
+            ),
+            "content_md": (
+                "# 电商 GMV → 有效成交 → 财务净确收三数口径规范\n\n"
+                "为彻底消除电商部与财务部月度经营复盘「三套数打架」现象，双边确认 2026-10 基准三数桥：\n\n"
+                "1. **电商支付 GMV (`gmv_paid_wan` = ¥3,200 万)**：按 `order_id` 最新版本去重，剔除压测脏单，将 `pay_amt_fen` 分转元后按北京时间 `Asia/Shanghai` 归集。\n"
+                "2. **电商有效成交 (`valid_order_wan` = ¥2,640 万)**：`GMV − 发货前 7 天取消及秒退金额 (PRE_SHIP_7D)`。\n"
+                "3. **财务净确收 (`fin_net_revenue_wan` = ¥2,190 万)**：`有效成交 − 平台补贴冲减 − T+21 跨期退货冲回 − 月末在途递延（ASC 606 净额法）`。\n\n"
+                "## T+21 跨期退货回溯规则\n"
+                "- 直播电商 8–21 天退货高峰常跨越自然月边界；清洗视图对 `ods_erp_returns_clawbacks_raw` 去重 Webhook 重试后，一律按原订单签收归属月冲减收入。\n"
+            ),
+            "mime_type": "text/markdown",
+            "media_svg": "",
+            "bound_tables": [
+                "ods_ch_order_events_raw",
+                "ods_erp_returns_clawbacks_raw",
+                "fin_recognized_rev_gl",
+            ],
+            "bound_fields": ["gmv_paid_wan", "valid_order_wan", "fin_net_revenue_wan"],
+            "keywords": [
+                "GMV",
+                "有效成交",
+                "财务净确收",
+                "三数口径",
+                "T+21",
+                "退货",
+                "确收",
+                "ASC 606",
+                "3200万",
+                "2640万",
+                "2190万",
+            ],
+            "domain_zh": "跨部门收入确认与退货口径",
+            "version": "v1.0.0",
+            "created_at": "2026-10-02T09:05:00Z",
+        },
+        {
+            "asset_id": "kba_glossary_mktg_accrual",
+            "asset_kind": "glossary",
+            "library_scope": "fin_bu",
+            "access_tier": "BOUNDARY_AGGREGATE",
+            "owner_bu": "fin_bu",
+            "title_zh": "财务全口径营销费与达人坑位补计口径（¥1,000万 vs ¥1,140万）",
+            "summary_zh": (
+                "界定电商直投消耗（¥1,000万）与财务权责发生制全口径营销费（¥1,140万）的 ¥140 万差异构成，"
+                "涵盖 KOL 固定坑位费、达人佣金补计与代理返点冲回，统一净口径 ROI 核算分母。"
+            ),
+            "content_md": (
+                "# 财务全口径营销费与达人坑位补计口径\n\n"
+                "电商部广告后台直投账单仅统计竞价投放消耗（2026-10 为 **¥1,000 万**），"
+                "财务部按权责发生制补计后全口径营销费用为 **¥1,140 万**（差异 **+¥140 万**）：\n\n"
+                "- **直投广告消耗**：`ods_ad_spend_daily_raw` 清洗归集（含孤儿投放计划归属渠道），合计 **¥1,000 万**。\n"
+                "- **达人固定坑位费补计**：头部户外/露营 KOL 直播坑位费按开播排期归属当月，计入 `fin_accrued_mktg_ledger`。\n"
+                "- **达人佣金计提与代理返点冲回**：按确认收货口径预提佣金并按季度框架协议冲回代理返点。\n\n"
+                "## 净口径 ROI 约束\n"
+                "- 跨部门渠道投放评估一律使用 `net_roi_ratio = fin_net_revenue_wan / fin_total_mktg_wan`，严禁以「GMV ÷ 直投消耗」替代真实赚钱能力。\n"
+            ),
+            "mime_type": "text/markdown",
+            "media_svg": "",
+            "bound_tables": ["ods_ad_spend_daily_raw", "fin_accrued_mktg_ledger"],
+            "bound_fields": ["fin_total_mktg_wan", "net_roi_ratio"],
+            "keywords": [
+                "营销",
+                "补计",
+                "权责发生制",
+                "达人坑位费",
+                "KOL",
+                "代理返点",
+                "1000万",
+                "1140万",
+                "全口径营销费",
+                "ROI",
+            ],
+            "domain_zh": "财务权责营销核算与 ROI 口径",
+            "version": "v1.0.0",
+            "created_at": "2026-10-02T09:10:00Z",
+        },
+        {
+            "asset_id": "kba_glossary_dirty_rules",
+            "asset_kind": "glossary",
+            "library_scope": "shared",
+            "access_tier": "SHARED_CONTRACT",
+            "owner_bu": "federation_mediator",
+            "title_zh": "青岚 8 类物理脏数据清洗口径规范",
+            "summary_zh": (
+                "沉淀青岚多源异构库的 8 类物理脏数据确定性只读清洗规则：分转元、UTC 转北京时间、"
+                "压测脏单隔离、多版本去重、软删除过滤、主键前缀规范化、Webhook 重试去重与孤儿投放归集。"
+            ),
+            "content_md": (
+                "# 青岚 8 类物理脏数据只读清洗口径规范\n\n"
+                "所有清洗均在 DuckDB 隔离视图（`silver_ecom.*` / `silver_fin.*`）中确定性编译，**严禁修改任何原始源库**：\n\n"
+                "1. **金额分转元规范化**：`pay_amt_fen / 100.0` 统一换算为标准人民币元 `net_amount_cny`，财务文本金额（含 `¥`/千分位/`万`）正则归一化。\n"
+                "2. **UTC 跨月时区修正**：所有 `event_ts_utc` / `refund_ts_utc` 统一转换为北京时间 `event_ts_shanghai (Asia/Shanghai, UTC+8)`。\n"
+                "3. **压测脏单隔离**：`raw_status = 'QA_STRESS'` 全部隔离至 `quarantine_events`，禁止进入 GMV 汇总。\n"
+                "4. **订单多版本去重**：按 `(order_id, updated_version DESC)` 保留最新终态，消除双写重复计收。\n"
+                "5. **软删除残留剔除**：过滤 `is_deleted = true` 历史残留行。\n"
+                "6. **主键漂移与空格治理**：`dim_channel_campaign_map_dirty` 执行 `TRIM + UPPER`，退货表剥离 `ORD-` 前缀，纯数字 SKU 补零为 `SKU-XXXXX`。\n"
+                "7. **Webhook 重试去重**：退货回调按 `webhook_retry_seq` 去重，防止重复扣减收入。\n"
+                "8. **孤儿投放计划归集**：未登记的历史 `ORPHAN_*` 活动按渠道前缀归入对应主渠道费用池。\n"
+            ),
+            "mime_type": "text/markdown",
+            "media_svg": "",
+            "bound_tables": ["ods_ch_order_events_raw", "dim_channel_campaign_map_dirty"],
+            "bound_fields": ["event_ts_shanghai", "net_amount_cny"],
+            "keywords": [
+                "脏数据",
+                "分转元",
+                "UTC",
+                "北京时间",
+                "压测脏单",
+                "去重",
+                "软删除",
+                "主键漂移",
+                "Webhook重试",
+                "孤儿投放",
+                "只读清洗",
+            ],
+            "domain_zh": "物理数据清洗与数据工程治理",
+            "version": "v1.0.0",
+            "created_at": "2026-10-02T09:15:00Z",
+        },
+        {
+            "asset_id": "kba_doc_q4_budget_memo",
+            "asset_kind": "doc_multimodal",
+            "library_scope": "shared",
+            "access_tier": "SHARED_CONTRACT",
+            "owner_bu": "federation_mediator",
+            "title_zh": "青岚轻户外 2026-Q4 预算削减联席会纪要.md",
+            "summary_zh": (
+                "财务部与电商部 2026-Q4 预算削减联席会决议：压降高退货、低净 ROI 与负 CM2 渠道投放，"
+                "优先保护 V5 资深露营家 / V6 黑金装备官高价值客群复购留存预算。"
+            ),
+            "content_md": (
+                "# 青岚轻户外 2026-Q4 营销预算削减联席会纪要\n\n"
+                "- **会议时间**：2026-10-28 · **参会部门**：财务部（周远）、电商部（苏禾）、跨部门总控（林岚）\n"
+                "- **背景**：10 月权责全口径营销费达 ¥1,140 万，叠加 11 月退货漂移预警，集团决定在 Q4 整体压降 **15%–20%** 低效投放预算，以守住渠道二级贡献毛利 `cm2_wan` 正向增长。\n\n"
+                "## 三项核心联席决议\n"
+                "1. **严保 V5 / V6 高价值会员留存**：优先保障 **V5 资深露营家**（92 折券与私域营地运营）与 **V6 黑金装备官**（免费顺丰逆向换货、新品内测、T+30 退货豁免）预算不削减，确保高毛利复购基本盘。\n"
+                "2. **精准削减低净 ROI 直播间投放**：依据财务全口径营销费（含达人坑位补计）重新排序四渠道 CM2，对 T+21 退货率偏高且 `net_roi_ratio < 1.8` 的达人直播间压降 25% 坑位与竞价预算。\n"
+                "3. **向私域与内容种草倾斜**：保留并适度倾斜 CH4 私域小程序（V5/V6 复购主阵地）与 CH2 小红书高转化露营内容种草预算，所有渠道调整必须基于双边签字的统一口径模型复盘。\n"
+            ),
+            "mime_type": "text/markdown",
+            "media_svg": "",
+            "bound_tables": ["fin_accrued_mktg_ledger", "ods_ad_spend_daily_raw"],
+            "bound_fields": ["cm2_wan", "net_roi_ratio"],
+            "keywords": [
+                "预算",
+                "削减",
+                "2026-Q4",
+                "联席会纪要",
+                "V5",
+                "V6",
+                "VIP",
+                "留存",
+                "低ROI渠道",
+                "CM2",
+                "投放收缩",
+            ],
+            "domain_zh": "经营决策纪要与预算管控",
+            "version": "v1.0.0",
+            "created_at": "2026-10-28T10:30:00Z",
+        },
+        {
+            "asset_id": "kba_multimodal_channel_arch",
+            "asset_kind": "doc_multimodal",
+            "library_scope": "shared",
+            "access_tier": "SHARED_CONTRACT",
+            "owner_bu": "federation_mediator",
+            "title_zh": "青岚多渠道履约与数据流转架构示意图（多模态样例）.svg",
+            "summary_zh": (
+                "SVG 矢量架构图：直观展示 Zone 0 电商订单/WMS 履约/财务总账如何经 Zone 1 只读清洗与 "
+                "Python PEP 4 级权限隔离墙流转至 Enterprise KB v2 与 3 进程隔离智能体。"
+            ),
+            "content_md": (
+                "# 青岚多渠道履约与数据流转架构示意图\n\n"
+                "本多模态矢量架构图完整描绘青岚轻户外跨部门联邦治理链路：\n"
+                "- **左侧 Zone 0 源库（严格只读）**：`ods_ch_order_events_raw`（电商订单流水）、`ods_wms_logistics_cost_raw`（WMS 仓储履约成本）、`fin_recognized_rev_gl`（财务 ASC 606 净确收总账）。\n"
+                "- **中段 Zone 1 物理清洗 + PEP 隔离墙**：执行 8 类物理脏数据确定性清洗，并在 Python 权限网关层剥离绝密列、强制 `k ≥ 10` 匿名聚合。\n"
+                "- **右侧 Enterprise KB v2**：沉淀统一数据模型、SQLite FTS5 BM25 业务词典与 Obsidian 双向知识图谱，供财务/电商/总控 3 个进程隔离智能体通过 16 个受控 MCP 工具安全调用。\n"
+            ),
+            "mime_type": "image/svg+xml",
+            "media_svg": _QINGLAN_CHANNEL_ARCH_SVG,
+            "bound_tables": [
+                "ods_ch_order_events_raw",
+                "ods_wms_logistics_cost_raw",
+                "fin_recognized_rev_gl",
+            ],
+            "bound_fields": ["channel_id", "fin_net_revenue_wan"],
+            "keywords": [
+                "多模态",
+                "架构示意图",
+                "SVG",
+                "多渠道履约",
+                "数据流转",
+                "电商订单",
+                "WMS物流",
+                "财务总账",
+                "PEP隔离墙",
+            ],
+            "domain_zh": "系统架构与多模态知识图谱",
+            "version": "v1.0.0",
+            "created_at": "2026-10-28T11:00:00Z",
+        },
+    ]
 
 
 def _json_safe_value(val: Any) -> Any:

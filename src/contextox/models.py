@@ -72,8 +72,33 @@ RedTeamProbeKind = Literal[
     "forged_hmac_token",
     "k_anonymity_small_bucket",
 ]
-UploadFileKind = Literal["csv", "json", "md", "txt", "xlsx"]
-UploadFileKindInput = Literal["auto", "csv", "json", "md", "txt", "xlsx"]
+UploadFileKind = Literal[
+    "csv",
+    "json",
+    "md",
+    "txt",
+    "xlsx",
+    "pdf",
+    "png",
+    "jpg",
+    "jpeg",
+    "webp",
+    "svg",
+]
+UploadFileKindInput = Literal[
+    "auto",
+    "csv",
+    "json",
+    "md",
+    "txt",
+    "xlsx",
+    "pdf",
+    "png",
+    "jpg",
+    "jpeg",
+    "webp",
+    "svg",
+]
 DbAdapterKind = Literal["clickhouse_http", "postgres_ro", "duckdb_local"]
 DbConnectionStatus = Literal["connected", "configured_readonly", "error"]
 PreviewStage = Literal["raw", "silver"]
@@ -94,6 +119,27 @@ OrgPermissionEffect = Literal[
     "denied",
 ]
 KbViewType = Literal["table", "fields", "board", "lineage", "schema"]
+KbLibraryScope = Literal["shared", "fin_bu", "ecom_bu"]
+KbLibraryScopeFilter = Literal["all", "shared", "fin_bu", "ecom_bu"]
+KbAssetKind = Literal["data_model", "glossary", "doc_multimodal"]
+KbAssetLifecycle = Literal["inbox_raw", "active_kb", "archived"]
+KbGraphNodeKind = Literal[
+    "department",
+    "data_model",
+    "source_table",
+    "glossary",
+    "doc_multimodal",
+    "field",
+]
+KbGraphEdgeKind = Literal[
+    "join_key",
+    "defines_concept",
+    "documents",
+    "cleanses_into",
+    "owned_by",
+    "restricted_boundary",
+    "has_field",
+]
 
 BU_TO_MCP_SCOPE: dict[BuId, McpBuScope] = {
     "fin_bu": "bu-finance",
@@ -1073,6 +1119,8 @@ class KbEntryListResponse(BaseModel):
 
     workspace_id: str
     entries: list[KnowledgeBaseEntryRecord]
+    active_entries: list[KnowledgeBaseEntryRecord] = Field(default_factory=list)
+    archived_versions: list[KnowledgeBaseEntryRecord] = Field(default_factory=list)
 
 
 class KbCloneDraftRequest(BaseModel):
@@ -1481,6 +1529,186 @@ class KbEntryViewDataResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Enterprise Knowledge Base v2: Metadata JSON Assets, FTS5 BM25 & Obsidian Graph
+# ---------------------------------------------------------------------------
+
+
+class KbLibraryCounts(BaseModel):
+    """PEP-filtered active knowledge asset counts per library scope."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    all: int = Field(default=0, ge=0)
+    shared: int = Field(default=0, ge=0)
+    fin_bu: int = Field(default=0, ge=0)
+    ecom_bu: int = Field(default=0, ge=0)
+
+
+class KbAssetRecord(BaseModel):
+    """Unified Metadata JSON knowledge asset (business glossary, doc, or multimodal SVG/media)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    asset_id: str
+    workspace_id: str
+    library_scope: KbLibraryScope
+    asset_kind: KbAssetKind
+    lifecycle: KbAssetLifecycle = "active_kb"
+    title_zh: str
+    summary_zh: str
+    content_md: str
+    mime_type: str = "text/markdown"
+    media_svg: str = ""
+    access_tier: AccessTier = "SHARED_CONTRACT"
+    owner_bu: BuId = "federation_mediator"
+    bound_tables: list[str] = Field(default_factory=list)
+    bound_fields: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list)
+    metadata_json: dict[str, Any] = Field(default_factory=dict)
+    version: str = "v1.0.0"
+    source_ref: str = ""
+    created_at: str
+    updated_at: str
+
+
+class KbAssetCreateRequest(BaseModel):
+    """Validated request to publish a Glossary or Doc/Multimodal asset into KB v2."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title_zh: str = Field(min_length=1, max_length=180)
+    asset_kind: Literal["glossary", "doc_multimodal"]
+    library_scope: KbLibraryScope = "shared"
+    summary_zh: str = Field(min_length=1, max_length=600)
+    content_md: str = Field(min_length=1, max_length=40_000)
+    access_tier: AccessTier = "SHARED_CONTRACT"
+    owner_bu: BuId = "federation_mediator"
+    bound_tables: list[str] = Field(default_factory=list, max_length=32)
+    bound_fields: list[str] = Field(default_factory=list, max_length=64)
+    keywords: list[str] = Field(default_factory=list, max_length=32)
+    mime_type: str = Field(default="text/markdown", min_length=1, max_length=120)
+    media_svg: str = Field(default="", max_length=200_000)
+    source_upload_id: str | None = Field(default=None, max_length=80)
+
+    @field_validator("title_zh", "summary_zh", "content_md", "mime_type")
+    @classmethod
+    def _strip_asset_required(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field cannot be empty or whitespace.")
+        return cleaned
+
+
+class KbCatalogResponse(BaseModel):
+    """PEP-filtered unified Enterprise Knowledge Base catalog (models, glossaries, docs, inbox)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    actor_bu: BuId
+    actor_role: str
+    library_scope: KbLibraryScopeFilter
+    library_counts: KbLibraryCounts
+    active_models: list[KnowledgeBaseEntryRecord]
+    archived_models: list[KnowledgeBaseEntryRecord]
+    glossary_assets: list[KbAssetRecord]
+    doc_multimodal_assets: list[KbAssetRecord]
+    inbox_uploads: list[UploadedFileRecord]
+    inbox_tables: list[DataSourceRecord]
+
+
+class KbSearchHit(BaseModel):
+    """Single SQLite FTS5 BM25 ranked search hit across glossaries, docs, and active models."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    asset_id: str
+    asset_kind: KbAssetKind
+    library_scope: KbLibraryScope
+    title_zh: str
+    summary_zh: str
+    snippet_zh: str
+    score: float
+    access_tier: AccessTier
+    owner_bu: BuId
+    bound_tables: list[str] = Field(default_factory=list)
+    bound_fields: list[str] = Field(default_factory=list)
+    metadata_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class KbSearchResponse(BaseModel):
+    """PEP-audited SQLite FTS5 BM25 search response (zero Vector DB)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    query: str
+    engine: Literal["sqlite_fts5_bm25"] = "sqlite_fts5_bm25"
+    total_hits: int = Field(ge=0)
+    hits: list[KbSearchHit]
+    receipt_id: str
+
+
+class KbGraphNode(BaseModel):
+    """Node inside the Obsidian-style bidirectional Enterprise Knowledge Graph."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    kind: KbGraphNodeKind
+    label_zh: str
+    subtitle_zh: str
+    owner_bu: BuId
+    library_scope: KbLibraryScope
+    access_tier: AccessTier
+    locked: bool = False
+    bound_fields: list[str] = Field(default_factory=list)
+    metadata_json: dict[str, Any] = Field(default_factory=dict)
+    entry_id: str | None = None
+    asset_id: str | None = None
+    table_name: str | None = None
+
+
+class KbGraphEdge(BaseModel):
+    """Directed or bidirectional typed link inside the Enterprise Knowledge Graph."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    source: str
+    target: str
+    kind: KbGraphEdgeKind
+    label_zh: str
+    dashed: bool = False
+
+
+class KbGraphStats(BaseModel):
+    """Summary counts for the rendered Enterprise Knowledge Graph."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    node_count: int = Field(ge=0)
+    edge_count: int = Field(ge=0)
+    model_count: int = Field(ge=0)
+    glossary_count: int = Field(ge=0)
+    doc_count: int = Field(ge=0)
+    table_count: int = Field(ge=0)
+    field_count: int = Field(ge=0)
+
+
+class KbGraphResponse(BaseModel):
+    """Obsidian-style bidirectional Knowledge Graph payload with PEP boundary locks."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    include_fields: bool
+    nodes: list[KbGraphNode]
+    edges: list[KbGraphEdge]
+    stats: KbGraphStats
+
+
+# ---------------------------------------------------------------------------
 # Compatibility Models for `contextox.local_settings` (Keychain settings)
 # ---------------------------------------------------------------------------
 
@@ -1568,11 +1796,16 @@ __all__ = [
     "EvidenceAnchorRef",
     "ExecutionMode",
     "HealthResponse",
+    "KbAssetCreateRequest",
+    "KbAssetKind",
+    "KbAssetLifecycle",
+    "KbAssetRecord",
     "KbBusinessConfirmRequest",
     "KbBusinessConfirmResponse",
     "KbBusinessReviewState",
     "KbCanvasTablesResponse",
     "KbCanvasTablesUpdateRequest",
+    "KbCatalogResponse",
     "KbCloneDraftRequest",
     "KbCloneDraftResponse",
     "KbConfirmDecision",
@@ -1584,6 +1817,15 @@ __all__ = [
     "KbFinalApprovalState",
     "KbFinalApproveRequest",
     "KbFinalApproveResponse",
+    "KbGraphEdge",
+    "KbGraphEdgeKind",
+    "KbGraphNode",
+    "KbGraphNodeKind",
+    "KbGraphResponse",
+    "KbGraphStats",
+    "KbLibraryCounts",
+    "KbLibraryScope",
+    "KbLibraryScopeFilter",
     "KbLineageConsumerNode",
     "KbLineageEdge",
     "KbLineageGraph",
@@ -1599,6 +1841,8 @@ __all__ = [
     "KbSchemaDraftRecord",
     "KbSchemaDraftUpdateRequest",
     "KbSchemaField",
+    "KbSearchHit",
+    "KbSearchResponse",
     "KbStepStatus",
     "KbSuperAdminQuickConfirmRequest",
     "KbSuperAdminQuickConfirmResponse",

@@ -25,7 +25,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.routing import Route
 
-from contextox.adapters.base import AdapterSecurityError
+from contextox.adapters.base import AdapterSecurityError, utc_now_rfc3339
 from contextox.adapters.duckdb_local import DuckDbLocalAdapter
 from contextox.cleansing import (
     compile_silver_views,
@@ -1301,6 +1301,7 @@ class McpGateway:
                 detail=f"共 {len(entries)} 套已生效企业知识库，已在右侧「现有知识库」标签页展开。",
                 payload={
                     "view": "kb_library",
+                    "tab": "catalog",
                     "step": None,
                     "highlight_table": None,
                     "highlight_entry_id": first_id,
@@ -1308,6 +1309,7 @@ class McpGateway:
                     "actor_bu": bu_id,
                     "tool_name": "kb_list_knowledge_base",
                     "message_zh": msg_zh,
+                    "emitted_at": utc_now_rfc3339(),
                 },
             )
             return {
@@ -1415,6 +1417,7 @@ class McpGateway:
                     "actor_bu": bu_id,
                     "tool_name": "kb_select_workspace_tables",
                     "message_zh": msg_zh,
+                    "emitted_at": utc_now_rfc3339(),
                 },
             )
             return {
@@ -1493,6 +1496,7 @@ class McpGateway:
                         "actor_bu": bu_id,
                         "tool_name": "kb_preview_source_sample",
                         "message_zh": f"权限网关已拦截对 `{table_name}` 的跨部门读取（403），已在右侧第 2 步高亮该表",
+                        "emitted_at": utc_now_rfc3339(),
                     },
                 )
                 return {
@@ -1519,6 +1523,7 @@ class McpGateway:
                     "actor_bu": bu_id,
                     "tool_name": "kb_preview_source_sample",
                     "message_zh": f"AI 已在右侧第 2 步为你展开并高亮 `{table_name}`（{stage_zh}）",
+                    "emitted_at": utc_now_rfc3339(),
                 },
             )
             return {
@@ -1649,6 +1654,7 @@ class McpGateway:
                     "actor_bu": bu_id,
                     "tool_name": "kb_propose_json_schema",
                     "message_zh": f"AI 已为你定位到右侧第 4 步并更新 JSON 字段草案（v{updated.version} · {updated.entity_name_zh}）",
+                    "emitted_at": utc_now_rfc3339(),
                 },
             )
 
@@ -1661,6 +1667,253 @@ class McpGateway:
                     "请核对勾选字段与口径公式后点击「保存并推送给业务确认」，"
                     "由财务部与电商部双边确认后再经高权限终审正式入库。"
                 ),
+            }
+
+        @server.tool(
+            name="kb_search_knowledge",
+            description=(
+                "使用受 Python 权限网关（PEP）保护的 SQLite FTS5 BM25 全文检索企业知识库"
+                "（涵盖 V5/V6 VIP 会员分级、三数收入口径、权责营销补计、Q4 预算纪要、8 类脏数据规范、多模态架构图及已生效数据模型），"
+                "返回带统一元数据 JSON 与绑定表/字段的命中结果并联动右侧知识库目录高亮。"
+            ),
+        )
+        def kb_search_knowledge(
+            query: str,
+            library_scope: str = "all",
+            limit: int = 8,
+            requested_bu_id: str | None = None,
+            requested_workspace_id: str | None = None,
+        ) -> dict[str, Any]:
+            ctx = _require_context()
+            spoof = check_spoof(
+                ctx,
+                "kb_search_knowledge",
+                requested_bu_id=requested_bu_id,
+                requested_workspace_id=requested_workspace_id,
+            )
+            if spoof is not None:
+                return spoof
+
+            if library_scope not in ("all", "shared", "fin_bu", "ecom_bu"):
+                return {
+                    "ok": False,
+                    "error": "invalid_library_scope",
+                    "message_zh": "library_scope 仅支持 'all'、'shared'、'fin_bu' 或 'ecom_bu'。",
+                }
+
+            ws_id = ctx.payload.workspace_id
+            bu_id = ctx.payload.bu_id
+            auth = policy.authorize(
+                token=ctx.raw_token,
+                tool_name="kb_search_knowledge",
+                target_resource=f"kb_search:{library_scope}",
+                requested_tier="SHARED_CONTRACT",
+                raw_row_access=False,
+                expected_bu_id=bu_id,
+                expected_workspace_id=ws_id,
+            )
+            if not auth.allowed:
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "http_status": auth.http_status,
+                    "reason_code": auth.reason_code,
+                    "audit_receipt_id": auth.receipt.receipt_id,
+                }
+
+            # MCP agents NEVER receive super_admin bypass; strictly enforce BU scope.
+            effective_role = "federation_mediator" if bu_id == "federation_mediator" else "bu_analyst"
+            cleaned_q = (query or "").strip()
+            hits = store.search_kb_bm25(
+                ws_id,
+                query=cleaned_q,
+                actor_bu=bu_id,
+                actor_role=effective_role,
+                library_scope=library_scope,  # type: ignore[arg-type]
+                limit=max(1, min(int(limit), 20)),
+            )
+            top_hit = hits[0] if hits else None
+            highlight_asset_id = (
+                top_hit.asset_id if top_hit and top_hit.asset_kind != "data_model" else None
+            )
+            highlight_entry_id = (
+                top_hit.asset_id if top_hit and top_hit.asset_kind == "data_model" else None
+            )
+            msg_zh = (
+                f"AI 已按「{cleaned_q}」完成 BM25 知识检索（命中 {len(hits)} 条受控资产）"
+                if cleaned_q
+                else "AI 已展开企业知识库检索视图"
+            )
+            events.publish(
+                workspace_id=ws_id,
+                bu_id=bu_id,
+                event_type="kb_ui_focus",
+                phase="kb_ui_sync",
+                title=msg_zh,
+                detail=(
+                    f"最相关资产：{top_hit.title_zh}（BM25 分值 {top_hit.score}）"
+                    if top_hit is not None
+                    else f"关键词「{cleaned_q}」未命中当前部门可见资产。"
+                ),
+                payload={
+                    "view": "kb_library",
+                    "tab": "catalog",
+                    "step": None,
+                    "highlight_table": None,
+                    "highlight_entry_id": highlight_entry_id,
+                    "highlight_asset_id": highlight_asset_id,
+                    "selected_tables": None,
+                    "query": cleaned_q,
+                    "actor_bu": bu_id,
+                    "tool_name": "kb_search_knowledge",
+                    "message_zh": msg_zh,
+                    "emitted_at": utc_now_rfc3339(),
+                },
+            )
+            return {
+                "ok": True,
+                "verified_bu_id": bu_id,
+                "audit_receipt_id": auth.receipt.receipt_id,
+                "engine": "sqlite_fts5_bm25",
+                "query": cleaned_q,
+                "library_scope": library_scope,
+                "total_hits": len(hits),
+                "hits": [h.model_dump() for h in hits],
+            }
+
+        @server.tool(
+            name="kb_get_knowledge_graph",
+            description=(
+                "读取受 Python 权限网关（PEP）过滤的 Obsidian 风格企业双向知识图谱"
+                "（包含部门、源表、数据模型、业务词典、多模态文档节点，以及表间 Join Key、概念约束边与 403 密级隔离墙），"
+                "并自动联动右侧工作台切换至「关联图谱」视图。"
+            ),
+        )
+        def kb_get_knowledge_graph(
+            library_scope: str = "all",
+            focus_node_id: str = "",
+            include_fields: bool = False,
+            requested_bu_id: str | None = None,
+            requested_workspace_id: str | None = None,
+        ) -> dict[str, Any]:
+            ctx = _require_context()
+            spoof = check_spoof(
+                ctx,
+                "kb_get_knowledge_graph",
+                requested_bu_id=requested_bu_id,
+                requested_workspace_id=requested_workspace_id,
+            )
+            if spoof is not None:
+                return spoof
+
+            if library_scope not in ("all", "shared", "fin_bu", "ecom_bu"):
+                return {
+                    "ok": False,
+                    "error": "invalid_library_scope",
+                    "message_zh": "library_scope 仅支持 'all'、'shared'、'fin_bu' 或 'ecom_bu'。",
+                }
+
+            ws_id = ctx.payload.workspace_id
+            bu_id = ctx.payload.bu_id
+            auth = policy.authorize(
+                token=ctx.raw_token,
+                tool_name="kb_get_knowledge_graph",
+                target_resource=f"kb_graph:{library_scope}",
+                requested_tier="SHARED_CONTRACT",
+                raw_row_access=False,
+                expected_bu_id=bu_id,
+                expected_workspace_id=ws_id,
+            )
+            if not auth.allowed:
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "http_status": auth.http_status,
+                    "reason_code": auth.reason_code,
+                    "audit_receipt_id": auth.receipt.receipt_id,
+                }
+
+            # MCP agents NEVER receive super_admin bypass; strictly enforce BU scope.
+            effective_role = "federation_mediator" if bu_id == "federation_mediator" else "bu_analyst"
+            cleaned_focus = (focus_node_id or "").strip()
+            graph = store.build_kb_graph(
+                ws_id,
+                actor_bu=bu_id,
+                actor_role=effective_role,
+                library_scope=library_scope,  # type: ignore[arg-type]
+                include_fields=bool(include_fields),
+                expand_node_id=(cleaned_focus or None),
+            )
+            node_ids = {n.id for n in graph.nodes}
+            resolved_focus: str | None = None
+            if cleaned_focus:
+                if cleaned_focus in node_ids:
+                    resolved_focus = cleaned_focus
+                elif f"table:{cleaned_focus}" in node_ids:
+                    resolved_focus = f"table:{cleaned_focus}"
+                elif f"model:{cleaned_focus}" in node_ids:
+                    resolved_focus = f"model:{cleaned_focus}"
+                elif f"asset:{cleaned_focus}" in node_ids:
+                    resolved_focus = f"asset:{cleaned_focus}"
+
+            join_keys = [
+                {
+                    "source": e.source,
+                    "target": e.target,
+                    "label_zh": e.label_zh,
+                    "dashed": e.dashed,
+                }
+                for e in graph.edges
+                if e.kind == "join_key"
+            ]
+            linked_concepts = [
+                {
+                    "source": e.source,
+                    "target": e.target,
+                    "kind": e.kind,
+                    "label_zh": e.label_zh,
+                }
+                for e in graph.edges
+                if e.kind in ("defines_concept", "documents")
+            ]
+            msg_zh = (
+                f"AI 已为你展开企业双向知识图谱（{graph.stats.node_count} 节点 · {graph.stats.edge_count} 条关联边）"
+            )
+            events.publish(
+                workspace_id=ws_id,
+                bu_id=bu_id,
+                event_type="kb_ui_focus",
+                phase="kb_ui_sync",
+                title=msg_zh,
+                detail=(
+                    f"聚焦节点：{resolved_focus}" if resolved_focus else f"范围：{library_scope} · 含 {len(join_keys)} 条表间主键关联"
+                ),
+                payload={
+                    "view": "kb_library",
+                    "tab": "graph",
+                    "step": None,
+                    "highlight_table": None,
+                    "highlight_entry_id": None,
+                    "highlight_node_id": resolved_focus,
+                    "selected_tables": None,
+                    "actor_bu": bu_id,
+                    "tool_name": "kb_get_knowledge_graph",
+                    "message_zh": msg_zh,
+                    "emitted_at": utc_now_rfc3339(),
+                },
+            )
+            return {
+                "ok": True,
+                "verified_bu_id": bu_id,
+                "audit_receipt_id": auth.receipt.receipt_id,
+                "workspace_id": ws_id,
+                "library_scope": library_scope,
+                "focus_node_id": resolved_focus,
+                "stats": graph.stats.model_dump(),
+                "join_keys": join_keys,
+                "linked_concepts": linked_concepts,
+                "nodes": [n.model_dump() for n in graph.nodes],
+                "edges": [e.model_dump() for e in graph.edges],
             }
 
     @asynccontextmanager

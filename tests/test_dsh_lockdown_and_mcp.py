@@ -143,7 +143,7 @@ class DshLockdownAndMcpGatewayTests(unittest.TestCase):
                 self.assertEqual(r_wrong.status_code, 403)
                 self.assertEqual(r_wrong.json()["code"], "bu_scope_mismatch")
 
-                # 5. Valid fin_bu Bearer token calling /mcp/bu-finance -> 200 & exposes all 14 tools
+                # 5. Valid fin_bu Bearer token calling /mcp/bu-finance -> 200 & exposes all 16 tools
                 r_ok = client.post("/mcp/bu-finance", headers=_mcp_headers(fin_token), json=list_req)
                 self.assertEqual(r_ok.status_code, 200)
                 tool_names = {t["name"] for t in r_ok.json()["result"]["tools"]}
@@ -164,6 +164,8 @@ class DshLockdownAndMcpGatewayTests(unittest.TestCase):
                         "kb_select_workspace_tables",
                         "kb_preview_source_sample",
                         "kb_propose_json_schema",
+                        "kb_search_knowledge",
+                        "kb_get_knowledge_graph",
                     },
                 )
 
