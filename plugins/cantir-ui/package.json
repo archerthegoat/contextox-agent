@@ -1,7 +1,7 @@
 {
   "name": "cantir-ui",
-  "version": "0.3.0",
-  "description": "Cantir 跨部门企业知识库工作台原生 Cordis 插件（4 大原生主面板 + 组织权限 + 多视图知识库 + AI 双向联动，适配 dsh --profile web）",
+  "version": "0.4.0",
+  "description": "Cantir 跨部门企业知识库工作台原生 Cordis 插件（Direction B 同屏分屏 Sidecar + 部门工作空间 + BM25 检索 + Obsidian 关联图谱 + 组织权限，适配 dsh --profile web）",
   "private": true,
   "type": "module",
   "main": "./index.js",

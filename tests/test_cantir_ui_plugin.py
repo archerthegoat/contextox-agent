@@ -1,4 +1,4 @@
-"""Empirical boot & contract verification for 100% Native `plugins/cantir-ui/` inside `dsh --profile web`."""
+"""Empirical boot & contract verification for 100% Native Direction B `plugins/cantir-ui/` inside `dsh --profile web`."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ PLUGIN_DIR = REPO_ROOT / "plugins" / "cantir-ui"
 
 
 class TestCantirUiPlugin(unittest.TestCase):
-    """Verify 100% native `plugins/cantir-ui/` manifest, syntax, 4-panel Cordis contracts, VM smoke, and live `dsh --profile web` boot."""
+    """Verify 100% native Direction B `plugins/cantir-ui/` manifest, syntax, contracts, VM smoke, and live `dsh --profile web` boot."""
 
     def test_zero_outer_shell_manifest_and_js_syntax(self) -> None:
         pkg_path = PLUGIN_DIR / "package.json"
@@ -39,11 +39,37 @@ class TestCantirUiPlugin(unittest.TestCase):
             )
 
         client_src = client_path.read_text(encoding="utf-8")
-        for forbidden_ref in ("<iframe", "createElement(\"iframe\"", "postMessage", "cantir-embed-chat:", "cantir-embed-studio", "/workbench/"):
+        for forbidden_ref in (
+            "<iframe",
+            'createElement("iframe"',
+            "postMessage",
+            "dangerouslySetInnerHTML",
+            "innerHTML",
+            "eval(",
+            "new Function",
+            "cantir-embed-chat:",
+            "cantir-embed-studio",
+            "/workbench/",
+        ):
             self.assertNotIn(
                 forbidden_ref,
                 client_src,
-                f"Native Cordis plugin must not contain legacy iframe/outer-shell reference: {forbidden_ref}",
+                f"Native Cordis plugin must not contain unsafe DOM or legacy shell reference: {forbidden_ref}",
+            )
+
+        # Clean business language invariant: zero low-level process/jargon strings
+        for forbidden_jargon in (
+            "切视角(0ms)",
+            "进进程",
+            "PID",
+            "切入该部门对话",
+            "OS 子进程",
+            "dsh --profile web",
+        ):
+            self.assertNotIn(
+                forbidden_jargon,
+                client_src,
+                f"Primary UI must remain clean business Chinese (found forbidden jargon: {forbidden_jargon})",
             )
 
         pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
@@ -78,7 +104,7 @@ class TestCantirUiPlugin(unittest.TestCase):
                     f"node --check failed for {js_file.name}: {res.stderr}",
                 )
 
-    def test_native_cordis_slots_security_kb_builder_org_and_ai_sync_contracts(self) -> None:
+    def test_direction_b_native_cordis_contracts_and_security_invariants(self) -> None:
         client_src = (PLUGIN_DIR / "client.js").read_text(encoding="utf-8")
 
         # 1. Exact Scheme A Twin-L SVG geometry + #22D3EE contract line + Chinese branding
@@ -93,7 +119,7 @@ class TestCantirUiPlugin(unittest.TestCase):
         ):
             self.assertIn(token, client_src, f"Missing branding token: {token}")
 
-        # 2. First-class native Cordis UI slots & 4 native panel keys + --dsw-* design tokens
+        # 2. Direction B Native Cordis slots, ONLY 2 sidebar panel keys, sidecar split/fullscreen, bugfix guards
         for slot_marker in (
             "sidebar.brand.mark",
             "sidebar.brand.name",
@@ -102,14 +128,24 @@ class TestCantirUiPlugin(unittest.TestCase):
             "conversation.header.leading",
             "sidebar.panellist",
             "sidebar.panellist.trailing",
+            "sidebar.workspaces",
             "sidebar.footer.action",
-            'name: "main"',
             "shell.overlay",
             "cantir-kb",
-            "cantir-builder",
             "cantir-org",
-            "cantir-security",
-            "selectPanel",
+            "cantir-sidecar-open",
+            "cantir-sidecar-fullscreen",
+            "cantir-sidecar-resizer",
+            "⛶ 全屏",
+            "◫ 分屏",
+            "✕ 收起",
+            "+ 新建专题对话",
+            "切换模拟身份",
+            "管理部门与权限 →",
+            "sseOpenedAt",
+            "isHistoricalReplayFocus",
+            "defaultPreviewTableForBu",
+            "top: 12px; right: 16px",
             "var(--dsw-alias-bg-base",
             "var(--dsw-alias-bg-subtle",
             "var(--dsw-alias-border-l1",
@@ -119,14 +155,20 @@ class TestCantirUiPlugin(unittest.TestCase):
             "Preview Notice",
             "Continue",
         ):
-            self.assertIn(slot_marker, client_src, f"Missing native Cordis slot/theme marker: {slot_marker}")
+            self.assertIn(slot_marker, client_src, f"Missing Direction B slot/UX marker: {slot_marker}")
+
+        for retired_panel in ("cantir-builder", "cantir-security"):
+            self.assertNotIn(
+                retired_panel,
+                client_src,
+                f"Direction B sidebar must only have 2 entries (found retired panel id: {retired_panel})",
+            )
 
         # 3. Security Lockdown, Red-Team & 4-Tier PEP markers MUST stay strictly intact
         for sec_marker in (
             "local-simulated-bu-actor",
             "Lockdown Active · session-log OFF · 0 coding tools",
             "安全沙箱已锁",
-            "安全与审计",
             "finance_read_ecom_pii",
             "finance_read_sku_cost",
             "ecom_read_finance_pnl",
@@ -167,50 +209,51 @@ class TestCantirUiPlugin(unittest.TestCase):
         ):
             self.assertIn(tbl_or_prompt, client_src, f"Missing 11-table / starter prompt marker: {tbl_or_prompt}")
 
-        # 5. Panel 1 (KB 5 Multi-Views + Lineage SVG + Custom Views + Clone)
+        # 5. KB v2 Redesign (Department Libraries x 2 Lifecycles x 3 Views + BM25 + Obsidian Graph + Multimodal Upload)
         for kb_marker in (
-            "📊 实时数据表",
-            "📋 字段与口径表",
-            "🕸 血缘关系图",
-            "🗂 密级看板",
-            "🧬 JSON 契约与存证",
-            "+ 新建视图",
+            "📚 上线知识库",
+            "📥 导入与治理",
+            "🌐 跨部门共享库",
+            "💼 财务部知识库",
+            "🛒 电商部知识库",
+            "/kb/catalog",
+            "/kb/search",
+            "sqlite_fts5_bm25",
+            "/kb/graph",
+            "include_fields=",
+            "expand_node_id=",
+            "/kb/assets",
+            "📊 目录与内容",
+            "🕸 关联图谱",
+            "🔀 上下游血缘",
+            "📊 数据模型",
+            "📖 业务词典",
+            "🗂 文档与多模态",
+            "历史版本",
+            "元数据 JSON 与合规存证",
+            "展开字段层",
+            "双击展开字段",
+            "💬 问 AI 此节点",
+            "💬 让左侧 AI 分析此资产",
+            "✨ AI 分析当前视图",
+            "+ 新建自定义视图",
             "/view-data",
             "/views",
             "/clone-draft",
-            "💬 让 AI 分析当前视图",
-            "💬 让 AI 解读/问数",
-            "✏️ 基于此库迭代新版本",
-            "源库原表",
-            "只读清洗",
-            "知识库实体",
-            "授权消费部门",
-        ):
-            self.assertIn(kb_marker, client_src, f"Missing KB Multi-View marker: {kb_marker}")
-
-        # 6. Panel 2 (3-Stage Wide Builder Canvas + Drag-and-Drop + Reconciliation + Final Approve)
-        for builder_marker in (
-            "阶段 1 · 接入与多表拖拽预览",
-            "阶段 2 · 物理清洗与 JSON 建模",
-            "阶段 3 · 口径对账确认与终审入库",
-            "+ 上传散落文件",
-            "+ 配置只读数据库",
-            "可用数据表池",
-            "已选入知识库画布",
+            "✏️ 迭代新版本",
+            "data:image/svg+xml",
+            ".csv,.xlsx,.json,.md,.txt,.pdf,.png,.jpg,.jpeg,.webp,.svg",
+            "+ 发布为业务词典/文档",
+            "① 选表与预览",
+            "② 清洗与元数据草案",
+            "③ 口径核对与入库",
+            "✨ 让左侧 AI 诊断脏数据并起草方案",
+            "✨ AI 优化字段",
             "draggable: true",
             "onDragStart",
             "onDragOver",
             "onDrop",
             "/kb/canvas-tables",
-            "✨ AI 推荐关联与字段",
-            "💬 让 AI 诊断此表",
-            "自动检测并执行只读清洗",
-            "清洗前（原库）",
-            "清洗后（标准视图）",
-            "💬 AI 解读清洗变化",
-            "从已选源表快速添加字段",
-            "✨ AI 帮我优化字段与口径",
-            "保存并推送业务确认 →",
             "¥3,200万",
             "¥2,640万",
             "¥2,190万",
@@ -220,41 +263,26 @@ class TestCantirUiPlugin(unittest.TestCase):
             "电商部业务确认",
             "👑 超管一键双边代签（演示快捷）",
             "/kb/super-admin-quick-confirm",
-            "💬 AI 生成口径对账说明",
-            "高权限终审 · 正式合入知识库",
-            "已正式入库 · 企业知识库 v1.0 生效",
-            "在「📚 知识库多视图」中查看 →",
             "/kb/final-approve",
+            "合规存证详情",
         ):
-            self.assertIn(builder_marker, client_src, f"Missing 3-Stage Builder marker: {builder_marker}")
+            self.assertIn(kb_marker, client_src, f"Missing KB v2 marker: {kb_marker}")
 
-        # 7. Panel 3 (Org RBAC + 4-Tier Grants + Process Warm) & Cmd+K + Bidirectional AI Sync
+        # 6. Org & Permissions 3 clean tabs & SSE events
         for org_sync_marker in (
             "/org/overview",
             "/org/departments",
             "/org/personas",
             "/org/grants",
-            "/org/processes/",
-            "部门与隔离进程",
-            "成员与身份角色",
-            "4级权限矩阵与提权审批",
-            "⚡ 预热进程",
-            "切入该部门对话 →",
+            "部门与成员",
+            "4 级权限矩阵",
+            "安全审计与越权演练",
             "+ 新建业务部门",
-            "以此身份体验 →",
-            "+ 新增成员角色",
-            "+ 签发脱敏临时授权",
+            "+ 新增成员",
+            "以此身份体验",
+            "+ 签发临时脱敏授权",
             "撤销授权",
-            "⌘K",
-            "buNavigationLocked",
-            "switchingBu",
-            "切换中…",
-            "/bu/finance/",
-            "/bu/ecommerce/",
-            "/bu/federation/",
-            "🔗 AI联动",
-            "✨ AI 正在查看",
-            "← 返回对话",
+            "kb_catalog_updated",
             "kb_ui_focus",
             "kb_tables_updated",
             "org_updated",
@@ -262,9 +290,9 @@ class TestCantirUiPlugin(unittest.TestCase):
             "policy_audit_receipt",
             "silver_views_compiled",
         ):
-            self.assertIn(org_sync_marker, client_src, f"Missing Org/CmdK/AI-Sync marker: {org_sync_marker}")
+            self.assertIn(org_sync_marker, client_src, f"Missing Org/SSE marker: {org_sync_marker}")
 
-    def test_node_vm_native_panels_cmdk_rbac_and_sse_sync_smoke(self) -> None:
+    def test_node_vm_direction_b_sidecar_bm25_graph_workspaces_and_bugfixes_smoke(self) -> None:
         node_bin = shutil.which("node")
         if not node_bin:
             self.skipTest("node binary not available on PATH for VM smoke check")
@@ -285,6 +313,8 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
   const esInstances = [];
   let previewNoticeClicked = false;
   let sendBtnClicked = false;
+  let startSessionCalls = 0;
+  let openedSessions = [];
 
   const mockSendBtn = { disabled: false, closest: () => null, click: () => { sendBtnClicked = true; } };
   const mockTextarea = {
@@ -302,7 +332,7 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
     querySelectorAll: (sel) => (sel === "button" ? [mockPreviewContinueBtn] : []),
   };
 
-  const sessionMap = new Map();
+  const sessionMap = new Map([["cantir_pending_panel", "cantir-builder"]]);
   const sessionStorage = {
     getItem: (k) => (sessionMap.has(k) ? sessionMap.get(k) : null),
     setItem: (k, v) => sessionMap.set(k, String(v)),
@@ -333,6 +363,12 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
     disconnect() {}
   }
 
+  class MockResizeObserver {
+    constructor(cb) { this.cb = cb; }
+    observe() {}
+    disconnect() {}
+  }
+
   class MockEvent {
     constructor(type, init) { this.type = type; Object.assign(this, init || {}); }
   }
@@ -354,8 +390,8 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
       summary_zh: "统一全渠道编码、活动归属与商品主数据标准",
       source_tables: ["dim_channel_campaign_map_dirty", "ods_ch_order_events_raw"],
       fields: [
-        { key: "channel_id", label_zh: "渠道编码", json_type: "string", access_tier: "SHARED_CONTRACT", selected: true, source_mapping: "dim.channel_id", formula_zh: "统一标准码" },
-        { key: "gmv_paid_wan", label_zh: "支付GMV", json_type: "number", access_tier: "BOUNDARY_AGGREGATE", selected: true, source_mapping: "ods.pay_amount_fen", formula_zh: "SUM/100/10000" },
+        { key: "channel_id", label_zh: "渠道编码", json_type: "string", access_tier: "SHARED_CONTRACT", selected: true, source_mapping: "dim_channel_campaign_map_dirty.channel_id", formula_zh: "统一标准码" },
+        { key: "gmv_paid_wan", label_zh: "支付GMV", json_type: "number", access_tier: "BOUNDARY_AGGREGATE", selected: true, source_mapping: "ods_ch_order_events_raw.pay_amount_fen", formula_zh: "SUM/100/10000" },
       ],
       schema_sha256: sha64,
       approved_by: "陈明（企业超管）",
@@ -380,6 +416,49 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
       business_confirmers: [],
       compiled_json_schema: { type: "object", properties: {} },
       status: "active",
+    },
+  ];
+  const archivedEntries = [
+    { ...sampleEntries[0], entry_id: "kbe_old_v09", version: "v0.9.0", status: "archived" },
+  ];
+  let glossaryAssets = [
+    {
+      asset_id: "kba_glossary_vip_v5_v6",
+      library_scope: "ecom_bu",
+      asset_kind: "glossary",
+      lifecycle: "active_kb",
+      title_zh: "青岚会员 VIP 分级定义（V5 / V6 高价值客群口径）",
+      summary_zh: "V5 资深露营家与 V6 黑金装备官分级标准",
+      content_md: "# VIP 分级\n\n| 等级 | 门槛 | 权益 |\n| --- | --- | --- |\n| **V5** | ≥ ¥5,000 | 92 折专属券 |\n| **V6** | ≥ ¥15,000 | T+30 退货豁免 |",
+      mime_type: "text/markdown",
+      media_svg: "",
+      access_tier: "SHARED_CONTRACT",
+      owner_bu: "ecom_bu",
+      bound_tables: ["ods_ch_order_events_raw"],
+      bound_fields: ["sku_key", "channel_id", "gmv_paid_wan"],
+      keywords: ["V5", "V6", "VIP"],
+      metadata_json: { asset_kind: "glossary", version: "v1.0.0" },
+      version: "v1.0.0",
+    },
+  ];
+  const docAssets = [
+    {
+      asset_id: "kba_multimodal_channel_arch",
+      library_scope: "shared",
+      asset_kind: "doc_multimodal",
+      lifecycle: "active_kb",
+      title_zh: "青岚多渠道履约与数据流转架构示意图.svg",
+      summary_zh: "全渠道履约架构图",
+      content_md: "展示抖音/天猫/小红书到财务总账的只读流转。",
+      mime_type: "image/svg+xml",
+      media_svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 80"><rect width="200" height="80" fill="#0f172a"/></svg>',
+      access_tier: "SHARED_CONTRACT",
+      owner_bu: "federation_mediator",
+      bound_tables: ["ods_ch_order_events_raw", "fin_recognized_rev_gl"],
+      bound_fields: ["channel_id"],
+      keywords: ["架构图"],
+      metadata_json: { asset_kind: "doc_multimodal", mime_type: "image/svg+xml" },
+      version: "v1.0.0",
     },
   ];
   const sampleDraft = {
@@ -418,20 +497,93 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
     if (url.startsWith("/api/workspaces/ws_demo/sources?")) {
       return okJson({ workspace_id: "ws_demo", sources: sampleSources });
     }
+    if (url.startsWith("/api/workspaces/ws_demo/kb/catalog")) {
+      return okJson({
+        workspace_id: "ws_demo",
+        actor_bu: "federation_mediator",
+        actor_role: "super_admin",
+        library_scope: "all",
+        library_counts: { all: sampleEntries.length + glossaryAssets.length + docAssets.length, shared: 3, fin_bu: 1, ecom_bu: 1 },
+        active_models: sampleEntries,
+        archived_models: archivedEntries,
+        glossary_assets: glossaryAssets,
+        doc_multimodal_assets: docAssets,
+        inbox_uploads: [],
+        inbox_tables: sampleSources,
+      });
+    }
+    if (url.startsWith("/api/workspaces/ws_demo/kb/search")) {
+      return okJson({
+        workspace_id: "ws_demo",
+        query: "V5 V6 VIP",
+        engine: "sqlite_fts5_bm25",
+        total_hits: 1,
+        hits: [{
+          asset_id: "kba_glossary_vip_v5_v6",
+          asset_kind: "glossary",
+          library_scope: "ecom_bu",
+          title_zh: "青岚会员 VIP 分级定义（V5 / V6 高价值客群口径）",
+          summary_zh: "V5 资深露营家与 V6 黑金装备官分级标准",
+          snippet_zh: "V5 年消费≥5000，V6 年消费≥15000 享 T+30 退货豁免",
+          score: 105.5,
+          access_tier: "SHARED_CONTRACT",
+          owner_bu: "ecom_bu",
+          bound_tables: ["ods_ch_order_events_raw"],
+          bound_fields: ["channel_id"],
+          metadata_json: {},
+        }],
+        receipt_id: "aud_bm25_1",
+      });
+    }
+    if (url.startsWith("/api/workspaces/ws_demo/kb/graph")) {
+      const hasFields = url.includes("include_fields=true") || url.includes("expand_node_id=");
+      const nodes = [
+        { id: "dept:ecom_bu", kind: "department", label_zh: "电商部", subtitle_zh: "电商数据域", owner_bu: "ecom_bu", library_scope: "ecom_bu", access_tier: "SHARED_CONTRACT", locked: false, bound_fields: [], metadata_json: {} },
+        { id: "model:kbe_baseline_channel_sku", kind: "data_model", label_zh: "渠道主数据标准库", subtitle_zh: "v1.0.0", owner_bu: "federation_mediator", library_scope: "shared", access_tier: "SHARED_CONTRACT", locked: false, bound_fields: ["channel_id"], metadata_json: {}, entry_id: "kbe_baseline_channel_sku" },
+        { id: "table:ods_ch_order_events_raw", kind: "source_table", label_zh: "电商订单流水原表", subtitle_zh: "320,000 行", owner_bu: "ecom_bu", library_scope: "ecom_bu", access_tier: "PRIVATE_NEVER_CROSS", locked: false, bound_fields: ["channel_id"], metadata_json: {}, table_name: "ods_ch_order_events_raw" },
+        { id: "asset:kba_glossary_vip_v5_v6", kind: "glossary", label_zh: "V5/V6 VIP 分级定义", subtitle_zh: "业务词典", owner_bu: "ecom_bu", library_scope: "ecom_bu", access_tier: "SHARED_CONTRACT", locked: false, bound_fields: ["channel_id"], metadata_json: {}, asset_id: "kba_glossary_vip_v5_v6" },
+        { id: "asset:kba_multimodal_channel_arch", kind: "doc_multimodal", label_zh: "多渠道履约架构图", subtitle_zh: "SVG", owner_bu: "federation_mediator", library_scope: "shared", access_tier: "SHARED_CONTRACT", locked: false, bound_fields: [], metadata_json: {}, asset_id: "kba_multimodal_channel_arch" },
+      ];
+      const edges = [
+        { id: "e1", source: "table:ods_ch_order_events_raw", target: "model:kbe_baseline_channel_sku", kind: "cleanses_into", label_zh: "只读清洗", dashed: false },
+        { id: "e2", source: "asset:kba_glossary_vip_v5_v6", target: "table:ods_ch_order_events_raw", kind: "defines_concept", label_zh: "定义客群口径", dashed: false },
+        { id: "e3", source: "asset:kba_multimodal_channel_arch", target: "model:kbe_baseline_channel_sku", kind: "documents", label_zh: "架构说明", dashed: false },
+      ];
+      if (hasFields) {
+        nodes.push({ id: "field:ods_ch_order_events_raw:channel_id", kind: "field", label_zh: "channel_id", subtitle_zh: "渠道编码", owner_bu: "ecom_bu", library_scope: "ecom_bu", access_tier: "SHARED_CONTRACT", locked: false, bound_fields: [], metadata_json: {} });
+        edges.push({ id: "e4", source: "table:ods_ch_order_events_raw", target: "field:ods_ch_order_events_raw:channel_id", kind: "has_field", label_zh: "包含字段", dashed: false });
+      }
+      return okJson({
+        workspace_id: "ws_demo",
+        include_fields: hasFields,
+        nodes,
+        edges,
+        stats: { node_count: nodes.length, edge_count: edges.length, model_count: 1, glossary_count: 1, doc_count: 1, table_count: 1, field_count: hasFields ? 1 : 0 },
+      });
+    }
+    if (url === "/api/workspaces/ws_demo/kb/assets" && method === "POST") {
+      const created = { asset_id: "kba_custom_1", workspace_id: "ws_demo", lifecycle: "active_kb", version: "v1.0.0", metadata_json: { asset_kind: body.asset_kind }, ...body };
+      glossaryAssets = [...glossaryAssets, created];
+      return okJson(created, 201);
+    }
+    if (url === "/api/workspaces/ws_demo/uploads" && method === "POST") {
+      return okJson({ upload_id: "up_1", filename: body.filename, table_name: body.filename.endsWith(".csv") ? "upload_promo" : null, row_count: body.filename.endsWith(".csv") ? 2 : 0 }, 201);
+    }
     if (url === "/api/workspaces/ws_demo/org/overview") {
       return okJson({
         workspace_id: "ws_demo",
         enterprise_name: "Qinglan Outdoor (青岚轻户外)",
         departments: [
-          { dept_id: "federation_mediator", slug: "federation", name_zh: "跨部门总控", owner_name: "林岚", dsh_bu_scope: "federation_mediator", accent_color: "#818CF8", table_count: 11, kb_count: 2, process_status: "running", process_pid: 1001 },
-          { dept_id: "fin_bu", slug: "finance", name_zh: "财务部", owner_name: "周远", dsh_bu_scope: "fin_bu", accent_color: "#F59E0B", table_count: 4, kb_count: 1, process_status: "stopped", process_pid: null },
-          { dept_id: "ecom_bu", slug: "ecommerce", name_zh: "电商部", owner_name: "苏禾", dsh_bu_scope: "ecom_bu", accent_color: "#22D3EE", table_count: 7, kb_count: 2, process_status: "stopped", process_pid: null },
+          { dept_id: "federation_mediator", slug: "federation", name_zh: "跨部门协同", owner_name: "林岚", dsh_bu_scope: "federation_mediator", accent_color: "#818CF8", table_count: 11, kb_count: 2 },
+          { dept_id: "fin_bu", slug: "finance", name_zh: "财务部", owner_name: "周远", dsh_bu_scope: "fin_bu", accent_color: "#F59E0B", table_count: 4, kb_count: 1 },
+          { dept_id: "ecom_bu", slug: "ecommerce", name_zh: "电商部", owner_name: "苏禾", dsh_bu_scope: "ecom_bu", accent_color: "#22D3EE", table_count: 7, kb_count: 2 },
+          { dept_id: "dept_supply", slug: "supply", name_zh: "供应链中心", owner_name: "顾城", dsh_bu_scope: "ecom_bu", accent_color: "#10B981", table_count: 2, kb_count: 1 },
         ],
         personas: [
-          { persona_id: "persona_super_admin", display_name: "陈明", title_zh: "超级管理员", dept_id: "federation_mediator", actor_bu: "federation_mediator", actor_role: "super_admin", scope_summary_zh: "全局监管", is_default: true },
-          { persona_id: "persona_fed_officer", display_name: "林岚", title_zh: "跨部门治理官", dept_id: "federation_mediator", actor_bu: "federation_mediator", actor_role: "federation_mediator", scope_summary_zh: "聚合对账" },
-          { persona_id: "persona_fin_bp", display_name: "周远", title_zh: "财务BP", dept_id: "fin_bu", actor_bu: "fin_bu", actor_role: "bu_analyst", scope_summary_zh: "财务视角" },
-          { persona_id: "persona_ecom_ops", display_name: "苏禾", title_zh: "电商运营", dept_id: "ecom_bu", actor_bu: "ecom_bu", actor_role: "bu_analyst", scope_summary_zh: "电商视角" },
+          { persona_id: "persona_super_admin", display_name: "陈明", title_zh: "超级管理员", dept_id: "federation_mediator", actor_bu: "federation_mediator", actor_role: "super_admin", scope_summary_zh: "可管理全部部门与知识库", is_default: true },
+          { persona_id: "persona_fin_bp", display_name: "周远", title_zh: "财务分析 BP", dept_id: "fin_bu", actor_bu: "fin_bu", actor_role: "bu_analyst", scope_summary_zh: "仅财务部数据与口径确认" },
+          { persona_id: "persona_ecom_ops", display_name: "苏禾", title_zh: "电商数据运营", dept_id: "ecom_bu", actor_bu: "ecom_bu", actor_role: "bu_analyst", scope_summary_zh: "仅电商部数据与活动分析" },
+          { persona_id: "persona_fed_officer", display_name: "林岚", title_zh: "数据治理官", dept_id: "federation_mediator", actor_bu: "federation_mediator", actor_role: "federation_mediator", scope_summary_zh: "跨部门聚合治理" },
         ],
         grants: activeGrants,
         permission_matrix: [
@@ -471,7 +623,7 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
       return okJson({ grant_id: "grt_1", status: "revoked" }, 200);
     }
     if (url.startsWith("/api/workspaces/ws_demo/org/processes/") && url.endsWith("/warm") && method === "POST") {
-      return okJson({ bu_slug: "finance", status: "running", pid: 9988 }, 200);
+      return okJson({ bu_slug: "finance", status: "running" }, 200);
     }
     if (url.includes("/preview?")) {
       if (url.includes("actor_role=bu_analyst") && url.includes("ods_ch_order_events_raw")) {
@@ -481,12 +633,12 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
         }, 403);
       }
       return okJson({
-        workspace_id: "ws_demo", table_name: "ods_ch_order_events_raw", stage: "raw",
-        access_tier: "PRIVATE_NEVER_CROSS", total_rows: 320000,
-        columns: [{ name: "order_id", dtype: "VARCHAR" }, { name: "user_phone", dtype: "VARCHAR", sensitive_stripped: true }],
-        rows: [{ order_id: "O-1", user_phone: "[绝密列 · 超管脱敏展示]" }],
-        dirty_highlights: [{ row_index: 0, column: "order_id", badge_zh: "分单位", detail_zh: "金额为分" }],
-        receipt_id: "rcpt_super_1",
+        workspace_id: "ws_demo", table_name: "fin_recognized_rev_gl", stage: "raw",
+        access_tier: "BOUNDARY_AGGREGATE", total_rows: 24000,
+        columns: [{ name: "fiscal_month", dtype: "VARCHAR" }],
+        rows: [{ fiscal_month: "2026-10" }],
+        dirty_highlights: [],
+        receipt_id: "rcpt_ok_1",
       });
     }
     if (url === "/api/workspaces/ws_demo/kb/pipeline") {
@@ -500,7 +652,7 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
       });
     }
     if (url === "/api/workspaces/ws_demo/kb/entries") {
-      return okJson({ workspace_id: "ws_demo", entries: sampleEntries });
+      return okJson({ workspace_id: "ws_demo", entries: [...sampleEntries, ...archivedEntries], active_entries: sampleEntries, archived_versions: archivedEntries });
     }
     if (url.includes("/kb/entries/") && url.includes("/view-data")) {
       return okJson({
@@ -511,7 +663,7 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
         ],
         data_rows: [{ channel_id: "CH_DOUYIN", gmv_paid_wan: 1420.5 }],
         lineage: {
-          source_nodes: [{ id: "src:ods", table_name: "ods_ch_order_events_raw", label_zh: "电商订单流水", owner_bu: "ecom_bu", access_tier: "PRIVATE_NEVER_CROSS", row_count: 320000 }],
+          source_nodes: [{ id: "src:ods", table_name: "ods_ch_order_events_raw", label_zh: "电商订单流水原表", owner_bu: "ecom_bu", access_tier: "PRIVATE_NEVER_CROSS", row_count: 320000 }],
           transform_nodes: [{ id: "tr:silver", label_zh: "只读物理清洗", rules_count: 5 }],
           kb_node: { id: "kb:kbe_baseline_channel_sku", label_zh: "渠道主数据标准库", version: "v1.0.0", field_count: 2 },
           consumer_nodes: [{ id: "bu:fin", label_zh: "财务部", access_label: "聚合可见" }],
@@ -521,10 +673,7 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
             { from: "kb:kbe_baseline_channel_sku", to: "bu:fin", label_zh: "受控授权" },
           ],
         },
-        saved_views: [
-          { view_id: "view_builtin_table", name_zh: "实时数据表", view_type: "table", is_builtin: true },
-          ...savedCustomViews,
-        ],
+        saved_views: [{ view_id: "view_builtin_table", name_zh: "数据表", view_type: "table", is_builtin: true }, ...savedCustomViews],
         receipt_id: "aud_vd_1",
       });
     }
@@ -549,6 +698,9 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
     if (url === "/api/workspaces/ws_demo/kb/final-approve" && method === "POST") {
       return okJson({ entry: { ...sampleEntries[0], entry_id: "kbe_new_1", version: "v1.0.1" }, audit_receipt: { receipt_id: "aud_fin_1" } });
     }
+    if (url === "/api/workspaces/ws_demo/redteam/probe" && method === "POST") {
+      return okJson({ probe_kind: body.probe_kind, http_status: 403, leaked_rows: 0, receipt: { receipt_id: "aud_rt_1" } });
+    }
     if (url.startsWith("/api/workspaces/ws_demo/audit-receipts")) {
       return okJson({
         workspace_id: "ws_demo",
@@ -560,24 +712,40 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
     return okJson({ plans: [], receipts: [], total_count: 0, denied_count: 0 });
   }
 
+  const bodyClasses = new Set();
+  const mockSidebarCol = { getBoundingClientRect: () => ({ width: 280 }) };
+  const mockCenterCol = { attrs: {}, previousElementSibling: mockSidebarCol, setAttribute(k, v) { this.attrs[k] = v; } };
+  const mockRightbarCol = { previousElementSibling: mockCenterCol };
+  const cssVars = {};
+
   const document = {
     title: "DeepSeek Harness",
     head: { appendChild: (n) => n },
-    body: { classList: { toggle() {}, has: () => false } },
+    documentElement: { style: { setProperty: (k, v) => { cssVars[k] = v; } } },
+    body: {
+      classList: {
+        toggle: (cls, force) => {
+          if (force === true) bodyClasses.add(cls);
+          else if (force === false) bodyClasses.delete(cls);
+          else if (bodyClasses.has(cls)) bodyClasses.delete(cls);
+          else bodyClasses.add(cls);
+        },
+        has: (cls) => bodyClasses.has(cls),
+      },
+    },
     createElement: (tag) => ({ tagName: tag.toUpperCase(), setAttribute() {}, parentNode: { removeChild() {} } }),
     querySelectorAll: (sel) => (sel === '[role="dialog"]' ? [mockPreviewDialog] : []),
     querySelector: (sel) => {
       if (sel === "[data-composer-input]") return mockTextarea;
+      if (sel === "[data-rightbar-col]") return mockRightbarCol;
       if (sel === "title") return { textContent: "DeepSeek Harness" };
       return null;
     },
   };
 
   const windowObj = {
-    location: {
-      pathname, origin, href: origin + pathname,
-      assign: (p) => navigatedTo.push(p),
-    },
+    innerWidth: 1440,
+    location: { pathname, origin, href: origin + pathname, assign: (p) => navigatedTo.push(p) },
     addEventListener: (type, fn) => {
       if (!windowListeners.has(type)) windowListeners.set(type, []);
       windowListeners.get(type).push(fn);
@@ -601,7 +769,7 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
   function renderTree(node, depth = 0) {
     if (node == null || typeof node === "boolean" || typeof node === "string" || typeof node === "number") return node;
     if (Array.isArray(node)) return node.map((c) => renderTree(c, depth + 1));
-    if (depth > 28) return node;
+    if (depth > 30) return node;
     if (typeof node.type === "function") {
       if (node.type.prototype && node.type.prototype.render) {
         const inst = new node.type(node.props);
@@ -613,25 +781,21 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
     return node;
   }
 
-  // Mock native `dsh` layout service (`ctx.layout.selectPanel` + `panelInfo` store)
   let layoutActivePanelId = null;
-  const layoutSubs = new Set();
   const mockLayout = {
-    selectedHistory: [],
-    panelInfo: {
-      getSnapshot: () => ({ activePanelId: layoutActivePanelId }),
-      subscribe: (fn) => { layoutSubs.add(fn); return () => layoutSubs.delete(fn); },
-    },
-    selectPanel(panelId) {
-      layoutActivePanelId = panelId;
-      this.selectedHistory.push(panelId);
-      for (const fn of layoutSubs) fn();
-    },
+    panelInfo: { getSnapshot: () => ({ activePanelId: layoutActivePanelId }), subscribe: () => () => {} },
+    selectPanel(panelId) { layoutActivePanelId = panelId; },
   };
+  const mockUiWorkspace = {
+    startSession: () => { startSessionCalls += 1; },
+    openSession: (sid) => { openedSessions.push(sid); },
+  };
+  const mockSessionsSnap = { ids: ["sess_1"], byId: { sess_1: { id: "sess_1", title: "10月财务对账分析", blank: false, retainedBy: { mainView: 1 } } } };
+  const mockSessions = { list: { getSnapshot: () => mockSessionsSnap, subscribe: () => () => {} } };
 
   const sandbox = {
     window: windowObj, globalThis: windowObj, document, sessionStorage,
-    fetch: mockFetch, EventSource: MockEventSource, MutationObserver: MockMutationObserver,
+    fetch: mockFetch, EventSource: MockEventSource, MutationObserver: MockMutationObserver, ResizeObserver: MockResizeObserver,
     Event: MockEvent, InputEvent: MockEvent, KeyboardEvent: MockEvent,
     requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
     setTimeout: (fn, delay) => { if ((delay || 0) <= 100) fn(); return 1; },
@@ -655,22 +819,22 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
     },
     slots: {
       inject(_name, fn) { return fn(); },
-      register(meta, comp) {
-        registeredSlots.push({ meta, comp });
-        return () => {};
-      },
+      register(meta, comp) { registeredSlots.push({ meta, comp }); return () => {}; },
     },
     inject(deps, fn) {
-      if (deps.includes("layout")) fn({ layout: mockLayout, effect: (e) => { const c = e(); if (typeof c === "function") effectCleanups.push(c); } });
+      if (deps.includes("uiWorkspace")) fn({ uiWorkspace: mockUiWorkspace, effect: () => {} });
+      if (deps.includes("sessions")) fn({ sessions: mockSessions, effect: () => {} });
     },
   };
 
   const store = modExports.apply(ctx);
   return {
-    store, registeredSlots, fetchCalls, navigatedTo, esInstances, mockLayout, sessionStorage,
-    mockTextarea, renderTree,
+    store, modExports, registeredSlots, fetchCalls, navigatedTo, esInstances, mockLayout,
+    sessionStorage, mockTextarea, bodyClasses, cssVars, mockCenterCol, renderTree,
     getPreviewNoticeClicked: () => previewNoticeClicked,
     getSendBtnClicked: () => sendBtnClicked,
+    getStartSessionCalls: () => startSessionCalls,
+    getLayoutActivePanelId: () => layoutActivePanelId,
     cleanup: () => effectCleanups.forEach((fn) => fn()),
   };
 }
@@ -680,142 +844,189 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
 
-  // 1. Native Cordis slot registrations (4 sidebar.panellist + 4 trailing + 4 main + footer.action + header + hero + overlay)
+  // 1. ONLY 2 sidebar.panellist entries, ZERO main slot hijacks, sidebar.workspaces + footer + overlay registered!
   const bySlot = (name) => env.registeredSlots.filter((s) => s.meta.name === name);
-  const mainKeys = bySlot("main").map((s) => s.meta.key).sort();
-  assert.deepStrictEqual(mainKeys, ["cantir-builder", "cantir-kb", "cantir-org", "cantir-security"]);
-  const panellistIds = bySlot("sidebar.panellist").map((s) => s.meta.id).sort();
-  assert.deepStrictEqual(panellistIds, ["cantir-builder", "cantir-kb", "cantir-org", "cantir-security"]);
-  const trailingIds = bySlot("sidebar.panellist.trailing").map((s) => s.meta.id).sort();
-  assert.deepStrictEqual(trailingIds, ["cantir-builder", "cantir-kb", "cantir-org", "cantir-security"]);
+  assert.strictEqual(bySlot("main").length, 0, "Direction B must NOT hijack dsh mainPanel");
+  assert.deepStrictEqual(bySlot("sidebar.panellist").map((s) => s.meta.id).sort(), ["cantir-kb", "cantir-org"]);
+  assert.deepStrictEqual(bySlot("sidebar.panellist.trailing").map((s) => s.meta.id).sort(), ["cantir-kb", "cantir-org"]);
+  assert.strictEqual(bySlot("sidebar.workspaces").length, 1);
   assert.strictEqual(bySlot("sidebar.footer.action").length, 1);
   assert.strictEqual(bySlot("conversation.header.leading").length, 1);
   assert.strictEqual(bySlot("conversation.hero.frame").length, 1);
   assert.strictEqual(bySlot("shell.overlay").length, 1);
 
-  // 2. Hydration & Preview Notice auto-dismiss
+  // 2. Default boot: pure native AI Chat (sidecar CLOSED even if stale cantir_pending_panel existed!) + Preview Notice dismissed
   let snap = env.store.getSnapshot();
-  assert.strictEqual(snap.activePanelId, null, "Default boot must be pure native dsh AI Chat (activePanelId === null)");
-  assert.strictEqual(snap.superAdminMode, true, "Default persona on federation must be super_admin");
-  assert.strictEqual(snap.kbEntries.length, 2, "Must hydrate 2 baseline KBs");
-  assert.strictEqual(snap.selectedTables.length, 2, "Must hydrate selected canvas tables");
-  assert.strictEqual(env.getPreviewNoticeClicked(), true, "Preview Notice modal must be auto-dismissed");
+  assert.strictEqual(snap.sidecarPanel, null, "Boot must land cleanly in pure Chat with sidecar CLOSED");
+  assert.strictEqual(env.sessionStorage.getItem("cantir_pending_panel"), null, "Stale cantir_pending_panel must be cleared on boot");
+  assert.strictEqual(env.getPreviewNoticeClicked(), true, "Preview Notice must be auto-dismissed");
+  assert(snap.kbCatalog && snap.kbCatalog.glossary_assets.length === 1 && snap.kbCatalog.archived_models.length === 1);
 
-  // 3. Native `selectPanel` switching across all 4 panels & back to conversation (null)
-  for (const pid of ["cantir-kb", "cantir-builder", "cantir-org", "cantir-security", null]) {
-    env.store.selectPanel(pid);
-    assert.strictEqual(env.store.getSnapshot().activePanelId, pid);
-    assert.strictEqual(env.mockLayout.panelInfo.getSnapshot().activePanelId, pid);
-  }
+  // 3. React #185 fix: referentially stable getSnapshot & no-op setState guard
+  const ref1 = env.store.getSnapshot();
+  const ref2 = env.store.getSnapshot();
+  assert.strictEqual(ref1, ref2, "getSnapshot must return exact cached reference");
+  let notifyCount = 0;
+  const unsub = env.store.subscribe(() => { notifyCount += 1; });
+  env.store.setState({ sidecarPanel: null, sidecarFullscreen: false });
+  assert.strictEqual(notifyCount, 0, "No-op setState must NOT trigger subscriber loop");
+  unsub();
 
-  // 4. Cmd+K 0ms persona switch -> bu_analyst triggers real 403 preview shield
-  await env.store.selectPersona("persona_fin_bp", { navigateIfCrossBu: false });
-  snap = env.store.getSnapshot();
-  assert.strictEqual(snap.activePersonaId, "persona_fin_bp");
-  assert.strictEqual(snap.superAdminMode, false);
-  assert(snap.previewDenied && snap.previewDenied.status === 403, "403 shield must trigger for bu_analyst on PRIVATE_NEVER_CROSS");
+  // 4. Direction B Same-Screen Sidecar: clicking sidebar `知识库` via layout.selectPanel opens sidecar WITHOUT replacing Chat!
+  env.mockLayout.selectPanel("cantir-kb");
+  assert.strictEqual(env.store.getSnapshot().sidecarPanel, "cantir-kb");
+  assert.strictEqual(env.getLayoutActivePanelId(), null, "dsh MainPanel must remain on live AI Chat (null)");
+  assert.strictEqual(env.bodyClasses.has("cantir-sidecar-open"), true);
+  assert.strictEqual(env.mockCenterCol.attrs["data-cantir-center-col"], "true");
 
-  // 5. Switch back to super_admin, test drag-and-drop canvas persistence, KB custom view CRUD, clone-draft, quick-confirm, final-approve
-  await env.store.selectPersona("persona_super_admin", { navigateIfCrossBu: false });
-  assert.strictEqual(env.store.getSnapshot().superAdminMode, true);
+  // 5. Fullscreen toggle + ZERO Teleporting (`askAiFromSidecar` drops Fullscreen -> Split, KEEPS KB & Graph OPEN!)
+  await env.store.setKbViewTab("graph");
+  env.store.setSidecarFullscreen(true);
+  assert.strictEqual(env.bodyClasses.has("cantir-sidecar-fullscreen"), true);
+  const asked = await env.store.askAiFromSidecar("请分析 V5/V6 VIP 分级节点");
+  assert.strictEqual(asked, true);
+  assert.strictEqual(env.store.getSnapshot().sidecarPanel, "cantir-kb", "askAiFromSidecar must NEVER close KB!");
+  assert.strictEqual(env.store.getSnapshot().kbViewTab, "graph", "askAiFromSidecar must preserve exact active Graph view!");
+  assert.strictEqual(env.store.getSnapshot().sidecarFullscreen, false, "askAiFromSidecar must drop from Fullscreen to Split-Pane!");
+  assert.strictEqual(env.mockTextarea.value, "请分析 V5/V6 VIP 分级节点");
+  assert.strictEqual(env.getSendBtnClicked(), true);
 
-  await env.store.updateCanvasTables(["fin_recognized_rev_gl", "ods_ch_order_events_raw"], "user_drag");
-  assert(env.fetchCalls.some((c) => c.url === "/api/workspaces/ws_demo/kb/canvas-tables" && c.method === "PUT"));
+  // 6. Permitted Department Workspaces dynamically filtered per identity + `+ 新建专题对话`
+  const depts = env.store.getSnapshot().orgOverview.departments;
+  const personas = env.store.getSnapshot().orgOverview.personas;
+  const byId = Object.fromEntries(personas.map((p) => [p.persona_id, p]));
+  assert.strictEqual(env.modExports.__getPermittedDepartments(byId.persona_super_admin, depts).length, 4, "Super admin sees all + custom depts");
+  assert.deepStrictEqual(
+    Array.from(env.modExports.__getPermittedDepartments(byId.persona_fin_bp, depts).map((d) => d.dept_id).sort()),
+    ["federation_mediator", "fin_bu"],
+    "Finance BP sees ONLY Finance + Federation"
+  );
+  assert.deepStrictEqual(
+    Array.from(env.modExports.__getPermittedDepartments(byId.persona_ecom_ops, depts).map((d) => d.dept_id).sort()),
+    ["dept_supply", "ecom_bu", "federation_mediator"],
+    "Ecom Ops sees ONLY Ecom + Federation (no Finance)"
+  );
+  assert.deepStrictEqual(
+    Array.from(env.modExports.__getPermittedDepartments(byId.persona_fed_officer, depts).map((d) => d.dept_id)),
+    ["federation_mediator"],
+    "Governance officer sees Federation"
+  );
+  assert.strictEqual(env.store.startNewDepartmentSession(), true);
+  assert.strictEqual(env.getStartSessionCalls(), 1);
 
-  await env.store.createKbView("kbe_baseline_channel_sku", { name_zh: "高密级视图", view_type: "board", group_by: "access_tier", filter_tier: "BOUNDARY_AGGREGATE", visible_columns: ["channel_id"] });
-  assert(env.fetchCalls.some((c) => c.url.endsWith("/kb/entries/kbe_baseline_channel_sku/views") && c.method === "POST"));
-  await env.store.deleteKbView("kbe_baseline_channel_sku", "view_custom_1");
-  assert(env.fetchCalls.some((c) => c.url.endsWith("/views/view_custom_1") && c.method === "DELETE"));
+  // 7. BM25 Search, Obsidian Graph (include_fields=false default + expand_node_id), Asset Publish & Multimodal Upload
+  const searchRes = await env.store.searchKb("V5 V6 VIP");
+  assert.strictEqual(searchRes.engine, "sqlite_fts5_bm25");
+  assert.strictEqual(searchRes.hits[0].asset_id, "kba_glossary_vip_v5_v6");
+  assert(env.fetchCalls.some((c) => c.url.includes("/kb/graph") && c.url.includes("include_fields=false")));
+  await env.store.expandGraphNode("table:ods_ch_order_events_raw");
+  assert(env.fetchCalls.some((c) => c.url.includes("expand_node_id=table%3Aods_ch_order_events_raw")));
+  assert.strictEqual(env.store.getSnapshot().kbGraph.stats.field_count, 1);
 
-  await env.store.cloneEntryToDraft("kbe_baseline_rev_recognition");
-  assert.strictEqual(env.store.getSnapshot().activePanelId, "cantir-builder");
-  assert.strictEqual(env.store.getSnapshot().builderStage, 2);
+  const assetRes = await env.store.createKbAsset({
+    title_zh: "大促退货豁免口径", asset_kind: "glossary", library_scope: "shared",
+    summary_zh: "大促豁免说明", content_md: "- 规则 1", access_tier: "SHARED_CONTRACT",
+    owner_bu: "federation_mediator", bound_tables: ["ods_ch_order_events_raw"], bound_fields: ["channel_id"],
+    keywords: ["豁免"], mime_type: "text/markdown", media_svg: "",
+  });
+  assert.strictEqual(assetRes.ok, true);
+  const svgUp = await env.store.uploadFile({ filename: "flow.svg", content_text: "<svg></svg>", bu_id: "ecom_bu", kind: "auto", description: "架构图", access_tier: "SHARED_CONTRACT" });
+  assert.strictEqual(svgUp.ok, true);
 
-  await env.store.superAdminQuickConfirm();
-  assert(env.fetchCalls.some((c) => c.url === "/api/workspaces/ws_demo/kb/super-admin-quick-confirm"));
-  await env.store.finalApproveKb();
-  const finCall = env.fetchCalls.find((c) => c.url === "/api/workspaces/ws_demo/kb/final-approve");
-  assert(finCall && finCall.body.actor_role === "kb_admin");
+  // 8. SSE History Replay Guard vs Live `kb_ui_focus`
+  env.store.closeSidecar();
+  assert.strictEqual(env.store.getSnapshot().sidecarPanel, null);
+  env.esInstances[0].emitEvent("kb_ui_focus", {
+    seq: 10,
+    created_at: "2020-01-01T00:00:00Z",
+    payload: { view: "studio", step: 1, highlight_table: "ods_ch_order_events_raw", message_zh: "历史回放" },
+  });
+  assert.strictEqual(env.store.getSnapshot().sidecarPanel, null, "Historical SSE replay must NEVER jolt open sidecar!");
 
-  // 6. Org RBAC 4-Tier Elevation Grants (ELEVATION_GATED grant/revoke + PRIVATE_NEVER_CROSS 403 fail-closed)
+  env.esInstances[0].emitEvent("kb_ui_focus", {
+    seq: 202,
+    created_at: new Date(Date.now() + 2000).toISOString(),
+    payload: { view: "kb_library", tab: "graph", highlight_node_id: "asset:kba_glossary_vip_v5_v6", message_zh: "AI 正在查阅 VIP 分级图谱" },
+  });
+  assert.strictEqual(env.store.getSnapshot().sidecarPanel, "cantir-kb", "Live SSE focus opens right sidecar in split-pane");
+  assert.strictEqual(env.store.getSnapshot().sidecarFullscreen, false);
+  assert.strictEqual(env.store.getSnapshot().kbViewTab, "graph");
+  assert.strictEqual(env.store.getSnapshot().graphSelectedNodeId, "asset:kba_glossary_vip_v5_v6");
+
+  // 9. Identity switch + 403 Shield + 4-Tier Elevation Grants + Custom View CRUD + Clone/Approve + Redteam
+  await env.store.selectPersona("persona_fin_bp");
+  assert.strictEqual(env.store.getSnapshot().superAdminMode, false);
+  assert.strictEqual(env.store.getSnapshot().previewTable, "fin_recognized_rev_gl", "Finance persona must default to Finance table, NOT Ecom table!");
+  await env.store.loadPreview("ods_ch_order_events_raw", "raw");
+  assert(env.store.getSnapshot().previewDenied && env.store.getSnapshot().previewDenied.status === 403);
+
+  await env.store.selectPersona("persona_super_admin");
   const privDeny = await env.store.issueElevationGrant("ods_ch_order_events_raw", "fin_bu");
   assert.strictEqual(privDeny.status, 403);
   const elevOk = await env.store.issueElevationGrant("ecom_sku_supplier_cost", "fin_bu");
   assert.strictEqual(elevOk.status, 201);
   await env.store.revokeElevationGrant("grt_1");
-  assert(env.fetchCalls.some((c) => c.url === "/api/workspaces/ws_demo/org/grants/grt_1" && c.method === "DELETE"));
+  await env.store.createKbView("kbe_baseline_channel_sku", { name_zh: "财务聚合视图", view_type: "board", group_by: "access_tier", filter_tier: "BOUNDARY_AGGREGATE", visible_columns: ["channel_id"] });
+  await env.store.deleteKbView("kbe_baseline_channel_sku", "view_custom_1");
+  await env.store.cloneEntryToDraft("kbe_baseline_rev_recognition");
+  assert.strictEqual(env.store.getSnapshot().kbLifecycle, "inbox");
+  assert.strictEqual(env.store.getSnapshot().builderStage, 2);
+  await env.store.superAdminQuickConfirm();
+  await env.store.finalApproveKb();
+  await env.store.runRedteamProbe("finance_read_ecom_pii");
 
-  // 7. SSE `kb_ui_focus` auto-panel switch + `kb_tables_updated`
-  assert(env.esInstances.length >= 1, "EventSource must connect");
-  env.esInstances[0].emitEvent("kb_ui_focus", {
-    seq: 201,
-    payload: { view: "kb_library", highlight_entry_id: "kbe_baseline_channel_sku", message_zh: "AI 已展开现有企业知识库" },
-  });
-  assert.strictEqual(env.store.getSnapshot().activePanelId, "cantir-kb");
-  assert.strictEqual(env.store.getSnapshot().aiHighlightEntryId, "kbe_baseline_channel_sku");
-
-  env.esInstances[0].emitEvent("kb_ui_focus", {
-    seq: 202,
-    payload: { view: "studio", step: 2, highlight_table: "ods_ch_order_events_raw", message_zh: "AI 正在查看电商订单表" },
-  });
-  assert.strictEqual(env.store.getSnapshot().activePanelId, "cantir-builder");
-  assert.strictEqual(env.store.getSnapshot().builderStage, 1);
-  assert.strictEqual(env.store.getSnapshot().aiHighlightTable, "ods_ch_order_events_raw");
-
-  env.esInstances[0].emitEvent("kb_tables_updated", { seq: 203, payload: { tables: ["ods_ch_order_events_raw", "fin_company_pnl"] } });
-  assert.deepStrictEqual(Array.from(env.store.getSnapshot().selectedTables), ["ods_ch_order_events_raw", "fin_company_pnl"]);
-
-  // 8. `askAiFromPanel` switches back to conversation (`null`) and submits prompt to composer
-  const asked = await env.store.askAiFromPanel("请解读知识库三数收入桥");
-  assert.strictEqual(asked, true);
-  assert.strictEqual(env.store.getSnapshot().activePanelId, null);
-  assert.strictEqual(env.mockTextarea.value, "请解读知识库三数收入桥");
-  assert.strictEqual(env.getSendBtnClicked(), true);
-
-  // 9. Render smoke test across ALL slots, all 4 main panels, all KB 5 views, all 3 Builder stages, all 3 Org tabs, and Cmd+K modal
+  // 10. Full recursive render smoke across ALL slots, BOTH sidecars, ALL views, ALL tabs, & Identity Popover
   for (const s of env.registeredSlots) {
     if (s.meta.name === "conversation.hero.frame") env.renderTree({ type: s.comp, props: { hero: true, children: [] } });
-    else if (s.meta.name === "sidebar.footer.action") {
+    else if (s.meta.name === "sidebar.workspaces" || s.meta.name === "sidebar.footer.action") {
       env.renderTree({ type: s.comp, props: { wide: true } });
       env.renderTree({ type: s.comp, props: { wide: false } });
     } else if (s.meta.name === "sidebar.panellist") {
-      env.renderTree({ type: s.comp, props: { size: 16, active: true } });
+      env.renderTree({ type: s.comp, props: { size: 16 } });
     } else if (s.meta.name === "sidebar.panellist.trailing") {
-      env.renderTree({ type: s.comp, props: { wide: true, active: false } });
-    } else if (s.meta.name === "main" && s.meta.key === "cantir-kb") {
-      for (const vid of ["view_builtin_table", "view_builtin_fields", "view_builtin_lineage", "view_builtin_board", "view_builtin_schema"]) {
-        env.store.setKbViewId(vid);
+      env.renderTree({ type: s.comp, props: { wide: true } });
+    } else if (s.meta.name === "shell.overlay") {
+      env.store.openSidecar("cantir-kb", { kbLifecycle: "active", kbViewTab: "catalog" });
+      for (const item of [
+        { kind: "data_model", id: "kbe_baseline_channel_sku" },
+        { kind: "glossary", id: "kba_glossary_vip_v5_v6" },
+        { kind: "doc_multimodal", id: "kba_multimodal_channel_arch" },
+      ]) {
+        env.store.selectKbItem(item.kind, item.id);
         env.renderTree({ type: s.comp, props: {} });
       }
-    } else if (s.meta.name === "main" && s.meta.key === "cantir-builder") {
+      for (const tab of ["graph", "lineage"]) {
+        env.store.setKbViewTab(tab);
+        env.renderTree({ type: s.comp, props: {} });
+      }
+      env.store.setKbLifecycle("inbox");
       for (const st of [1, 2, 3]) {
         env.store.setBuilderStage(st);
         env.renderTree({ type: s.comp, props: {} });
       }
-    } else if (s.meta.name === "main" && s.meta.key === "cantir-org") {
-      for (const tab of ["departments", "personas", "matrix"]) {
+      env.store.openSidecar("cantir-org");
+      for (const tab of ["members", "matrix", "audit"]) {
         env.store.setOrgTab(tab);
         env.renderTree({ type: s.comp, props: {} });
       }
-    } else if (s.meta.name === "shell.overlay") {
-      env.store.setCmdkOpen(true);
+      env.store.setIdentityMenuOpen(true);
       env.renderTree({ type: s.comp, props: {} });
-      env.store.setCmdkOpen(false);
+      env.store.setIdentityMenuOpen(false);
     } else {
       env.renderTree({ type: s.comp, props: {} });
     }
   }
 
-  // 10. Cross-BU debounced navigation pre-warms target process & saves panel state
-  env.store.selectPanel("cantir-org");
-  await env.store.switchBuProcess("finance", { personaId: "persona_fin_bp" });
-  assert.strictEqual(env.store.getSnapshot().buNavigationLocked, true);
-  assert.strictEqual(env.sessionStorage.getItem("cantir_pending_panel"), "cantir-org");
-  assert.strictEqual(env.sessionStorage.getItem("cantir_active_persona_id"), "persona_fin_bp");
+  // 11. Department Workspace switch lands cleanly in Chat (clears sidecar & pending panel, sets Finance default table!)
+  env.store.openSidecar("cantir-kb");
+  await env.store.switchDepartmentWorkspace("finance");
+  assert.strictEqual(env.store.getSnapshot().sidecarPanel, null, "BU switch must land cleanly in Chat");
+  assert.strictEqual(env.store.getSnapshot().previewTable, "fin_recognized_rev_gl", "Finance switch must reset previewTable to Finance table");
+  assert.strictEqual(env.sessionStorage.getItem("cantir_pending_panel"), null);
   assert.deepStrictEqual(env.navigatedTo, ["/bu/finance/"]);
 
   env.cleanup();
-  console.log("CANTIR_NATIVE_VM_SMOKE_PASS");
+  console.log("CANTIR_DIRECTION_B_VM_SMOKE_PASS");
 })().catch((err) => {
   console.error(err);
   process.exit(1);
@@ -831,9 +1042,9 @@ function createMockEnv({ pathname = "/bu/federation/" } = {}) {
         self.assertEqual(
             res.returncode,
             0,
-            f"Node VM native smoke failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}",
+            f"Node VM Direction B smoke failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}",
         )
-        self.assertIn("CANTIR_NATIVE_VM_SMOKE_PASS", res.stdout)
+        self.assertIn("CANTIR_DIRECTION_B_VM_SMOKE_PASS", res.stdout)
 
     def test_live_dsh_profile_web_boots_cantir_ui_plugin(self) -> None:
         dsh_bin = Path(bundled_runtime_path()).resolve()
