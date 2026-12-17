@@ -500,13 +500,25 @@ class V2ApiEndToEndTests(unittest.TestCase):
                     self.assertIn("allocations", sc["scenarios"][0])
                     self.assertIn("violations", sc["scenarios"][0]["constraints_checked"])
 
-                    # Bootstrap ui_pack check (no numerical spoilers in starter prompts)
+                    # Bootstrap ui_pack check (4 symmetrical structured starter cards per BU, zero numerical spoilers)
                     ui_pack = b_body["ui_pack"]
                     self.assertEqual(ui_pack["pack_id"], "qinglan_outdoor_v1")
                     self.assertIn("ods_ch_order_events_raw", ui_pack["table_labels_zh"])
                     self.assertIn("CH1", ui_pack["channel_labels_zh"])
                     self.assertIn("da_sku_cost_quantile_drilldown", ui_pack["audit_tool_labels_zh"])
-                    all_prompts = "\n".join(p for plist in ui_pack["starter_prompts_by_bu"].values() for p in plist)
+                    for raw_org_tool in ("org_grant_elevation", "org_revoke_elevation", "org_approve_elevation", "org_reject_elevation"):
+                        self.assertIn(raw_org_tool, ui_pack["audit_tool_labels_zh"])
+                    expected_badges = {"口径对账", "约束仿真", "漂移守卫", "提权边界"}
+                    prompt_chunks: list[str] = []
+                    for bu_key in ("federation_mediator", "fin_bu", "ecom_bu"):
+                        cards = ui_pack["starter_prompts_by_bu"][bu_key]
+                        self.assertEqual(len(cards), 4, msg=f"{bu_key} must expose 4 symmetrical starter cards")
+                        self.assertEqual({c["badge"] for c in cards}, expected_badges)
+                        for c in cards:
+                            self.assertEqual(set(c.keys()), {"id", "title", "badge", "prompt"})
+                            self.assertTrue(all(isinstance(c[k], str) and c[k].strip() for k in ("id", "title", "badge", "prompt")))
+                            prompt_chunks.extend([c["title"], c["badge"], c["prompt"]])
+                    all_prompts = "\n".join(prompt_chunks)
                     for spoiler in ("3,200万", "1,140万", "49.5%", "35%"):
                         self.assertNotIn(spoiler, all_prompts)
 

@@ -46,7 +46,7 @@
       "dept_id": "federation_mediator",
       "actor_bu": "federation_mediator",
       "actor_role": "super_admin",
-      "scope_summary_zh": "全部门脱敏预览 · 组织权限管理 · 终审入库",
+      "scope_summary_zh": "全部门脱敏预览 · 组织与成员管理（禁止代签业务契约或替代终审）",
       "is_default": true
     },
     {
@@ -77,6 +77,26 @@
       "actor_bu": "ecom_bu",
       "actor_role": "bu_analyst",
       "scope_summary_zh": "电商 7 表只读 + 电商签字 · 财务原表 403",
+      "is_default": false
+    },
+    {
+      "persona_id": "persona_ecom_admin",
+      "display_name": "林晓",
+      "title_zh": "电商权限管理员",
+      "dept_id": "ecom_bu",
+      "actor_bu": "ecom_bu",
+      "actor_role": "org_admin",
+      "scope_summary_zh": "负责电商部 4 级权限审批与脱敏临时授权签发（不可越权查看财务绝密）",
+      "is_default": false
+    },
+    {
+      "persona_id": "persona_kb_admin",
+      "display_name": "赵明轩",
+      "title_zh": "知识库管理员",
+      "dept_id": "federation_mediator",
+      "actor_bu": "federation_mediator",
+      "actor_role": "kb_admin",
+      "scope_summary_zh": "负责双部门口径确认后的企业知识库终审合入与版本归档（不可替代业务部门单边签字）",
       "is_default": false
     }
   ],

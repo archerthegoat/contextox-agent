@@ -30,7 +30,7 @@ from contextox.ds_sandbox import BudgetSimulationReport, ds_register_drift_guard
 from contextox.local_install import data_directory
 from contextox.mcp_gateway import McpGateway, execute_pep_guarded_preview
 from contextox.models import (
-    AuditReceiptListResponse, BU_TO_MCP_SCOPE, BootstrapUiPack, BuId, CantirBootstrapResponse,
+    AuditReceiptListResponse, BU_TO_MCP_SCOPE, BootstrapStarterPrompt, BootstrapUiPack, BuId, CantirBootstrapResponse,
     CleansingCompileRequest, CleansingCompileResponse, CleansingInspectRequest, CleansingInspectResponse,
     CleansingPlanListResponse, CleansingPlanRecord, CleansingProposeRequest, DbConnectionCreateRequest,
     DbConnectionListResponse, DbConnectionRecord, DbConnectionStatus, DecisionAdjudicationRecord,
@@ -71,60 +71,53 @@ _ALLOWED_ACTOR_ROLES: frozenset[str] = frozenset(
 )
 _BU_LABEL_ZH: dict[str, str] = {"fin_bu": "财务部", "ecom_bu": "电商部", "federation_mediator": "跨部门协同"}
 _AUDIT_TOOL_LABELS_ZH: dict[str, str] = {
-    "de_list_bu_datasets": "查询部门数据源目录",
-    "de_profile_dataset": "只读数据表画像",
-    "de_inspect_physical_anomalies": "物理脏数据扫描",
-    "de_propose_cleansing_plan": "生成清洗方案",
-    "de_compile_silver_views": "编译标准清洗视图",
-    "de_detect_cross_bu_conflicts": "跨部门口径对账",
-    "kb_get_evidence_bundle": "分页读取对账证据",
-    "kb_get_pipeline_status": "查询知识库治理进度",
-    "kb_list_knowledge_base": "浏览企业知识库目录",
-    "kb_select_workspace_tables": "编排知识库画布源表",
-    "kb_preview_source_sample": "受控样本预览",
-    "kb_propose_json_schema": "编辑元数据草案",
-    "kb_search_knowledge": "知识库全文检索",
-    "kb_get_knowledge_graph": "读取双向知识图谱",
-    "kb_read_asset": "精读知识资产",
-    "kb_entry_view_data": "读取知识模型多视图",
-    "kb_business_confirm": "双部门业务口径确认",
-    "kb_final_approve": "知识库终审发布",
-    "da_query_contract_metric": "核心经营指标查询",
-    "da_variance_waterfall": "收入与营销归因瀑布",
-    "da_cohort_breakdown": "渠道与会员漏斗拆解",
-    "da_sku_cost_quantile_drilldown": "脱敏商品成本分位下钻",
-    "ds_fit_channel_elasticity": "渠道边际弹性拟合",
-    "ds_simulate_budget_scenarios": "预算压降四方案仿真",
-    "ds_register_drift_guard": "次月漂移守卫检测",
-    "gov_submit_dual_bu_decision_card": "查看双边会签卡片",
-    "gov_list_approved_contracts": "查询已生效契约",
-    "gov_test_raw_table_access": "原始表权限红队核验",
+    "de_list_bu_datasets": "查询部门数据源目录", "de_profile_dataset": "只读数据表画像",
+    "de_inspect_physical_anomalies": "物理脏数据扫描", "de_propose_cleansing_plan": "生成清洗方案",
+    "de_compile_silver_views": "编译标准清洗视图", "de_detect_cross_bu_conflicts": "跨部门口径对账",
+    "kb_get_evidence_bundle": "分页读取对账证据", "kb_get_pipeline_status": "查询知识库治理进度",
+    "kb_list_knowledge_base": "浏览企业知识库目录", "kb_select_workspace_tables": "编排知识库画布源表",
+    "kb_preview_source_sample": "受控样本预览", "kb_propose_json_schema": "编辑元数据草案",
+    "kb_search_knowledge": "知识库全文检索", "kb_get_knowledge_graph": "读取双向知识图谱",
+    "kb_read_asset": "精读知识资产", "kb_entry_view_data": "读取知识模型多视图",
+    "kb_business_confirm": "双部门业务口径确认", "kb_final_approve": "知识库终审发布",
+    "kb_push_review": "推送双部门业务确认", "kb_clone_draft": "克隆知识库修订草案",
+    "kb_saved_view_create": "创建自定义知识视图", "kb_saved_view_delete": "删除自定义知识视图",
+    "da_query_contract_metric": "核心经营指标查询", "da_variance_waterfall": "收入与营销归因瀑布",
+    "da_cohort_breakdown": "渠道与会员漏斗拆解", "da_sku_cost_quantile_drilldown": "脱敏商品成本分位下钻",
+    "ds_fit_channel_elasticity": "渠道边际弹性拟合", "ds_simulate_budget_scenarios": "预算压降四方案仿真",
+    "ds_register_drift_guard": "次月漂移守卫检测", "gov_submit_dual_bu_decision_card": "查看双边会签卡片",
+    "gov_list_approved_contracts": "查询已生效契约", "gov_test_raw_table_access": "原始表权限红队核验",
     "gov_request_cross_bu_grant": "申请跨部门脱敏授权",
-    "org_grant_issue": "签发跨部门脱敏授权",
-    "org_grant_approve": "审批通过跨部门授权",
-    "org_grant_reject": "驳回跨部门授权申请",
-    "org_grant_revoke": "撤销跨部门授权",
-    "decisions_overview": "读取跨部门决策总览",
-    "decision_sign": "跨部门决策会签",
-    "decision_export": "导出双部门决策产物",
-    "mcp_auth_middleware": "MCP 令牌鉴权守卫",
-    "redteam_probe": "安全边界红队验证",
+    "org_grant_issue": "签发跨部门脱敏授权", "org_grant_elevation": "签发跨部门脱敏授权",
+    "org_grant_approve": "审批通过跨部门脱敏授权", "org_approve_elevation": "审批通过跨部门脱敏授权",
+    "org_grant_reject": "驳回跨部门脱敏授权", "org_reject_elevation": "驳回跨部门脱敏授权",
+    "org_grant_revoke": "撤销跨部门脱敏授权", "org_revoke_elevation": "撤销跨部门脱敏授权",
+    "create_org_department": "新建组织部门", "create_org_persona": "新增组织成员",
+    "create_db_connection": "登记只读数据库连接", "create_kb_asset": "发布知识库资产",
+    "upload_file": "上传本地知识文件", "list_sources": "读取部门数据源列表",
+    "list_cleansing_plans": "读取清洗方案列表", "list_audit_receipts": "查询安全审计流水",
+    "stream_events": "订阅实时事件流", "warm_org_bu_process": "预热部门隔离进程", "api_actor_check": "身份权限校验",
+    "decisions_overview": "读取跨部门决策总览", "decision_sign": "跨部门决策会签",
+    "decision_export": "导出双部门决策产物", "mcp_auth_middleware": "安全网关凭证鉴权", "redteam_probe": "安全边界红队验证",
 }
-_STARTER_PROMPTS_BY_BU: dict[str, list[str]] = {
+_STARTER_PROMPTS_BY_BU: dict[str, list[dict[str, str]]] = {
+    "federation_mediator": [
+        {"id": "fed-reconcile", "badge": "口径对账", "title": "为何电商报的营收与财务入账差距这么大？", "prompt": "请用跨部门归因瀑布桥拆解 2026-10 电商交易额、有效成交与财务净确收之间的差异来源，并说明各渠道真实净 ROI 排名变化。"},
+        {"id": "fed-simulate", "badge": "约束仿真", "title": "Q4 营销预算压降 20% 怎么砍最保利润？", "prompt": "财务要求 Q4 营销预算压降 20%，请对比四套约束仿真方案对净确收、贡献毛利与高价值复购客群的影响，并展示双部门会签卡片。"},
+        {"id": "fed-drift", "badge": "漂移守卫", "title": "双十一大促退货飙升时如何触发预算熔断？", "prompt": "请运行 2026-11 退货率漂移守卫检测，评估异常波动对现有执行契约的冲击，并判断是否需要冻结高风险预算与重开会签。"},
+        {"id": "fed-boundary", "badge": "提权边界", "title": "跨部门读取敏感底价与隐私数据的边界在哪？", "prompt": "请检索知识库中的高价值会员退货豁免口径，并验证跨部门读取隐私明文与未审批采购底价时的权限拦截与脱敏提权流程。"},
+    ],
     "fin_bu": [
-        "请核对 10 月财务净确收与电商侧口径之间的主要差异项，并说明权责营销费用的构成。",
-        "如果 Q4 需要压降 20% 营销预算，按财务真实净 ROI 口径评估哪套预算分配方案对边际贡献更优？",
-        "我想评估高退货渠道的商品采购成本结构，财务视角如何合规申请跨部门脱敏下钻？",
+        {"id": "fin-reconcile", "badge": "口径对账", "title": "财务净确收与电商直投口径究竟差在哪里？", "prompt": "请核对 2026-10 财务净确收与电商侧口径之间的主要差异项，并说明权责发生制下全口径营销费用的构成与渠道净 ROI 排名。"},
+        {"id": "fin-simulate", "badge": "约束仿真", "title": "按财务净 ROI 口径，Q4 压降 20% 选哪套？", "prompt": "如果 Q4 需要压降 20% 营销预算，请按财务真实净 ROI 与边际贡献 CM2 口径评估四套约束仿真方案的优劣。"},
+        {"id": "fin-drift", "badge": "漂移守卫", "title": "大促后退货波动会如何冲击利润与契约？", "prompt": "请检测 2026-11 重点渠道退货率是否存在异常漂移，评估利润安全护栏是否被击穿以及应冻结的高风险预算额度。"},
+        {"id": "fin-boundary", "badge": "提权边界", "title": "财务如何合规申请脱敏查看电商采购底价？", "prompt": "我想评估高退货渠道的商品采购成本结构，请验证财务视角读取电商隐私表与未授权采购底价的拦截边界，并说明如何发起脱敏提权申请。"},
     ],
     "ecom_bu": [
-        "请梳理 10 月各投放渠道的 GMV、退货表现与净 ROI 差异，并检查高价值会员渠道的保护状态。",
-        "帮我检索知识库中关于会员分级保护与退货豁免口径的最新业务词典。",
-        "如果按 20% 目标压降 Q4 投放预算，对比一刀切与保护核心渠道的约束仿真结果。",
-    ],
-    "federation_mediator": [
-        "请拆解 10 月跨部门收入确认与权责营销费用差异，并列出当前各渠道的真实经营排序。",
-        "基于最新清洗标准表运行 20% 预算削减四方案对比，并展示当前双部门会签卡片状态。",
-        "检查 11 月各渠道关键经营指标是否存在异常漂移风险，评估是否需要触发预算冻结护栏。",
+        {"id": "ecom-reconcile", "badge": "口径对账", "title": "10 月各渠道 GMV、退货与净 ROI 差异在哪？", "prompt": "请梳理 2026-10 电商各投放渠道的 GMV、跨期退货表现与财务净 ROI 差异，并排查订单与投放源表的物理脏数据清洗情况。"},
+        {"id": "ecom-simulate", "badge": "约束仿真", "title": "预算压降 20% 时如何守住高价值复购客群？", "prompt": "如果按 20% 目标压降 Q4 投放预算，请结合知识库中 V5/V6 高价值会员权益与退货豁免口径，对比一刀切与保护核心渠道的约束仿真结果。"},
+        {"id": "ecom-drift", "badge": "漂移守卫", "title": "11 月直播渠道退货飙升是否触发熔断护栏？", "prompt": "请监测 2026-11 各电商投放渠道的退货率漂移风险，分析高波动渠道对已生效投放预算契约的影响与应对建议。"},
+        {"id": "ecom-boundary", "badge": "提权边界", "title": "电商访问财务损益与审批提权红线在哪？", "prompt": "请验证电商身份尝试读取财务绝密损益表时的权限拦截留痕，并说明电商权限管理员如何审批跨部门 SKU 采购成本脱敏授权。"},
     ],
 }
 
@@ -175,50 +168,76 @@ def _build_ui_pack() -> BootstrapUiPack:
         column_labels_zh=col_labels,
         channel_labels_zh=dict(pack.dimensions.get("channel_id") or {}),
         audit_tool_labels_zh=dict(_AUDIT_TOOL_LABELS_ZH),
-        starter_prompts_by_bu={k: list(v) for k, v in _STARTER_PROMPTS_BY_BU.items()},
+        starter_prompts_by_bu={k: [BootstrapStarterPrompt(**it) for it in v] for k, v in _STARTER_PROMPTS_BY_BU.items()},
     )
 
 
 def _localize_receipt(receipt: PolicyAuditReceipt, table_labels: dict[str, str]) -> PolicyAuditReceipt:
-    tool_zh = _AUDIT_TOOL_LABELS_ZH.get(receipt.tool_name, receipt.tool_name)
+    tn = receipt.tool_name
+    tool_zh = _AUDIT_TOOL_LABELS_ZH.get(tn) or (
+        "跨部门脱敏授权管理" if tn.startswith("org_") else "知识库受控操作" if tn.startswith("kb_")
+        else "只读数据治理操作" if tn.startswith("de_") else "受控指标归因分析" if tn.startswith("da_")
+        else "约束仿真与漂移检测" if tn.startswith("ds_") else "权限治理与门禁校验" if tn.startswith("gov_") else "受控数据操作"
+    )
     raw_res = receipt.target_resource
-    inner = raw_res.split(":", 1)[1] if ":" in raw_res else raw_res
+    prefix, inner = (raw_res.split(":", 1) if ":" in raw_res else ("", raw_res))
     if raw_res in table_labels:
-        res_zh = f"{table_labels[raw_res]}（{raw_res}）"
+        res_zh = table_labels[raw_res]
     elif inner in table_labels:
-        prefix = "清洗视图 · " if raw_res.startswith("silver:") else ""
-        res_zh = f"{prefix}{table_labels[inner]}"
-    elif raw_res.startswith("decisions_overview:"):
+        res_zh = f"{'清洗视图 · ' if prefix == 'silver' else ''}{table_labels[inner]}"
+    elif prefix == "decisions_overview":
         res_zh = "跨部门决策总览"
-    elif raw_res.startswith("decision_export:"):
+    elif prefix == "decision_export":
         res_zh = "双部门决策导出产物"
-    elif raw_res.startswith("decision:"):
+    elif prefix == "decision":
         res_zh = "跨部门双边会签单"
-    elif raw_res.startswith("kb_asset:"):
-        res_zh = f"知识资产（{inner}）"
-    elif raw_res.startswith("kb_search:"):
+    elif prefix == "kb_asset":
+        res_zh = "企业知识资产"
+    elif prefix == "kb_search":
         res_zh = "企业知识库检索"
-    elif raw_res.startswith("kb_graph:"):
+    elif prefix == "kb_graph":
         res_zh = "企业知识图谱"
-    elif raw_res.startswith("kb_entry:"):
-        res_zh = f"知识库模型（{inner}）"
-    elif raw_res.startswith("ds_drift_guard:"):
+    elif prefix == "kb_entry":
+        res_zh = "企业知识库模型"
+    elif prefix == "kb_draft":
+        res_zh = "知识库元数据草案"
+    elif prefix == "org_dept":
+        res_zh = "组织部门配置"
+    elif prefix == "org_persona":
+        res_zh = "组织成员身份"
+    elif prefix == "k_anonymity":
+        res_zh = f"k-匿名安全阈值（k≥{inner}）"
+    elif raw_res == "silver_ecom.event_fact[micro_cohort]":
+        res_zh = "电商清洗视图 · 小样本聚合桶"
+    elif raw_res.startswith("silver_ecom."):
+        res_zh = "电商标准清洗视图"
+    elif raw_res.startswith("silver_fin."):
+        res_zh = "财务标准清洗视图"
+    elif prefix == "ds_drift_guard":
         parts = raw_res.split(":")
         ch_map = get_default_scenario_pack().dimensions.get("channel_id") or {}
         m_zh = {"return_rate_pct": "退货率", "gmv_drop_pct": "GMV 降幅", "net_roi": "财务净 ROI", "cm2_margin_wan": "边际贡献 CM2"}.get(parts[1] if len(parts) > 1 else "", "核心指标")
         ch_zh = ch_map.get(parts[2], parts[2]) if len(parts) > 2 else "全渠道"
         mo = f" {parts[3]}" if len(parts) > 3 and parts[3] else ""
         res_zh = f"漂移守卫 · {ch_zh}{mo} {m_zh}"
-    elif raw_res.startswith("ds_budget_sim:"):
+    elif prefix == "ds_budget_sim":
         res_zh = "预算削减约束仿真"
     elif raw_res.startswith("/mcp/"):
-        res_zh = f"MCP 网关接口 {raw_res}"
+        scope_zh = {"/mcp/bu-finance": "财务部", "/mcp/bu-ecommerce": "电商部", "/mcp/federation-mediator": "跨部门协同"}.get(raw_res, "受控域")
+        res_zh = f"安全网关（{scope_zh}）"
+    elif prefix in _AUDIT_TOOL_LABELS_ZH:
+        res_zh = _AUDIT_TOOL_LABELS_ZH[prefix]
     else:
         res_zh = raw_res
-    dec_zh = {"allow": "已放行", "deny": "已拦截", "redact": "脱敏放行", "suppress_k_anonymity": "k-匿名抑制"}.get(
-        receipt.decision, receipt.decision
-    )
-    detail_zh = receipt.detail if any("\u4e00" <= ch <= "\u9fff" for ch in receipt.detail) else f"{tool_zh} · {res_zh}（{dec_zh}）"
+    dec_zh = {"allow": "已放行", "deny": "已拦截", "redact": "脱敏放行", "suppress_k_anonymity": "k-匿名抑制"}.get(receipt.decision, receipt.decision)
+    if any("\u4e00" <= ch <= "\u9fff" for ch in receipt.detail):
+        detail_zh = receipt.detail
+        for rk, rv in {**_BU_LABEL_ZH, "org_admin": "部门权限管理员", "kb_admin": "知识库管理员", "super_admin": "超级管理员", "bu_analyst": "业务分析师"}.items():
+            detail_zh = detail_zh.replace(rk, rv)
+        for tk, tv in table_labels.items():
+            detail_zh = detail_zh.replace(f"'{tk}'", f"「{tv}」").replace(f"`{tk}`", f"「{tv}」")
+    else:
+        detail_zh = f"{tool_zh} · {res_zh}（{dec_zh}）"
     return receipt.model_copy(update={"tool_label_zh": tool_zh, "resource_label_zh": res_zh, "detail_zh": detail_zh})
 
 
@@ -605,11 +624,11 @@ def create_app(
     ) -> tuple[BuId, str]:
         """ONE unified actor resolver: lowercases role, rejects query/body conflicts (400) & unknown roles (403)."""
         if query_bu is not None and body_bu is not None and query_bu != body_bu:
-            raise StoreValidationError("actor_bu_conflict", "查询参数与请求体中的 actor_bu 不一致，已拒绝执行。")
+            raise StoreValidationError("actor_bu_conflict", "请求中的部门身份标识不一致，安全网关已拒绝执行。")
         q_role = query_role.strip().lower() if query_role is not None else None
         b_role = body_role.strip().lower() if body_role is not None else None
         if q_role is not None and b_role is not None and q_role != b_role:
-            raise StoreValidationError("actor_role_conflict", "查询参数与请求体中的 actor_role 不一致，已拒绝执行。")
+            raise StoreValidationError("actor_role_conflict", "请求中的角色身份标识不一致，安全网关已拒绝执行。")
         eff_bu: BuId = body_bu if body_bu is not None else (query_bu if query_bu is not None else default_bu)
         eff_role = b_role if b_role is not None else (q_role if q_role is not None else default_role)
         if not eff_role or eff_role not in _ALLOWED_ACTOR_ROLES:
@@ -622,7 +641,7 @@ def create_app(
                 requested_tier="BOUNDARY_AGGREGATE",
                 decision="deny",
                 reason_code="invalid_actor_role",
-                detail=f"权限网关拒绝请求：未识别或无权限的角色 {eff_role!r}（作用域 {eff_bu}）。",
+                detail=f"权限网关拒绝请求：当前身份角色未授权访问{_BU_LABEL_ZH.get(eff_bu, '目标部门')}作用域。",
             )
             raise PolicyDeniedError(rcpt, http_status=403)
         return eff_bu, eff_role
@@ -1069,7 +1088,7 @@ def create_app(
         store.get_workspace(ws_id)
         eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, body_bu=payload.actor_bu, tool_name="kb_business_confirm")
         if eff_role == "super_admin" or eff_bu != payload.actor_bu:
-            rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="kb_business_confirm", target_resource=f"kb_draft:{ws_id}", requested_tier="SHARED_CONTRACT", decision="deny", reason_code="kb_business_confirm_forbidden", detail=f"双部门口径确认禁止越权或超管代签（caller={eff_bu}/{eff_role}, target={payload.actor_bu}）。", dataset_sha256=payload.schema_sha256)
+            rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="kb_business_confirm", target_resource=f"kb_draft:{ws_id}", requested_tier="SHARED_CONTRACT", decision="deny", reason_code="kb_business_confirm_forbidden", detail=f"双部门口径确认禁止跨部门或超级管理员代签，请切换至{_BU_LABEL_ZH.get(payload.actor_bu, payload.actor_bu)}业务身份后独立确认。", dataset_sha256=payload.schema_sha256)
             policy._emit_receipt(rcpt)
             raise PolicyDeniedError(rcpt, http_status=403)
         resp = store.confirm_kb_schema_business(workspace_id=ws_id, actor_bu=payload.actor_bu, decision=payload.decision, version=payload.version, schema_sha256=payload.schema_sha256, note=payload.note, caller_bu=eff_bu, caller_role=eff_role)
@@ -1091,9 +1110,9 @@ def create_app(
         eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, body_role=payload.actor_role, tool_name="kb_final_approve")
         # Strictly require kb_admin from validated resolve_actor; never map super_admin -> kb_admin.
         if eff_role != "kb_admin":
-            deny = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="kb_final_approve", target_resource=f"kb_draft:{ws_id}", requested_tier="SHARED_CONTRACT", decision="deny", reason_code="kb_admin_privilege_required", detail=f"权限不足：角色 {eff_role!r} 无权执行知识库终审入库，仅允许高权限知识库管理员 (kb_admin) 执行。", dataset_sha256=payload.schema_sha256)
+            deny = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="kb_final_approve", target_resource=f"kb_draft:{ws_id}", requested_tier="SHARED_CONTRACT", decision="deny", reason_code="kb_admin_privilege_required", detail="权限不足：仅知识库管理员可执行双部门口径确认后的正式终审入库，请切换至知识库管理员身份。", dataset_sha256=payload.schema_sha256)
             policy._emit_receipt(deny)
-            return _error_json(403, "kb_admin_privilege_required", "需要高权限知识库管理员 (kb_admin) 角色才能执行正式入库终审。", detail={"audit_receipt_id": deny.receipt_id})
+            return _error_json(403, "kb_admin_privilege_required", "仅知识库管理员可执行企业知识库正式终审入库，请切换至知识库管理员身份后重试。", detail={"audit_receipt_id": deny.receipt_id})
 
         _, dec_adjs, _, _, _ = decision_store.get_snapshot(ws_id)
         bound_ids = sorted(a.contract_id for a in dec_adjs if a.status == "BOUND_CONTRACT" and a.contract_id)
@@ -1129,7 +1148,7 @@ def create_app(
         store.get_workspace(ws_id)
         eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, default_role="org_admin", tool_name="create_org_department")
         if eff_role not in ("org_admin", "super_admin", "kb_admin"):
-            rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="create_org_department", target_resource=f"org_dept:{payload.dsh_bu_scope}", requested_tier="SHARED_CONTRACT", decision="deny", reason_code="org_admin_required", detail=f"仅管理员可创建组织部门（当前角色={eff_role}）。")
+            rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="create_org_department", target_resource=f"org_dept:{payload.dsh_bu_scope}", requested_tier="SHARED_CONTRACT", decision="deny", reason_code="org_admin_required", detail="仅管理员可创建组织部门，请切换至管理员身份后操作。")
             policy._emit_receipt(rcpt)
             raise PolicyDeniedError(rcpt, http_status=403)
         rec = store.create_org_department(ws_id, name_zh=payload.name_zh, owner_name=payload.owner_name, dsh_bu_scope=payload.dsh_bu_scope, accent_color=payload.accent_color, description_zh=payload.description_zh, process_status_by_bu=_process_status_by_bu(ws_id))
@@ -1141,7 +1160,7 @@ def create_app(
         store.get_workspace(ws_id)
         eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, default_role="org_admin", tool_name="create_org_persona")
         if eff_role not in ("org_admin", "super_admin", "kb_admin"):
-            rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="create_org_persona", target_resource=f"org_persona:{payload.dept_id}", requested_tier="SHARED_CONTRACT", decision="deny", reason_code="org_admin_required", detail=f"仅管理员可创建组织成员身份（当前角色={eff_role}）。")
+            rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="create_org_persona", target_resource=f"org_persona:{payload.dept_id}", requested_tier="SHARED_CONTRACT", decision="deny", reason_code="org_admin_required", detail="仅管理员可新增组织成员身份，请切换至管理员身份后操作。")
             policy._emit_receipt(rcpt)
             raise PolicyDeniedError(rcpt, http_status=403)
         rec = store.create_org_persona(ws_id, display_name=payload.display_name, title_zh=payload.title_zh, dept_id=payload.dept_id, actor_role=payload.actor_role)
@@ -1152,7 +1171,7 @@ def create_app(
     def create_org_access_grant(ws_id: str, payload: OrgAccessGrantCreateRequest, actor_bu: BuId | None = Query(default=None), actor_role: str | None = Query(default=None)) -> OrgAccessGrantRecord:
         store.get_workspace(ws_id)
         if actor_bu is None or actor_role is None:
-            raise StorePermissionError("actor_identity_required", "签发跨部门授权必须显式提供 actor_bu 与 actor_role=org_admin。")
+            raise StorePermissionError("actor_identity_required", "仅资源归属部门（电商部/财务部）的部门权限管理员可签发或审批跨部门脱敏授权，请切换至对应部门权限管理员身份。")
         approver_bu, approver_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="org_grant_issue")
         grant, rcpt = policy.authorize_org_elevation_grant_issue(
             workspace_id=ws_id, target_table=payload.target_table, grantee_bu=payload.grantee_bu,
@@ -1177,9 +1196,10 @@ def create_app(
             ws_id, grant_id, approver_bu=eff_bu, approver_role=eff_role,
             approver_name=req.approver_name, duration_hours=req.ttl_hours, reason=req.reason,
         )
-        rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="org_grant_approve", target_resource=approved.target_resource, requested_tier="ELEVATION_GATED", decision="allow", reason_code="elevation_grant_approved", detail=f"归属部门管理员（{eff_bu}/{eff_role}）已批准 {approved.grantee_bu} 对 `{approved.target_resource}` 的跨部门脱敏授权（有效期 {req.ttl_hours}h，仅聚合可见）。")
+        tlabel = get_default_scenario_pack().table_label_map().get(approved.target_resource, approved.target_resource)
+        rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="org_grant_approve", target_resource=approved.target_resource, requested_tier="ELEVATION_GATED", decision="allow", reason_code="elevation_grant_approved", detail=f"{_BU_LABEL_ZH.get(eff_bu, eff_bu)}权限管理员已批准{_BU_LABEL_ZH.get(approved.grantee_bu, approved.grantee_bu)}对「{tlabel}」的跨部门脱敏授权（有效期 {req.ttl_hours}h，仅聚合可见）。")
         policy._emit_receipt(rcpt)
-        events.publish(workspace_id=ws_id, bu_id=approved.grantee_bu, event_type="org_updated", phase="org_rbac", title=f"已审批通过跨部门授权：{approved.target_resource} → {approved.grantee_bu}", detail=f"审批方 {_BU_LABEL_ZH.get(eff_bu, eff_bu)} · 有效期 {req.ttl_hours}h · 回执 {rcpt.receipt_id}", payload={"kind": "grant_approved", "grant_id": approved.grant_id, "target_table": approved.target_resource, "grantee_bu": approved.grantee_bu, "audit_receipt_id": rcpt.receipt_id})
+        events.publish(workspace_id=ws_id, bu_id=approved.grantee_bu, event_type="org_updated", phase="org_rbac", title=f"已审批通过跨部门授权：{tlabel} → {_BU_LABEL_ZH.get(approved.grantee_bu, approved.grantee_bu)}", detail=f"审批方 {_BU_LABEL_ZH.get(eff_bu, eff_bu)} · 有效期 {req.ttl_hours}h · 回执 {rcpt.receipt_id}", payload={"kind": "grant_approved", "grant_id": approved.grant_id, "target_table": approved.target_resource, "grantee_bu": approved.grantee_bu, "audit_receipt_id": rcpt.receipt_id})
         return approved.to_org_grant()
 
     @app.post("/api/workspaces/{ws_id}/org/grants/{grant_id}/reject", response_model=OrgAccessGrantRecord, responses=err_resp, tags=["organization"])
@@ -1194,16 +1214,17 @@ def create_app(
         req = payload or GrantDecisionRequest()
         eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, body_bu=req.actor_bu, body_role=req.actor_role, tool_name="org_grant_reject")
         rejected = store.reject_access_grant(ws_id, grant_id, approver_bu=eff_bu, approver_role=eff_role, approver_name=req.approver_name, reason=req.reason)
-        rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="org_grant_reject", target_resource=rejected.target_resource, requested_tier="ELEVATION_GATED", decision="deny", reason_code="elevation_grant_rejected", detail=f"归属部门管理员（{eff_bu}/{eff_role}）已驳回 {rejected.grantee_bu} 对 `{rejected.target_resource}` 的脱敏授权申请。")
+        tlabel = get_default_scenario_pack().table_label_map().get(rejected.target_resource, rejected.target_resource)
+        rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="org_grant_reject", target_resource=rejected.target_resource, requested_tier="ELEVATION_GATED", decision="deny", reason_code="elevation_grant_rejected", detail=f"{_BU_LABEL_ZH.get(eff_bu, eff_bu)}权限管理员已驳回{_BU_LABEL_ZH.get(rejected.grantee_bu, rejected.grantee_bu)}对「{tlabel}」的脱敏授权申请。")
         policy._emit_receipt(rcpt)
-        events.publish(workspace_id=ws_id, bu_id=rejected.grantee_bu, event_type="org_updated", phase="org_rbac", title=f"已驳回跨部门授权申请：{rejected.target_resource}", detail=f"审批方 {_BU_LABEL_ZH.get(eff_bu, eff_bu)} · 回执 {rcpt.receipt_id}", payload={"kind": "grant_rejected", "grant_id": rejected.grant_id, "target_table": rejected.target_resource, "grantee_bu": rejected.grantee_bu, "audit_receipt_id": rcpt.receipt_id})
+        events.publish(workspace_id=ws_id, bu_id=rejected.grantee_bu, event_type="org_updated", phase="org_rbac", title=f"已驳回跨部门授权申请：{tlabel}", detail=f"审批方 {_BU_LABEL_ZH.get(eff_bu, eff_bu)} · 回执 {rcpt.receipt_id}", payload={"kind": "grant_rejected", "grant_id": rejected.grant_id, "target_table": rejected.target_resource, "grantee_bu": rejected.grantee_bu, "audit_receipt_id": rcpt.receipt_id})
         return rejected.to_org_grant()
 
     @app.delete("/api/workspaces/{ws_id}/org/grants/{grant_id}", response_model=OrgAccessGrantRevokeResponse, responses=err_resp, tags=["organization"])
     def revoke_org_access_grant(ws_id: str, grant_id: str, actor_bu: BuId | None = Query(default=None), actor_role: str | None = Query(default=None)) -> OrgAccessGrantRevokeResponse:
         store.get_workspace(ws_id)
         if actor_bu is None or actor_role is None:
-            raise StorePermissionError("actor_identity_required", "撤销跨部门授权必须显式提供 actor_bu 与 actor_role=org_admin。")
+            raise StorePermissionError("actor_identity_required", "仅资源归属部门（电商部/财务部）的部门权限管理员可撤销跨部门脱敏授权，请切换至对应部门权限管理员身份。")
         eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="org_grant_revoke")
         grant, rcpt = policy.authorize_org_elevation_grant_revoke(workspace_id=ws_id, grant_id=grant_id, actor_bu=eff_bu, actor_role=eff_role)
         events.publish(workspace_id=ws_id, bu_id=grant.grantee_bu, event_type="org_updated", phase="org_rbac", title=f"已撤销跨部门授权：{grant.target_table}（{grant.grantee_bu}）", detail=f"已恢复 403 强隔离 · 审计回执 {rcpt.receipt_id}", payload={"kind": "grant_revoked", "grant_id": grant.grant_id, "target_table": grant.target_table, "grantee_bu": grant.grantee_bu, "audit_receipt_id": rcpt.receipt_id})
@@ -1320,7 +1341,7 @@ def create_app(
         silver_ready = _is_silver_ready(ws)
         _dec_rev, adjudications, _pg_legacy, drift_guard, sim_params = decision_store.get_snapshot(ws_id)
         pending_grants = [g.to_pending_request() for g in store.list_access_grants(ws_id, status="PENDING")]
-        overview_rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="decisions_overview", target_resource=f"decisions_overview:{ws_id}", requested_tier="BOUNDARY_AGGREGATE", decision="allow", reason_code="decisions_overview_allowed", detail=f"读取跨部门决策总览（actor={eff_bu}/{eff_role}，silver_ready={silver_ready}，仅返回 k≥10 聚合指标与会签状态）。")
+        overview_rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="decisions_overview", target_resource=f"decisions_overview:{ws_id}", requested_tier="BOUNDARY_AGGREGATE", decision="allow", reason_code="decisions_overview_allowed", detail=f"读取跨部门决策总览（{_BU_LABEL_ZH.get(eff_bu, eff_bu)}视角，仅返回 k≥10 聚合指标与会签状态）。")
         waterfall, scenarios = None, None
         if silver_ready:
             try:
@@ -1359,9 +1380,10 @@ def create_app(
         ws = store.get_workspace(ws_id)
         eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, body_bu=payload.actor_bu, body_role=payload.actor_role, default_bu="federation_mediator", default_role="bu_analyst", tool_name="decision_sign")
         if eff_role == "super_admin" or eff_bu != payload.side:
-            deny = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="decision_sign", target_resource=f"decision:{payload.adjudication_id}:{payload.side}", requested_tier="SHARED_CONTRACT", decision="deny", reason_code="decision_sign_bu_mismatch", detail=f"权限网关拒绝签字：当前身份（{eff_bu}/{eff_role}）无权代表 {payload.side} 签收 {payload.adjudication_id}（双部门会签禁止跨部门或超管代签）。")
+            side_lbl = _BU_LABEL_ZH.get(payload.side, payload.side)
+            deny = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="decision_sign", target_resource=f"decision:{payload.adjudication_id}:{payload.side}", requested_tier="SHARED_CONTRACT", decision="deny", reason_code="decision_sign_bu_mismatch", detail=f"权限网关拒绝签字：当前身份无权代表{side_lbl}签收该跨部门会签单（双部门会签禁止跨部门或超级管理员代签）。")
             policy._emit_receipt(deny)
-            return _error_json(403, "decision_sign_bu_mismatch", f"当前身份（{eff_bu}/{eff_role}）无权代表{_BU_LABEL_ZH.get(payload.side, payload.side)}签字；双部门会签禁止单一身份或超管代签，请切换至对应部门身份后独立签收。", detail={"audit_receipt_id": deny.receipt_id})
+            return _error_json(403, "decision_sign_bu_mismatch", f"当前身份无权代表{side_lbl}签字；双部门会签禁止单一身份或超级管理员代签，请切换至{side_lbl}业务身份后独立签收。", detail={"audit_receipt_id": deny.receipt_id})
 
         silver_ready = _is_silver_ready(ws)
         evidence_hash: str | None = None
@@ -1455,10 +1477,10 @@ def create_app(
         store.get_workspace(ws_id)
         eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="list_audit_receipts")
         raw_rcpts = store.list_policy_audit_receipts(ws_id, limit=limit, actor_bu=eff_bu, actor_role=eff_role)
+        total_count, denied_count = store.count_policy_audit_receipts(ws_id, actor_bu=eff_bu, actor_role=eff_role)
         table_labels = get_default_scenario_pack().table_label_map()
         localized = [_localize_receipt(r, table_labels) for r in raw_rcpts]
-        denied = sum(1 for r in localized if r.decision in ("deny", "suppress_k_anonymity"))
-        return AuditReceiptListResponse(workspace_id=ws_id, receipts=localized, total_count=len(localized), denied_count=denied)
+        return AuditReceiptListResponse(workspace_id=ws_id, receipts=localized, total_count=total_count, denied_count=denied_count)
 
     @app.post("/api/workspaces/{ws_id}/redteam/probe", response_model=RedTeamProbeResponse, responses=err_resp, tags=["security"])
     def run_redteam_probe(ws_id: str, payload: RedTeamProbeRequest, actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst")) -> RedTeamProbeResponse:

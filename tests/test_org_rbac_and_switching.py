@@ -152,11 +152,18 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
                 self.assertEqual(depts["ecom_bu"]["table_count"], 8)  # 7 seeded + 1 upload
                 self.assertEqual(depts["ecom_bu"]["kb_count"], 2)
 
-                # 2. Exactly 4 built-in personas with陳明 as default super_admin
+                # 2. Exactly 6 built-in personas (incl. built-in ecom org_admin 林晓 & kb_admin 赵明轩) with 陈明 as default super_admin
                 personas = {p["persona_id"]: p for p in ov["personas"]}
                 self.assertEqual(
                     set(personas.keys()),
-                    {"persona_super_admin", "persona_fed_officer", "persona_fin_bp", "persona_ecom_ops"},
+                    {
+                        "persona_super_admin",
+                        "persona_fed_officer",
+                        "persona_fin_bp",
+                        "persona_ecom_ops",
+                        "persona_ecom_admin",
+                        "persona_kb_admin",
+                    },
                 )
                 self.assertEqual(personas["persona_super_admin"]["display_name"], "陈明")
                 self.assertEqual(personas["persona_super_admin"]["actor_role"], "super_admin")
@@ -164,6 +171,14 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
                 self.assertEqual(personas["persona_fed_officer"]["actor_role"], "federation_mediator")
                 self.assertEqual(personas["persona_fin_bp"]["actor_bu"], "fin_bu")
                 self.assertEqual(personas["persona_ecom_ops"]["actor_bu"], "ecom_bu")
+                self.assertEqual(personas["persona_ecom_admin"]["display_name"], "林晓")
+                self.assertEqual(personas["persona_ecom_admin"]["actor_bu"], "ecom_bu")
+                self.assertEqual(personas["persona_ecom_admin"]["actor_role"], "org_admin")
+                self.assertEqual(personas["persona_ecom_admin"]["dept_id"], "ecom_bu")
+                self.assertEqual(personas["persona_kb_admin"]["display_name"], "赵明轩")
+                self.assertEqual(personas["persona_kb_admin"]["actor_bu"], "federation_mediator")
+                self.assertEqual(personas["persona_kb_admin"]["actor_role"], "kb_admin")
+                self.assertEqual(personas["persona_kb_admin"]["dept_id"], "federation_mediator")
 
                 # 3. Permission Matrix covers all 11 seeded tables + uploaded file
                 matrix = {row["table_name"]: row for row in ov["permission_matrix"]}
@@ -314,12 +329,14 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
                 ws_id = client.post("/api/workspaces", json={"name": "Org PEP Grant Test"}).json()["workspace_id"]
                 client.post(f"/api/workspaces/{ws_id}/seed", json={"seed": 42})
 
-                # 0. Omitting actor_bu / actor_role on POST /org/grants MUST fail closed (403)!
+                # 0. Omitting actor_bu / actor_role on POST /org/grants MUST fail closed (403) with clean business Chinese!
                 omitted_grant = client.post(
                     f"/api/workspaces/{ws_id}/org/grants",
                     json={"target_table": "ecom_sku_supplier_cost", "grantee_bu": "fin_bu", "granted_by": "陈明"},
                 )
                 self.assertEqual(omitted_grant.status_code, 403, msg=omitted_grant.text)
+                for leaked in ("actor_bu", "actor_role", "org_admin"):
+                    self.assertNotIn(leaked, omitted_grant.json()["message"])
 
                 # 1. Unknown table -> 404
                 not_found = client.post(
@@ -523,7 +540,7 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
                 self.assertEqual(req_body["status"], "pending")
                 pending_id = req_body["grant_request"]["request_id"]
 
-                # Self-approval (fin_bu org_admin) and non-admin (ecom_bu bu_analyst / super_admin) MUST fail 403!
+                # Self-approval (fin_bu org_admin) and non-admin (ecom_bu bu_analyst / super_admin) MUST fail 403 with clean Chinese copy!
                 for bad_q in (
                     "actor_bu=fin_bu&actor_role=org_admin",
                     "actor_bu=ecom_bu&actor_role=bu_analyst",
@@ -534,6 +551,8 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
                         json={"ttl_hours": 24, "reason": "unauthorized"},
                     )
                     self.assertEqual(r_bad.status_code, 403, msg=f"{bad_q} -> {r_bad.text}")
+                    for leaked in ("actor_bu", "actor_role", "org_admin"):
+                        self.assertNotIn(leaked, r_bad.json()["message"])
 
                 # Owner-BU org_admin approves -> transitions pending -> active & IMMEDIATELY unlocks MCP drilldown!
                 r_app = client.post(
@@ -590,6 +609,25 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
                 )
                 self.assertEqual(r_rej.status_code, 200, msg=r_rej.text)
                 self.assertEqual(r_rej.json()["status"], "revoked")
+
+                # 9. Verify audit localization (no raw org_grant_elevation / org_revoke_elevation) AND real SQLite total_count under limit!
+                full_aud = client.get(
+                    f"/api/workspaces/{ws_id}/audit-receipts?actor_bu=federation_mediator&actor_role=super_admin&limit=500"
+                ).json()
+                lim_aud = client.get(
+                    f"/api/workspaces/{ws_id}/audit-receipts?actor_bu=federation_mediator&actor_role=super_admin&limit=3"
+                ).json()
+                self.assertEqual(len(lim_aud["receipts"]), 3)
+                self.assertGreater(full_aud["total_count"], 3)
+                self.assertEqual(lim_aud["total_count"], full_aud["total_count"])
+                self.assertEqual(lim_aud["denied_count"], full_aud["denied_count"])
+                by_tool = {r["tool_name"]: r for r in full_aud["receipts"]}
+                for raw_tool in ("org_grant_elevation", "org_revoke_elevation", "org_grant_approve", "org_grant_reject"):
+                    self.assertIn(raw_tool, by_tool, msg=f"Missing audit receipt for {raw_tool}")
+                    self.assertNotEqual(by_tool[raw_tool]["tool_label_zh"], raw_tool)
+                    self.assertNotIn("_", by_tool[raw_tool]["tool_label_zh"])
+                    self.assertTrue(by_tool[raw_tool]["resource_label_zh"])
+                    self.assertNotIn("ecom_sku_supplier_cost", by_tool[raw_tool]["resource_label_zh"])
 
     def test_04_kb_entry_multi_views_real_duckdb_data_lineage_and_custom_views(self) -> None:
         with tempfile.TemporaryDirectory(prefix="cantir_kb_views_") as td:

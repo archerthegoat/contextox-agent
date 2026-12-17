@@ -234,13 +234,20 @@ class LockdownSummary(_StrictModel):
     mcp_env_bound: bool = True
 
 
+class BootstrapStarterPrompt(_StrictModel):
+    id: str
+    title: str
+    badge: str
+    prompt: str
+
+
 class BootstrapUiPack(_StrictModel):
     pack_id: str
     table_labels_zh: dict[str, str] = Field(default_factory=dict)
     column_labels_zh: dict[str, str] = Field(default_factory=dict)
     channel_labels_zh: dict[str, str] = Field(default_factory=dict)
     audit_tool_labels_zh: dict[str, str] = Field(default_factory=dict)
-    starter_prompts_by_bu: dict[str, list[str]] = Field(default_factory=dict)
+    starter_prompts_by_bu: dict[str, list[BootstrapStarterPrompt]] = Field(default_factory=dict)
 
 
 class CantirBootstrapResponse(_StrictModel):
@@ -1209,7 +1216,7 @@ class DecisionExportResponse(_StrictModel):
 
 __all__ = [
     "AccessTier", "ActorMode", "AuditReceiptListResponse", "BU_METADATA", "BU_TO_MCP_SCOPE",
-    "BootstrapUiPack", "BuId", "BudgetScenarioResult", "BudgetSimulationReport", "BusinessUnitRecord",
+    "BootstrapStarterPrompt", "BootstrapUiPack", "BuId", "BudgetScenarioResult", "BudgetSimulationReport", "BusinessUnitRecord",
     "CantirBootstrapResponse", "ChannelReconciliationRow", "ChannelWaterfallRow", "CleansingCompileRequest",
     "CleansingCompileResponse", "CleansingInspectRequest", "CleansingInspectResponse", "CleansingPlanListResponse",
     "CleansingPlanRecord", "CleansingPlanSpec", "CleansingPlanStatus", "CleansingProposeRequest",

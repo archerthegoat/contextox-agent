@@ -69,6 +69,7 @@ _DANGEROUS_SCHEME_RE = re.compile(r"(?:javascript|vbscript|data|http|https)\s*:"
 _DTD_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 
 AccessGrantStatus = Literal["PENDING", "ACTIVE", "REVOKED", "EXPIRED"]
+_BU_ZH: dict[str, str] = {"fin_bu": "财务部", "ecom_bu": "电商部", "federation_mediator": "跨部门协同"}
 
 
 class AccessGrantRecord(BaseModel):
@@ -481,12 +482,13 @@ class GovernanceMixin(GovernanceDb):
         return (pol[0], pol[1]) if pol is not None else (None, "PRIVATE_NEVER_CROSS")
 
     def _verify_grant_approver(self, grant: AccessGrantRecord, *, approver_bu: BuId, approver_role: str) -> None:
+        owner_zh, grantee_zh = _BU_ZH.get(grant.owner_bu, grant.owner_bu), _BU_ZH.get(grant.grantee_bu, grant.grantee_bu)
         if (approver_role or "").strip().lower() != "org_admin":
-            raise StorePermissionError("approver_role_forbidden", f"审批人角色 {approver_role!r} 无权审批，仅允许归属部门 org_admin。")
+            raise StorePermissionError("approver_role_forbidden", f"仅资源归属部门（{owner_zh}）的部门权限管理员可审批跨部门脱敏授权，请切换至对应部门权限管理员身份。")
         if approver_bu == grant.grantee_bu:
-            raise StorePermissionError("self_approval_forbidden", f"禁止自审自批：申请方 {grant.grantee_bu} 不可审批自身提权请求。")
+            raise StorePermissionError("self_approval_forbidden", f"禁止自审自批：申请方（{grantee_zh}）不可审批自身提权请求，请由资源归属部门（{owner_zh}）权限管理员审批。")
         if approver_bu != grant.owner_bu:
-            raise StorePermissionError("approver_bu_mismatch", f"仅资源归属部门 {grant.owner_bu} 的 org_admin 可审批此授权。")
+            raise StorePermissionError("approver_bu_mismatch", f"仅资源归属部门（{owner_zh}）的部门权限管理员可审批此跨部门脱敏授权，请切换至对应部门权限管理员身份。")
 
     def request_access_grant(
         self, workspace_id: str, *, owner_bu: OperatingBuId, grantee_bu: BuId, target_resource: str,
@@ -496,7 +498,7 @@ class GovernanceMixin(GovernanceDb):
         ws_id = _validate_id(workspace_id, "workspace_id")
         self.get_workspace(ws_id)
         if owner_bu == grantee_bu:
-            raise StoreValidationError("already_owner_bu", f"归属部门 {owner_bu} 已拥有本地权限，无需跨部门申请。")
+            raise StoreValidationError("already_owner_bu", f"归属部门（{_BU_ZH.get(owner_bu, owner_bu)}）已拥有本部门数据权限，无需跨部门申请。")
         _, tier = self._resolve_resource_owner_and_tier(ws_id, target_resource)
         if tier == "PRIVATE_NEVER_CROSS":
             raise StorePermissionError("private_never_cross_cannot_elevate", f"资源 {target_resource!r} 属绝密不跨境，严禁申请提权。")
@@ -522,11 +524,11 @@ class GovernanceMixin(GovernanceDb):
         with self._tx(immediate=True) as con:
             row = con.execute("SELECT * FROM access_grants WHERE workspace_id = ? AND grant_id = ?", (ws_id, grant_id)).fetchone()
             if row is None:
-                raise StoreNotFoundError("grant_not_found", f"Grant {grant_id!r} not found.")
+                raise StoreNotFoundError("grant_not_found", "未找到对应的跨部门授权申请记录。")
             grant = self._row_to_access_grant(row, now_utc=now_dt)
             self._verify_grant_approver(grant, approver_bu=approver_bu, approver_role=approver_role)
             if grant.status != "PENDING":
-                raise StoreConflictError("grant_not_pending", f"Grant {grant_id!r} status is {grant.status}, expected PENDING.")
+                raise StoreConflictError("grant_not_pending", "该跨部门授权申请已处理或已失效，无需重复审批。")
             if approve:
                 _, tier = self._resolve_resource_owner_and_tier(ws_id, grant.target_resource)
                 if tier != "ELEVATION_GATED":
@@ -556,10 +558,10 @@ class GovernanceMixin(GovernanceDb):
         with self._tx(immediate=True) as con:
             row = con.execute("SELECT * FROM access_grants WHERE workspace_id = ? AND grant_id = ?", (ws_id, grant_id)).fetchone()
             if row is None:
-                raise StoreNotFoundError("grant_not_found", f"Grant {grant_id!r} not found.")
+                raise StoreNotFoundError("grant_not_found", "未找到对应的跨部门脱敏授权记录。")
             grant = self._row_to_access_grant(row)
             if actor_bu is None or actor_role is None or actor_role.strip().lower() != "org_admin" or actor_bu != grant.owner_bu:
-                raise StorePermissionError("revoke_forbidden", f"仅资源归属部门 {grant.owner_bu} 的 org_admin 可撤销授权（须显式提供 actor_bu 与 actor_role）。")
+                raise StorePermissionError("revoke_forbidden", f"仅资源归属部门（{_BU_ZH.get(grant.owner_bu, grant.owner_bu)}）的部门权限管理员可撤销该跨部门脱敏授权，请切换至对应部门权限管理员身份。")
             if grant.status != "REVOKED":
                 con.execute("UPDATE access_grants SET status = 'REVOKED', revoked_at = ? WHERE workspace_id = ? AND grant_id = ?", (now, ws_id, grant_id))
                 self._bump_workspace_revision_in_tx(con, ws_id, now)
@@ -600,7 +602,7 @@ class GovernanceMixin(GovernanceDb):
         owner = owner_bu or self._resolve_resource_owner_and_tier(ws_id, target_table)[0] or "ecom_bu"
         app_role = (approver_role or "").strip().lower()
         if approver_bu is None or not app_role or app_role != "org_admin" or approver_bu != owner or approver_bu == grantee_bu:
-            raise StorePermissionError("approver_bu_mismatch", f"仅资源归属部门 {owner} 的 org_admin 可签发跨部门授权（须显式提供 actor_bu 与 actor_role）。")
+            raise StorePermissionError("approver_bu_mismatch", f"仅资源归属部门（{_BU_ZH.get(owner, owner)}）的部门权限管理员可签发或审批跨部门脱敏授权，请切换至对应部门权限管理员身份。")
         app_bu = approver_bu
         hours = max(1, min(int(duration_hours), 720))
         exp = (now_dt + timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
@@ -646,17 +648,27 @@ class GovernanceMixin(GovernanceDb):
             )
         return rcpt
 
-    def list_policy_audit_receipts(self, workspace_id: str, *, limit: int = 200, actor_bu: BuId | None = None, actor_role: str = "bu_analyst") -> list[PolicyAuditReceipt]:
-        ws_id, bounded = _validate_id(workspace_id, "workspace_id"), max(1, min(limit, 1000))
-        clauses, params = ["workspace_id = ?"], [ws_id]
+    def _audit_receipt_filter_sql(self, workspace_id: str, actor_bu: BuId | None, actor_role: str) -> tuple[str, list[Any]]:
+        ws_id = _validate_id(workspace_id, "workspace_id")
+        clauses: list[str] = ["workspace_id = ?"]
+        params: list[Any] = [ws_id]
         if actor_bu is not None and (actor_role or "").strip().lower() != "super_admin":
             if actor_bu == "federation_mediator":
                 clauses.append("(bu_id = 'federation_mediator' OR requested_tier IN ('SHARED_CONTRACT', 'BOUNDARY_AGGREGATE'))")
             else:
                 clauses.append("(bu_id = ? OR (bu_id = 'federation_mediator' AND requested_tier IN ('SHARED_CONTRACT', 'BOUNDARY_AGGREGATE')))")
                 params.append(actor_bu)
-        rows = self._ro_connect().execute(f"SELECT * FROM policy_audit_receipts WHERE {' AND '.join(clauses)} ORDER BY created_at DESC, rowid DESC LIMIT ?", [*params, bounded]).fetchall()
+        return " AND ".join(clauses), params
+
+    def list_policy_audit_receipts(self, workspace_id: str, *, limit: int = 200, actor_bu: BuId | None = None, actor_role: str = "bu_analyst") -> list[PolicyAuditReceipt]:
+        where_sql, params = self._audit_receipt_filter_sql(workspace_id, actor_bu, actor_role)
+        rows = self._ro_connect().execute(f"SELECT * FROM policy_audit_receipts WHERE {where_sql} ORDER BY created_at DESC, rowid DESC LIMIT ?", [*params, max(1, min(limit, 1000))]).fetchall()
         return [PolicyAuditReceipt(**{k: r[k] for k in r.keys()}) for r in rows]
+
+    def count_policy_audit_receipts(self, workspace_id: str, *, actor_bu: BuId | None = None, actor_role: str = "bu_analyst") -> tuple[int, int]:
+        where_sql, params = self._audit_receipt_filter_sql(workspace_id, actor_bu, actor_role)
+        row = self._ro_connect().execute(f"SELECT COUNT(*), COALESCE(SUM(CASE WHEN decision IN ('deny', 'suppress_k_anonymity') THEN 1 ELSE 0 END), 0) FROM policy_audit_receipts WHERE {where_sql}", params).fetchone()
+        return (int(row[0]), int(row[1])) if row is not None else (0, 0)
 
     # --- Sources & Cleansing Plans ---
 
@@ -916,7 +928,7 @@ class GovernanceMixin(GovernanceDb):
         ]
         personas = [
             OrgPersonaRecord(persona_id=p["persona_id"], workspace_id=p["workspace_id"], display_name=p["display_name"], title_zh=p["title_zh"], dept_id=p["dept_id"], actor_bu=p["actor_bu"], actor_role=p["actor_role"], scope_summary_zh=p["scope_summary_zh"], is_default=bool(p["is_default"]), is_builtin=bool(p["is_builtin"]), created_at=p["created_at"])
-            for p in con.execute("SELECT * FROM org_personas WHERE workspace_id = ? ORDER BY is_default DESC, CASE persona_id WHEN 'persona_super_admin' THEN 0 WHEN 'persona_fed_officer' THEN 1 WHEN 'persona_fin_bp' THEN 2 WHEN 'persona_ecom_ops' THEN 3 ELSE 4 END, created_at ASC", (ws_id,)).fetchall()
+            for p in con.execute("SELECT * FROM org_personas WHERE workspace_id = ? ORDER BY is_default DESC, CASE persona_id WHEN 'persona_super_admin' THEN 0 WHEN 'persona_fed_officer' THEN 1 WHEN 'persona_fin_bp' THEN 2 WHEN 'persona_ecom_ops' THEN 3 WHEN 'persona_ecom_admin' THEN 4 WHEN 'persona_kb_admin' THEN 5 ELSE 6 END, created_at ASC", (ws_id,)).fetchall()
         ]
         all_grants = self.list_access_grants(ws_id)
         active_idx = {(g.target_resource, g.grantee_bu): g for g in all_grants if g.status == "ACTIVE"}
@@ -969,7 +981,7 @@ class GovernanceMixin(GovernanceDb):
             if dept is None:
                 raise StoreNotFoundError("department_not_found", f"Department {dept_id!r} not found.")
             abu, dn = dept["dsh_bu_scope"], str(dept["name_zh"])
-            summary = f"{dn} · 知识库终审与跨部门治理权" if actor_role == "kb_admin" else (f"{dn} · 财务表只读 + 财务签字 · 电商原表 403" if abu == "fin_bu" else (f"{dn} · 电商表只读 + 电商签字 · 财务原表 403" if abu == "ecom_bu" else f"{dn} · 共享口径与聚合视图只读 · 私密原表 403"))
+            summary = f"{dn} · 知识库终审与跨部门治理权" if actor_role == "kb_admin" else (f"{dn} · 部门 4 级权限审批与脱敏临时授权签发" if actor_role == "org_admin" else (f"{dn} · 财务表只读 + 财务签字 · 电商原表 403" if abu == "fin_bu" else (f"{dn} · 电商表只读 + 电商签字 · 财务原表 403" if abu == "ecom_bu" else f"{dn} · 共享口径与聚合视图只读 · 私密原表 403")))
             con.execute("INSERT INTO org_personas (workspace_id, persona_id, display_name, title_zh, dept_id, actor_bu, actor_role, scope_summary_zh, is_default, is_builtin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)", (ws_id, pid, display_name.strip(), title_zh.strip(), str(dept["dept_id"]), abu, actor_role, summary, now))
             self._bump_workspace_revision_in_tx(con, ws_id, now)
             return OrgPersonaRecord(persona_id=pid, workspace_id=ws_id, display_name=display_name.strip(), title_zh=title_zh.strip(), dept_id=str(dept["dept_id"]), actor_bu=abu, actor_role=actor_role, scope_summary_zh=summary, is_default=False, is_builtin=False, created_at=now)
