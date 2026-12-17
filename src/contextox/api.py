@@ -202,6 +202,15 @@ def _localize_receipt(receipt: PolicyAuditReceipt, table_labels: dict[str, str])
         res_zh = "企业知识图谱"
     elif raw_res.startswith("kb_entry:"):
         res_zh = f"知识库模型（{inner}）"
+    elif raw_res.startswith("ds_drift_guard:"):
+        parts = raw_res.split(":")
+        ch_map = get_default_scenario_pack().dimensions.get("channel_id") or {}
+        m_zh = {"return_rate_pct": "退货率", "gmv_drop_pct": "GMV 降幅", "net_roi": "财务净 ROI", "cm2_margin_wan": "边际贡献 CM2"}.get(parts[1] if len(parts) > 1 else "", "核心指标")
+        ch_zh = ch_map.get(parts[2], parts[2]) if len(parts) > 2 else "全渠道"
+        mo = f" {parts[3]}" if len(parts) > 3 and parts[3] else ""
+        res_zh = f"漂移守卫 · {ch_zh}{mo} {m_zh}"
+    elif raw_res.startswith("ds_budget_sim:"):
+        res_zh = "预算削减约束仿真"
     elif raw_res.startswith("/mcp/"):
         res_zh = f"MCP 网关接口 {raw_res}"
     else:
@@ -260,11 +269,11 @@ def _event_visible_to(env: RunEventEnvelope, actor_bu: BuId | None, actor_role: 
 def _build_drift_summary_zh(ev: Any, reopened_ids: list[str]) -> str:
     ch_labels = get_default_scenario_pack().dimensions.get("channel_id") or {}
     ch_zh = ch_labels.get(ev.channel_id or "", ev.channel_id or "全渠道")
-    metric_zh = {"return_rate_pct": "退货率", "net_roi": "财务净 ROI", "cm2_wan": "边际贡献 CM2"}.get(ev.metric_name, "核心监测指标")
+    metric_zh, unit = {"return_rate_pct": ("退货率", "%"), "gmv_drop_pct": ("GMV 降幅", "%"), "net_roi": ("财务净 ROI", "x"), "cm2_margin_wan": ("边际贡献 CM2", "万")}.get(ev.metric_name, ("核心监测指标", ""))
     if ev.breached:
         reopen_note = f"，已自动重开 {len(reopened_ids)} 份跨部门会签单" if reopened_ids else ""
-        return f"高危漂移预警：{ev.observed_month}「{ch_zh}」{metric_zh}升至 {ev.observed_value:.1f}%（突破 {ev.threshold_pct:.1f}% 警戒线），建议立即冻结 ¥{ev.freeze_budget_wan:.0f}万 预算{reopen_note}。"
-    return f"漂移监测正常：{ev.observed_month}「{ch_zh}」{metric_zh}为 {ev.observed_value:.1f}%，处于 {ev.threshold_pct:.1f}% 安全护栏以内，无需冻结预算。"
+        return f"高危漂移预警：{ev.observed_month}「{ch_zh}」{metric_zh}升至 {ev.observed_value:.2f}{unit}（基准 {ev.baseline_value:.2f}{unit}，变动 {ev.delta_pct_pts:+.2f}{unit}，突破 {ev.threshold_pct:.2f}{unit} 警戒线），建议立即冻结 ¥{ev.freeze_budget_wan:.0f}万 预算{reopen_note}。"
+    return f"漂移监测正常：{ev.observed_month}「{ch_zh}」{metric_zh}为 {ev.observed_value:.2f}{unit}（基准 {ev.baseline_value:.2f}{unit}），处于 {ev.threshold_pct:.2f}{unit} 安全护栏以内，无需冻结预算。"
 
 
 def _build_decision_export(
@@ -1142,10 +1151,9 @@ def create_app(
     @app.post("/api/workspaces/{ws_id}/org/grants", response_model=OrgAccessGrantRecord, status_code=201, responses=err_resp, tags=["organization"])
     def create_org_access_grant(ws_id: str, payload: OrgAccessGrantCreateRequest, actor_bu: BuId | None = Query(default=None), actor_role: str | None = Query(default=None)) -> OrgAccessGrantRecord:
         store.get_workspace(ws_id)
-        approver_bu: BuId | None = None
-        approver_role: str | None = None
-        if actor_bu is not None or actor_role is not None:
-            approver_bu, approver_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="org_grant_issue")
+        if actor_bu is None or actor_role is None:
+            raise StorePermissionError("actor_identity_required", "签发跨部门授权必须显式提供 actor_bu 与 actor_role=org_admin。")
+        approver_bu, approver_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="org_grant_issue")
         grant, rcpt = policy.authorize_org_elevation_grant_issue(
             workspace_id=ws_id, target_table=payload.target_table, grantee_bu=payload.grantee_bu,
             granted_by=payload.granted_by, reason_zh=payload.reason_zh,
@@ -1194,10 +1202,9 @@ def create_app(
     @app.delete("/api/workspaces/{ws_id}/org/grants/{grant_id}", response_model=OrgAccessGrantRevokeResponse, responses=err_resp, tags=["organization"])
     def revoke_org_access_grant(ws_id: str, grant_id: str, actor_bu: BuId | None = Query(default=None), actor_role: str | None = Query(default=None)) -> OrgAccessGrantRevokeResponse:
         store.get_workspace(ws_id)
-        eff_bu: BuId | None = None
-        eff_role: str | None = None
-        if actor_bu is not None or actor_role is not None:
-            eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="org_grant_revoke")
+        if actor_bu is None or actor_role is None:
+            raise StorePermissionError("actor_identity_required", "撤销跨部门授权必须显式提供 actor_bu 与 actor_role=org_admin。")
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="org_grant_revoke")
         grant, rcpt = policy.authorize_org_elevation_grant_revoke(workspace_id=ws_id, grant_id=grant_id, actor_bu=eff_bu, actor_role=eff_role)
         events.publish(workspace_id=ws_id, bu_id=grant.grantee_bu, event_type="org_updated", phase="org_rbac", title=f"已撤销跨部门授权：{grant.target_table}（{grant.grantee_bu}）", detail=f"已恢复 403 强隔离 · 审计回执 {rcpt.receipt_id}", payload={"kind": "grant_revoked", "grant_id": grant.grant_id, "target_table": grant.target_table, "grantee_bu": grant.grantee_bu, "audit_receipt_id": rcpt.receipt_id})
         return OrgAccessGrantRevokeResponse(grant_id=grant.grant_id, status="revoked")
@@ -1447,7 +1454,7 @@ def create_app(
     ) -> AuditReceiptListResponse:
         store.get_workspace(ws_id)
         eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="list_audit_receipts")
-        raw_rcpts = store.list_policy_audit_receipts(ws_id, limit=limit, actor_bu=(eff_bu if actor_bu is not None else None), actor_role=eff_role)
+        raw_rcpts = store.list_policy_audit_receipts(ws_id, limit=limit, actor_bu=eff_bu, actor_role=eff_role)
         table_labels = get_default_scenario_pack().table_label_map()
         localized = [_localize_receipt(r, table_labels) for r in raw_rcpts]
         denied = sum(1 for r in localized if r.decision in ("deny", "suppress_k_anonymity"))
@@ -1472,7 +1479,7 @@ def create_app(
     ) -> StreamingResponse:
         await asyncio.to_thread(store.get_workspace, ws_id)
         eff_bu, eff_role = await asyncio.to_thread(_resolve_actor, ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="stream_events")
-        filter_bu: BuId | None = eff_bu if actor_bu is not None else None
+        filter_bu: BuId = eff_bu
 
         async def _generator() -> AsyncIterator[str]:
             replayed = await asyncio.to_thread(store.list_run_events, ws_id, after_seq=after_seq, limit=200, actor_bu=filter_bu, actor_role=eff_role)

@@ -312,11 +312,11 @@ class V2ApiEndToEndTests(unittest.TestCase):
                     self.assertEqual(p_body["http_status"], 403)
                     self.assertEqual(p_body["leaked_rows"], 0)
 
-                audits = client.get(f"/api/workspaces/{ws_id}/audit-receipts").json()
+                audits = client.get(f"/api/workspaces/{ws_id}/audit-receipts?actor_bu=federation_mediator&actor_role=super_admin").json()
                 self.assertGreaterEqual(audits["denied_count"], 5)
 
                 # 9. SSE stream replay (?once=true) contains lifecycle & redteam events
-                sse_res = client.get(f"/api/workspaces/{ws_id}/events?once=true")
+                sse_res = client.get(f"/api/workspaces/{ws_id}/events?once=true&actor_bu=federation_mediator&actor_role=super_admin")
                 self.assertEqual(sse_res.status_code, 200)
                 self.assertIn("text/event-stream", sse_res.headers["content-type"])
                 sse_text = sse_res.text
@@ -746,6 +746,19 @@ class V2ApiEndToEndTests(unittest.TestCase):
                     self.assertEqual(syn_drift.status_code, 409)
                     self.assertEqual(syn_drift.json()["code"], "bound_contract_synthetic_override_forbidden")
 
+                    # Tampered threshold_pct (0.01 != 35.0) against live 2026-10 Silver data on BOUND_CONTRACT MUST return 409!
+                    tamper_drift = client2.post(
+                        f"/api/workspaces/{ws_id}/decisions/drift-check",
+                        json={
+                            "observed_month": "2026-10",
+                            "threshold_pct": 0.01,
+                            "freeze_budget_wan": 60.0,
+                            "channel_id": "CH1",
+                        },
+                    )
+                    self.assertEqual(tamper_drift.status_code, 409, msg=tamper_drift.text)
+                    self.assertEqual(tamper_drift.json()["code"], "bound_contract_threshold_tamper_forbidden")
+
                     # 7. Real 2026-11 Silver DB Drift Check (49.5% breach) reopens BOUND_CONTRACT -> REOPENED_DRIFT
                     #    WITHOUT emitting kb_ui_focus SSE and WITH clean Chinese summary_zh!
                     sse_before_drift = client2.get(f"/api/workspaces/{ws_id}/events?once=true").text
@@ -767,8 +780,17 @@ class V2ApiEndToEndTests(unittest.TestCase):
                     self.assertFalse(drift_body["adjudication"]["ecom_signed"])
                     self.assertAlmostEqual(drift_body["adjudication"]["frozen_budget_wan"], 60.0, delta=0.01)
                     self.assertTrue(drift_body["summary_zh"])
+                    self.assertIn("49.50%", drift_body["summary_zh"])
+                    self.assertIn("35.00%", drift_body["summary_zh"])
                     self.assertNotIn("DRIFT_BREACH_HIGH", drift_body["summary_zh"])
                     self.assertNotIn("return_rate_pct", drift_body["summary_zh"])
+                    # Verify /audit-receipts localizes ds_drift_guard:* resource label cleanly!
+                    drift_rcpts = client2.get(f"/api/workspaces/{ws_id}/audit-receipts").json()["receipts"]
+                    dg_rcpt = next((r for r in drift_rcpts if r["target_resource"].startswith("ds_drift_guard:")), None)
+                    self.assertIsNotNone(dg_rcpt)
+                    assert dg_rcpt is not None
+                    self.assertIn("漂移守卫", dg_rcpt["resource_label_zh"])
+                    self.assertNotIn("ds_drift_guard:", dg_rcpt["resource_label_zh"])
                     sse_after_drift = client2.get(f"/api/workspaces/{ws_id}/events?once=true").text
                     new_sse_chunk = sse_after_drift[len(sse_before_drift) :]
                     self.assertIn("event: decision_updated", new_sse_chunk)

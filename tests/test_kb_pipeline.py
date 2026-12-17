@@ -239,7 +239,7 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                 self.assertNotIn(secret_pw.encode("utf-8"), db_bytes)
 
                 # Confirm SSE stream includes kb_source_uploaded and kb_connection_added
-                sse = client.get(f"/api/workspaces/{ws_id}/events?once=true")
+                sse = client.get(f"/api/workspaces/{ws_id}/events?once=true&actor_bu=federation_mediator&actor_role=super_admin")
                 self.assertEqual(sse.status_code, 200)
                 self.assertIn("event: kb_source_uploaded", sse.text)
                 self.assertIn("event: kb_connection_added", sse.text)
@@ -606,7 +606,7 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                 self.assertIn("kbe_baseline_rev_recognition", entry_ids)
 
                 # Verify SSE emitted all KB lifecycle events
-                sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true").text
+                sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true&actor_bu=federation_mediator&actor_role=super_admin").text
                 for ev in (
                     "kb_schema_updated",
                     "kb_review_pushed",
@@ -942,7 +942,7 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                 self.assertEqual(sa_upl.json()["rows"][0]["user_address"], "[绝密列 · 超管脱敏展示]")
 
                 # Confirm immutable PolicyAuditReceipt recorded decision="redact" + reason_code="super_admin_demo_preview_allowed"
-                audits = client.get(f"/api/workspaces/{ws_id}/audit-receipts").json()["receipts"]
+                audits = client.get(f"/api/workspaces/{ws_id}/audit-receipts?actor_bu=federation_mediator&actor_role=super_admin").json()["receipts"]
                 sa_receipts = [
                     r for r in audits if r["reason_code"] == "super_admin_demo_preview_allowed"
                 ]
@@ -1072,7 +1072,7 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                     )
                     self.assertEqual(r_bc.status_code, 200, msg=r_bc.text)
 
-                sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true").text
+                sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true&actor_bu=federation_mediator&actor_role=super_admin").text
                 self.assertIn("event: kb_business_confirmed", sse_text)
 
                 # Final-approve MUST reject super_admin (never maps super_admin -> kb_admin)
@@ -1415,7 +1415,7 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                 )
 
                 # Verify SSE emitted kb_tables_updated and all 4 kb_ui_focus payloads
-                sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true").text
+                sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true&actor_bu=federation_mediator&actor_role=super_admin").text
                 self.assertIn("event: kb_tables_updated", sse_text)
                 self.assertIn("event: kb_ui_focus", sse_text)
 
@@ -1581,6 +1581,31 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                 self.assertAlmostEqual(sum(r["cm2_margin_wan"] for r in oct_post), 95.0, delta=0.05)
             finally:
                 store.close()
+
+    def test_09_multi_workspace_cleansing_plan_id_no_pk_collision(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cantir_multi_ws_plan_") as td:
+            app = create_app(data_dir=Path(td))
+            with TestClient(app) as client:
+                ws1 = client.post("/api/workspaces", json={"name": "WS One"}).json()["workspace_id"]
+                ws2 = client.post("/api/workspaces", json={"name": "WS Two"}).json()["workspace_id"]
+                self.assertEqual(client.post(f"/api/workspaces/{ws1}/seed", json={"seed": 42}).status_code, 200)
+                self.assertEqual(client.post(f"/api/workspaces/{ws2}/seed", json={"seed": 42}).status_code, 200)
+
+                seen_plan_ids: set[str] = set()
+                for ws_id in (ws1, ws2):
+                    for bu_id in ("ecom_bu", "fin_bu"):
+                        prop = client.post(f"/api/workspaces/{ws_id}/cleansing/propose", json={"bu_id": bu_id})
+                        self.assertEqual(prop.status_code, 200, msg=f"{ws_id}/{bu_id}: {prop.text}")
+                        plan = prop.json()
+                        self.assertIn(ws_id[-8:], plan["plan_id"])
+                        self.assertNotIn(plan["plan_id"], seen_plan_ids)
+                        seen_plan_ids.add(plan["plan_id"])
+                        comp = client.post(
+                            f"/api/workspaces/{ws_id}/cleansing/{plan['plan_id']}/compile",
+                            json={"bu_id": bu_id, "plan_sha256": plan["plan_sha256"], "approved_by": f"{bu_id}_owner"},
+                        )
+                        self.assertEqual(comp.status_code, 200, msg=comp.text)
+                self.assertEqual(len(seen_plan_ids), 4)
 
 
 if __name__ == "__main__":

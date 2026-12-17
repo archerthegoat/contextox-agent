@@ -40,6 +40,7 @@ def _make_drift_eval(
     breached: bool = True,
     observation_source: str = "duckdb_silver_live",
     view_hash: str = "vh_drift_nov_01",
+    threshold_pct: float = 35.0,
 ) -> DriftGuardEvaluation:
     obs = 49.5 if breached else 22.0
     return DriftGuardEvaluation(
@@ -50,11 +51,11 @@ def _make_drift_eval(
         channel_id="CH1",
         baseline_month="2026-10",
         observed_month="2026-11",
-        threshold_pct=36.0,
+        threshold_pct=threshold_pct,
         baseline_value=24.0,
         observed_value=obs,
         delta_pct_pts=round(obs - 24.0, 2),
-        threshold_margin=round(obs - 36.0, 2),
+        threshold_margin=round(obs - threshold_pct, 2),
         observation_source=observation_source,  # type: ignore[arg-type]
         freeze_budget_wan=(60.0 if breached else 0.0),
         reopen_adjudication=breached,
@@ -780,6 +781,13 @@ class PolicyAndPepTests(unittest.TestCase):
                 self.ws_id, _make_drift_eval(breached=True, observation_source="explicit_override")
             )
         self.assertEqual(cm_ov.exception.code, "bound_contract_synthetic_override_forbidden")
+
+        # Tampered threshold_pct (e.g., 0.01 != 35.0) on BOUND_CONTRACT MUST fail closed 409!
+        with self.assertRaises(StoreConflictError) as cm_thr:
+            dstore.record_drift_evaluation(
+                self.ws_id, _make_drift_eval(breached=True, observation_source="duckdb_silver_live", threshold_pct=0.01)
+            )
+        self.assertEqual(cm_thr.exception.code, "bound_contract_threshold_tamper_forbidden")
 
         # Genuine duckdb_silver_live drift breach reopens BOUND_CONTRACT -> REOPENED_DRIFT!
         reopened_adj, reopened_ids = dstore.record_drift_evaluation(

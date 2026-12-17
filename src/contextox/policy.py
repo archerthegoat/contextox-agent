@@ -539,8 +539,12 @@ class DecisionStateStore:
             self._migrate_legacy_json_if_needed(store, ws_id)
             with store._tx(immediate=True) as con:
                 rev, adjs, _, sim = self._read_state_ro(store, ws_id, con)
-                if any(a.status == "BOUND_CONTRACT" for a in adjs) and evaluation.observation_source == "explicit_override" and not allow_synthetic_override_on_bound:
-                    raise StoreConflictError("bound_contract_synthetic_override_forbidden", "已生效的双边契约 (BOUND_CONTRACT) 禁止使用人工覆盖值单侧熔断重开。")
+                if any(a.status == "BOUND_CONTRACT" for a in adjs):
+                    if evaluation.observation_source == "explicit_override" and not allow_synthetic_override_on_bound:
+                        raise StoreConflictError("bound_contract_synthetic_override_forbidden", "已生效的双边契约 (BOUND_CONTRACT) 禁止使用人工覆盖值单侧熔断重开。")
+                    auth_thr = float(get_default_scenario_pack().default_decision.drift_threshold_pct)
+                    if abs(float(evaluation.threshold_pct) - auth_thr) > 1e-6:
+                        raise StoreConflictError("bound_contract_threshold_tamper_forbidden", f"已生效的双边契约 (BOUND_CONTRACT) 禁止单侧篡改漂移熔断阈值（契约约定 {auth_thr:.2f}%，收到 {evaluation.threshold_pct:.2f}%）。")
                 reopened, primary, updated = [], None, []
                 for adj in adjs:
                     if evaluation.breached:

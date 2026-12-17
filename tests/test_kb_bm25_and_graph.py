@@ -328,6 +328,18 @@ class EnterpriseKbV2Bm25AndGraphTests(unittest.TestCase):
                 ).json()
                 self.assertNotIn(priv_id, [a["asset_id"] for a in ecom_cat["glossary_assets"]])
 
+                # Trigger a fin_bu read on the private asset, then verify omitted actor_bu on /audit-receipts & /events NEVER leaks private titles!
+                self.assertEqual(
+                    client.get(f"/api/workspaces/{ws_id}/kb/assets/{priv_id}?actor_bu=fin_bu&actor_role=bu_analyst").status_code,
+                    200,
+                )
+                default_audits_txt = client.get(f"/api/workspaces/{ws_id}/audit-receipts").text
+                default_events_txt = client.get(f"/api/workspaces/{ws_id}/events?once=true").text
+                self.assertNotIn("财务部绝密底价", default_audits_txt)
+                self.assertNotIn("财务部绝密底价", default_events_txt)
+                self.assertNotIn("XSECRET999", default_audits_txt)
+                self.assertNotIn("XSECRET999", default_events_txt)
+
                 # Verify audit receipts logged BM25 searches
                 receipts = client.get(f"/api/workspaces/{ws_id}/audit-receipts").json()["receipts"]
                 self.assertTrue(any(r["reason_code"] == "kb_bm25_search_allowed" for r in receipts))
@@ -520,7 +532,7 @@ class EnterpriseKbV2Bm25AndGraphTests(unittest.TestCase):
 
                 # 2. Issuing an active org elevation grant unlocks ecom_sku_supplier_cost dynamically!
                 gr = client.post(
-                    f"/api/workspaces/{ws_id}/org/grants",
+                    f"/api/workspaces/{ws_id}/org/grants?actor_bu=ecom_bu&actor_role=org_admin",
                     json={
                         "target_table": "ecom_sku_supplier_cost",
                         "grantee_bu": "fin_bu",
@@ -737,7 +749,7 @@ class EnterpriseKbV2Bm25AndGraphTests(unittest.TestCase):
                 self.assertTrue(g_nodes["table:ods_ch_order_events_raw"]["locked"])
 
                 # 5. Verify SSE kb_ui_focus payloads include exact tabs, highlights, AND ISO UTC `emitted_at`!
-                sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true").text
+                sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true&actor_bu=federation_mediator&actor_role=super_admin").text
                 focus_by_tool: dict[str, dict] = {}
                 for block in sse_text.split("\n\n"):
                     if "event: kb_ui_focus" in block:

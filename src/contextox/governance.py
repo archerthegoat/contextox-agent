@@ -558,8 +558,8 @@ class GovernanceMixin(GovernanceDb):
             if row is None:
                 raise StoreNotFoundError("grant_not_found", f"Grant {grant_id!r} not found.")
             grant = self._row_to_access_grant(row)
-            if (actor_bu is not None or actor_role is not None) and ((actor_role or "").strip().lower() != "org_admin" or actor_bu != grant.owner_bu):
-                raise StorePermissionError("revoke_forbidden", f"仅资源归属部门 {grant.owner_bu} 的 org_admin 可撤销授权。")
+            if actor_bu is None or actor_role is None or actor_role.strip().lower() != "org_admin" or actor_bu != grant.owner_bu:
+                raise StorePermissionError("revoke_forbidden", f"仅资源归属部门 {grant.owner_bu} 的 org_admin 可撤销授权（须显式提供 actor_bu 与 actor_role）。")
             if grant.status != "REVOKED":
                 con.execute("UPDATE access_grants SET status = 'REVOKED', revoked_at = ? WHERE workspace_id = ? AND grant_id = ?", (now, ws_id, grant_id))
                 self._bump_workspace_revision_in_tx(con, ws_id, now)
@@ -598,9 +598,10 @@ class GovernanceMixin(GovernanceDb):
         now_dt = now_utc or datetime.now(timezone.utc)
         now_iso = now_dt.isoformat().replace("+00:00", "Z")
         owner = owner_bu or self._resolve_resource_owner_and_tier(ws_id, target_table)[0] or "ecom_bu"
-        app_bu, app_role = approver_bu or owner, (approver_role or "org_admin").strip().lower()
-        if app_role != "org_admin" or app_bu != owner or app_bu == grantee_bu:
-            raise StorePermissionError("approver_bu_mismatch", f"仅资源归属部门 {owner} 的 org_admin 可签发跨部门授权。")
+        app_role = (approver_role or "").strip().lower()
+        if approver_bu is None or not app_role or app_role != "org_admin" or approver_bu != owner or approver_bu == grantee_bu:
+            raise StorePermissionError("approver_bu_mismatch", f"仅资源归属部门 {owner} 的 org_admin 可签发跨部门授权（须显式提供 actor_bu 与 actor_role）。")
+        app_bu = approver_bu
         hours = max(1, min(int(duration_hours), 720))
         exp = (now_dt + timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
         with self._tx(immediate=True) as con:
@@ -749,7 +750,7 @@ class GovernanceMixin(GovernanceDb):
             if ex is not None:
                 return self._row_to_plan(ex)
             nv = int((con.execute("SELECT COALESCE(MAX(version), 0) FROM cleansing_plans WHERE workspace_id = ? AND bu_id = ?", (ws_id, spec.bu_id)).fetchone() or [0])[0]) + 1
-            pid = f"plan_{spec.bu_id}_v{nv}_{spec.sha256[:10]}"
+            pid = f"plan_{ws_id[-8:]}_{spec.bu_id}_v{nv}_{spec.sha256[:10]}"
             con.execute("INSERT INTO cleansing_plans (plan_id, workspace_id, bu_id, plan_version, version, status, plan_sha256, source_manifest_sha256, spec_json, created_at) VALUES (?, ?, ?, ?, ?, 'proposed', ?, ?, ?, ?)", (pid, ws_id, spec.bu_id, spec.plan_version, nv, spec.sha256, spec.source_manifest_sha256, spec.model_dump_json(), now))
             self._bump_workspace_revision_in_tx(con, ws_id, now)
             return self._row_to_plan(con.execute("SELECT * FROM cleansing_plans WHERE plan_id = ?", (pid,)).fetchone())

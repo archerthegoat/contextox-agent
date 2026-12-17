@@ -303,6 +303,12 @@ class DaDsSandboxTests(unittest.TestCase):
         self.assertAlmostEqual(breach.baseline_value, 35.38, delta=0.02)
         self.assertAlmostEqual(breach.observed_value, 49.50, delta=0.01)
         self.assertAlmostEqual(breach.freeze_budget_wan, 60.00, delta=0.01)
+        self.assertIn("49.50%", breach.recommended_action)
+        self.assertIn("35.38%", breach.recommended_action)
+        self.assertIn("+14.12%", breach.recommended_action)
+        self.assertIn("35.00%", breach.recommended_action)
+        self.assertNotIn("DRIFT_BREACH_HIGH", breach.recommended_action)
+        self.assertNotIn("高危漂移熔断（高危漂移熔断）", breach.recommended_action)
 
         ok_ch4 = ds_register_drift_guard(self.table_db_path, channel_id="CH4")
         self.assertEqual(ok_ch4.status, "OK")

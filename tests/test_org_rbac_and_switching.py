@@ -304,7 +304,7 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
                 self.assertEqual(fin_dept["process_pid"], warm_body["pid"])
 
                 # SSE emitted org_updated
-                sse = client.get(f"/api/workspaces/{ws_id}/events?once=true").text
+                sse = client.get(f"/api/workspaces/{ws_id}/events?once=true&actor_bu=federation_mediator&actor_role=super_admin").text
                 self.assertIn("event: org_updated", sse)
 
     def test_03_elevation_grant_hard_pep_invariants_and_masked_preview_lifecycle(self) -> None:
@@ -314,9 +314,16 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
                 ws_id = client.post("/api/workspaces", json={"name": "Org PEP Grant Test"}).json()["workspace_id"]
                 client.post(f"/api/workspaces/{ws_id}/seed", json={"seed": 42})
 
+                # 0. Omitting actor_bu / actor_role on POST /org/grants MUST fail closed (403)!
+                omitted_grant = client.post(
+                    f"/api/workspaces/{ws_id}/org/grants",
+                    json={"target_table": "ecom_sku_supplier_cost", "grantee_bu": "fin_bu", "granted_by": "陈明"},
+                )
+                self.assertEqual(omitted_grant.status_code, 403, msg=omitted_grant.text)
+
                 # 1. Unknown table -> 404
                 not_found = client.post(
-                    f"/api/workspaces/{ws_id}/org/grants",
+                    f"/api/workspaces/{ws_id}/org/grants?actor_bu=ecom_bu&actor_role=org_admin",
                     json={
                         "target_table": "nonexistent_table",
                         "grantee_bu": "fin_bu",
@@ -326,13 +333,13 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
                 self.assertEqual(not_found.status_code, 404)
 
                 # 2. PRIVATE_NEVER_CROSS MUST FAIL CLOSED 403 + write immutable PolicyAuditReceipt!
-                for private_tbl, grantee in (
-                    ("ods_ch_order_events_raw", "fin_bu"),
-                    ("fin_company_pnl", "ecom_bu"),
-                    ("fin_fixed_cost_payroll", "federation_mediator"),
+                for private_tbl, owner_bu, grantee in (
+                    ("ods_ch_order_events_raw", "ecom_bu", "fin_bu"),
+                    ("fin_company_pnl", "fin_bu", "ecom_bu"),
+                    ("fin_fixed_cost_payroll", "fin_bu", "federation_mediator"),
                 ):
                     deny_resp = client.post(
-                        f"/api/workspaces/{ws_id}/org/grants",
+                        f"/api/workspaces/{ws_id}/org/grants?actor_bu={owner_bu}&actor_role=org_admin",
                         json={
                             "target_table": private_tbl,
                             "grantee_bu": grantee,
@@ -345,7 +352,7 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
                     self.assertEqual(body["code"], "private_never_cross_cannot_elevate")
                     self.assertTrue(body["detail"]["audit_receipt_id"].startswith("aud_"))
 
-                receipts = client.get(f"/api/workspaces/{ws_id}/audit-receipts").json()["receipts"]
+                receipts = client.get(f"/api/workspaces/{ws_id}/audit-receipts?actor_bu=federation_mediator&actor_role=super_admin").json()["receipts"]
                 deny_codes = [
                     r for r in receipts if r["reason_code"] == "private_never_cross_cannot_elevate"
                 ]
@@ -353,12 +360,12 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
                 self.assertTrue(all(r["decision"] == "deny" for r in deny_codes))
 
                 # 3. BOUNDARY_AGGREGATE & SHARED_CONTRACT -> 400 (no elevation needed)
-                for open_tbl, grantee in (
-                    ("fin_recognized_rev_gl", "ecom_bu"),
-                    ("dim_channel_campaign_map_dirty", "fin_bu"),
+                for open_tbl, owner_bu, grantee in (
+                    ("fin_recognized_rev_gl", "fin_bu", "ecom_bu"),
+                    ("dim_channel_campaign_map_dirty", "ecom_bu", "fin_bu"),
                 ):
                     bad_req = client.post(
-                        f"/api/workspaces/{ws_id}/org/grants",
+                        f"/api/workspaces/{ws_id}/org/grants?actor_bu={owner_bu}&actor_role=org_admin",
                         json={
                             "target_table": open_tbl,
                             "grantee_bu": grantee,
@@ -378,7 +385,7 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
 
                 # 5. Issue active elevation grant on `ecom_sku_supplier_cost` for `fin_bu`
                 grant_resp = client.post(
-                    f"/api/workspaces/{ws_id}/org/grants",
+                    f"/api/workspaces/{ws_id}/org/grants?actor_bu=ecom_bu&actor_role=org_admin",
                     json={
                         "target_table": "ecom_sku_supplier_cost",
                         "grantee_bu": "fin_bu",
@@ -430,14 +437,20 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
                 self.assertEqual(med_still_denied.status_code, 403)
 
                 # Verify audit receipt for masked elevated preview
-                receipts_after = client.get(f"/api/workspaces/{ws_id}/audit-receipts").json()["receipts"]
+                receipts_after = client.get(f"/api/workspaces/{ws_id}/audit-receipts?actor_bu=federation_mediator&actor_role=super_admin").json()["receipts"]
                 elev_receipt = next(r for r in receipts_after if r["receipt_id"] == prev["receipt_id"])
                 self.assertEqual(elev_receipt["decision"], "redact")
                 self.assertEqual(elev_receipt["reason_code"], "elevation_grant_masked_allowed")
                 self.assertTrue(any(r["reason_code"] == "elevation_grant_issued" for r in receipts_after))
 
+                # Omitting actor_bu / actor_role on DELETE /org/grants/{id} MUST fail closed (403)!
+                self.assertEqual(
+                    client.delete(f"/api/workspaces/{ws_id}/org/grants/{grant_id}").status_code,
+                    403,
+                )
+
                 # 7. Revoke grant -> immediately returns to 403!
-                rev_resp = client.delete(f"/api/workspaces/{ws_id}/org/grants/{grant_id}")
+                rev_resp = client.delete(f"/api/workspaces/{ws_id}/org/grants/{grant_id}?actor_bu=ecom_bu&actor_role=org_admin")
                 self.assertEqual(rev_resp.status_code, 200, msg=rev_resp.text)
                 self.assertEqual(rev_resp.json(), {"grant_id": grant_id, "status": "revoked"})
 
@@ -448,7 +461,7 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
                 self.assertEqual(post_revoke_denied.status_code, 403, msg=post_revoke_denied.text)
                 self.assertEqual(post_revoke_denied.json()["code"], "elevation_grant_required")
 
-                receipts_final = client.get(f"/api/workspaces/{ws_id}/audit-receipts").json()["receipts"]
+                receipts_final = client.get(f"/api/workspaces/{ws_id}/audit-receipts?actor_bu=federation_mediator&actor_role=super_admin").json()["receipts"]
                 self.assertTrue(any(r["reason_code"] == "elevation_grant_revoked" for r in receipts_final))
 
                 ov_revoked = client.get(f"/api/workspaces/{ws_id}/org/overview").json()
@@ -459,7 +472,7 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
 
                 # Revoking unknown grant -> 404
                 self.assertEqual(
-                    client.delete(f"/api/workspaces/{ws_id}/org/grants/grt_unknown").status_code,
+                    client.delete(f"/api/workspaces/{ws_id}/org/grants/grt_unknown?actor_bu=ecom_bu&actor_role=org_admin").status_code,
                     404,
                 )
 

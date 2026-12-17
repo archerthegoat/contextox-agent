@@ -309,13 +309,13 @@ class DshLockdownAndMcpGatewayTests(unittest.TestCase):
                 comp_body = json.loads(r_comp.json()["result"]["content"][0]["text"])
                 self.assertTrue(comp_body["ok"])
 
-                sse_res = client.get(f"/api/workspaces/{ws_id}/events?once=true")
+                sse_res = client.get(f"/api/workspaces/{ws_id}/events?once=true&actor_bu=federation_mediator&actor_role=super_admin")
                 self.assertEqual(sse_res.status_code, 200)
                 self.assertIn("event: silver_views_compiled", sse_res.text)
                 self.assertNotIn("event: silver_compiled\n", sse_res.text)
 
                 # Verify workspace-scoped denies landed in ws_id AND bad-token denies landed in isolated `_auth_system`!
-                receipts_resp = client.get(f"/api/workspaces/{ws_id}/audit-receipts")
+                receipts_resp = client.get(f"/api/workspaces/{ws_id}/audit-receipts?actor_bu=federation_mediator&actor_role=super_admin")
                 self.assertEqual(receipts_resp.status_code, 200)
                 self.assertGreaterEqual(receipts_resp.json()["denied_count"], 3)
                 auth_sys_rcpts = app.state.store.list_policy_audit_receipts("auth_system", limit=20)
@@ -740,7 +740,7 @@ class DshLockdownAndMcpGatewayTests(unittest.TestCase):
                 self.assertIsNotNone(ctrs_bound["contracts"][0]["fin_receipt_id"])
                 self.assertIsNotNone(ctrs_bound["contracts"][0]["ecom_receipt_id"])
 
-                sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true").text
+                sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true&actor_bu=federation_mediator&actor_role=super_admin").text
                 focus_by_tool: dict[str, dict] = {}
                 for block in sse_text.split("\n\n"):
                     if "event: kb_ui_focus" in block:

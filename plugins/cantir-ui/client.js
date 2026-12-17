@@ -166,7 +166,7 @@ window.__ModuleLoader__.load({
       const s = String(res || "").trim();
       if (!s) return "—";
       if (uiDicts.tables[s]) return uiDicts.tables[s];
-      return s.startsWith("decisions_overview") ? "跨部门决策总览" : s.startsWith("ds_budget_sim") ? "预算削减约束仿真" : s.startsWith("drift_guard") ? "退货率漂移守卫" : s.startsWith("kb_search") ? "企业知识库全文检索" : s.startsWith("kb_graph") ? "企业知识关联图谱" : s;
+      return s.startsWith("decisions_overview") ? "跨部门决策总览" : s.startsWith("ds_budget_sim") ? "预算削减约束仿真" : (s.startsWith("ds_drift_guard") || s.startsWith("drift_guard")) ? "退货率漂移守卫" : s.startsWith("kb_search") ? "企业知识库全文检索" : s.startsWith("kb_graph") ? "企业知识关联图谱" : s;
     };
     const SANITIZE_RULES = [
       [/DRIFT_BREACH_HIGH/g, "高危漂移熔断"], [/return_rate_pct/g, "退货率"], [/SQLite FTS5 BM25|sqlite_fts5_bm25/gi, "企业知识库全文检索"],
@@ -284,6 +284,18 @@ window.__ModuleLoader__.load({
       };
     }
 
+    function useStoreSelector(store, selectFn, eqFn) {
+      const selRef = useRef(selectFn); selRef.current = selectFn;
+      const eqRef = useRef(eqFn || Object.is); eqRef.current = eqFn || Object.is;
+      const [val, setVal] = useState(() => selRef.current(store.getSnapshot()));
+      useEffect(() => {
+        const sync = () => { const nx = selRef.current(store.getSnapshot()); setVal((prev) => (eqRef.current(prev, nx) ? prev : nx)); };
+        sync();
+        return store.subscribe(sync);
+      }, [store]);
+      return val;
+    }
+
     // =========================================================================
     // 2. Unified Store (`fetchResource` + `runMutation` + SSE `after_seq`, <= 750 LOC)
     // =========================================================================
@@ -337,7 +349,7 @@ window.__ModuleLoader__.load({
         auditReceipts: [], auditTotalCount: 0, auditDeniedCount: 0, auditFilter: "all", redteamResults: {},
         aiAutoSync: safeSession.get("cantir_ai_auto_sync") !== "false",
         aiHighlightTable: null, aiHighlightEntryId: null, aiHighlightAssetId: null, aiHighlightNodeId: null, aiFocusBanner: null,
-        identityMenuOpen: false, lightboxAsset: null, switchingBu: null, buNavigationLocked: false, banner: null, busyAction: null,
+        identityMenuOpen: false, lightboxAsset: null, switchingBu: null, buNavigationLocked: false, banner: null, busyAction: null, sessionsEpoch: 0,
       };
 
       const getSnapshot = () => state;
@@ -458,8 +470,10 @@ window.__ModuleLoader__.load({
           const rb = document.querySelector("[data-rightbar-col]"); const center = rb && rb.previousElementSibling; const sb = center && center.previousElementSibling;
           if (center && typeof center.setAttribute === "function") center.setAttribute("data-cantir-center-col", "true");
           const sbW = sb && typeof sb.getBoundingClientRect === "function" && Number.isFinite(sb.getBoundingClientRect().width) ? Math.round(sb.getBoundingClientRect().width) : 280;
-          const maxChat = Math.max(360, vw - sbW - 420); const defW = Math.max(380, Math.min(Math.round(vw * 0.54), Math.max(360, vw - 440), maxChat));
-          const targetW = state.sidecarWidth != null ? Math.max(380, Math.min(Math.max(defW, Math.min(Math.round(vw - 440), maxChat)), state.sidecarWidth)) : defW;
+          const maxAvail = Math.max(380, vw - sbW - 460);
+          const defW = vw <= 1520 ? Math.min(540, maxAvail) : Math.max(380, Math.min(Math.round(vw * 0.50), maxAvail));
+          const maxW = Math.max(defW, Math.min(Math.round(vw * 0.62), maxAvail));
+          const targetW = state.sidecarWidth != null ? Math.max(380, Math.min(maxW, state.sidecarWidth)) : defW;
           if (document.documentElement && document.documentElement.style) { document.documentElement.style.setProperty("--cantir-sidebar-w", `${sbW}px`); document.documentElement.style.setProperty("--cantir-sidecar-w", `${targetW}px`); }
         } catch (_e) {}
       };
@@ -469,7 +483,9 @@ window.__ModuleLoader__.load({
         const patch = { sidecarPanel: panelId, sidecarFullscreen: nextFull, identityMenuOpen: false };
         for (const k of ["kbLifecycle", "kbViewTab", "orgTab", "decisionFocusSection"]) { if (opts && opts[k] !== undefined) patch[k] = opts[k]; }
         setState(patch);
-        if (!wasOpen && !nextFull && typeof window !== "undefined" && (window.innerWidth || 1440) <= 1520) { try { if (services.layout && typeof services.layout.setSidebarCollapsed === "function") services.layout.setSidebarCollapsed(true); } catch (_e) {} }
+        if (!wasOpen && !nextFull && typeof window !== "undefined" && (window.innerWidth || 1440) <= 1520) {
+          setTimeout(() => { if (!disposed && state.sidecarPanel && !state.sidecarFullscreen) { try { if (services.layout && typeof services.layout.setSidebarCollapsed === "function") services.layout.setSidebarCollapsed(true); } catch (_e) {} setTimeout(() => { if (!disposed) syncSidecarDom(true); }, 60); } }, 0);
+        }
         if (panelId === PANEL_IDS.KB) {
           refreshKbCatalog();
           const lc = patch.kbLifecycle || state.kbLifecycle; const tab = patch.kbViewTab || state.kbViewTab;
@@ -584,7 +600,8 @@ window.__ModuleLoader__.load({
       const refreshAuditReceipts = () => auditRefresher.runNow();
       const decisionsRefresher = createCoalescedRefresher(async (force) => {
         if (!state.workspaceId) return null;
-        const res = await fetchResource("decisions_overview", wsPath("/decisions/overview"), { force, loadingKey: "decisionsLoading", errorKey: "decisionsError", errorFallback: "加载跨部门决策视图失败" });
+        const res = await fetchResource("decisions_overview", wsPath("/decisions/overview"), { force, abortPrev: true, loadingKey: "decisionsLoading", errorKey: "decisionsError", errorFallback: "加载跨部门决策视图失败" });
+        if (res.aborted) return state.decisionsOverview;
         if (!res.ok || !res.data) return res.unchanged ? state.decisionsOverview : null;
         if (res.unchanged && state.decisionsOverview === res.data) return state.decisionsOverview;
         const ov = res.data; const adj = (ov.adjudications && ov.adjudications[0]) || ov.adjudication || null;
@@ -651,7 +668,7 @@ window.__ModuleLoader__.load({
         setState({
           activePersonaId: target.persona_id, superAdminMode: target.actor_role === "super_admin", identityMenuOpen: false,
           kbLibraryScope: nextScope, kbGraph: null, kbGraphError: null, graphExpandedNodeId: null, graphSelectedNodeId: null,
-          kbViewData: null, kbViewError: null, decisionsOverview: null, decisionsError: null, fetchedAssetsById: {}, assetErrorsById: {},
+          kbViewData: null, kbViewError: null, decisionsOverview: null, decisionsLoading: state.sidecarPanel === PANEL_IDS.DECISION, decisionsError: null, fetchedAssetsById: {}, assetErrorsById: {},
           compareRaw: null, compareSilver: null, kbSearchResults: null, switchingBu: navNeeded ? targetBu.slug : null,
           previewData: isInInbox ? state.previewData : null, previewTable: isInInbox ? state.previewTable : defaultPreviewTableForBu(target.actor_bu), previewDenied: isInInbox ? state.previewDenied : null,
         });
@@ -766,7 +783,12 @@ window.__ModuleLoader__.load({
         },
         successMsg: (r) => (r.data.table_name && r.data.row_count > 0 ? `已导入数据表：${r.data.filename}（${r.data.row_count} 行）` : `已导入文档/多模态文件：${r.data.filename}`),
       });
-      const createDbConnection = (body) => runMutation("connection", "/connections", { body: { ...body, adapter_kind: "duckdb_local", readonly_mode: true }, onSuccess: () => refreshPipeline(false), successMsg: (r) => `已接入只读数据库：${r.data.name}`, errorMsg: "只读库校验失败" });
+      const createDbConnection = (body) => {
+        const b = body || {};
+        const payload = { name: b.name, adapter_kind: "duckdb_local", host: b.host || "127.0.0.1", database: b.database || ":memory:", bu_id: b.bu_id || getEffectiveActor().actorBu, readonly_mode: true };
+        if (typeof b.port === "number" && b.port >= 1) payload.port = b.port;
+        return runMutation("connection", "/connections", { body: payload, onSuccess: () => refreshPipeline(false), successMsg: (r) => `已接入只读数据库：${r.data.name}`, errorMsg: "只读库校验失败" });
+      };
       const runAutoCleansing = async () => {
         if (!state.workspaceId) return;
         const approver = `${getEffectiveActor().persona.display_name}（${getEffectiveActor().persona.title_zh}）`;
@@ -815,8 +837,8 @@ window.__ModuleLoader__.load({
         onError: async (r) => { const rid = (r && r.data && r.data.detail && r.data.detail.audit_receipt_id) || ""; notify("warn", r && r.status === 403 ? `🔒 权限网关拦截（403）：${getErrMsg(r, "绝密不跨境禁止提权")}${rid ? ` · 回执 ${rid}` : ""}` : getErrMsg(r, "授权失败")); await Promise.all([refreshOrgOverview(true), refreshSources(), refreshAuditReceipts()]); },
         successMsg: () => `已签发临时脱敏授权：${tableLabel(tbl)} → ${buLabel(bu)}`,
       });
-      const approveElevationGrant = (gid, hours = 24, reason = "") => runMutation(`approve_grant_${gid}`, `/org/grants/${encodeURIComponent(gid)}/approve`, { body: { approver_name: getActivePersona().display_name || "", duration_hours: hours, ...(reason ? { reason_zh: reason } : {}) }, invalidate: ["/org/", "/sources", "/decisions/overview"], onSuccess: () => Promise.all([refreshOrgOverview(true), refreshSources(), refreshAuditReceipts()]), successMsg: `✅ 已批准 ${hours}h 脱敏授权`, errorMsg: "仅资源归属部门权限管理员 (org_admin) 且非申请方可审批" });
-      const rejectElevationGrant = (gid, reason = "暂不批准跨部门脱敏提权") => runMutation(`reject_grant_${gid}`, `/org/grants/${encodeURIComponent(gid)}/reject`, { body: { approver_name: getActivePersona().display_name || "", reason_zh: reason }, invalidate: ["/org/", "/decisions/overview"], onSuccess: () => Promise.all([refreshOrgOverview(true), refreshAuditReceipts()]), successMsg: "已驳回该提权申请" });
+      const approveElevationGrant = (gid, hours = 24, reason = "") => runMutation(`approve_grant_${gid}`, `/org/grants/${encodeURIComponent(gid)}/approve`, { body: { approver_name: getActivePersona().display_name || "", ttl_hours: hours, ...(reason ? { reason } : {}) }, invalidate: ["/org/", "/sources", "/decisions/overview"], onSuccess: () => Promise.all([refreshOrgOverview(true), refreshSources(), refreshAuditReceipts()]), successMsg: `✅ 已批准 ${hours}h 脱敏授权`, errorMsg: "仅资源归属部门权限管理员 (org_admin) 且非申请方可审批" });
+      const rejectElevationGrant = (gid, reason = "暂不批准跨部门脱敏提权") => runMutation(`reject_grant_${gid}`, `/org/grants/${encodeURIComponent(gid)}/reject`, { body: { approver_name: getActivePersona().display_name || "", reason }, invalidate: ["/org/", "/decisions/overview"], onSuccess: () => Promise.all([refreshOrgOverview(true), refreshAuditReceipts()]), successMsg: "已驳回该提权申请" });
       const revokeElevationGrant = (gid) => runMutation(`revoke_${gid}`, `/org/grants/${encodeURIComponent(gid)}`, { method: "DELETE", invalidate: ["/org/", "/sources"], onSuccess: () => Promise.all([refreshOrgOverview(true), refreshSources(), refreshAuditReceipts()]), successMsg: "已撤销临时脱敏授权，立即恢复 403 隔离" });
       const runRedteamProbe = (kind) => runMutation(`probe_${kind}`, "/redteam/probe", { body: { probe_kind: kind }, onSuccess: async (r) => { setState({ redteamResults: { ...state.redteamResults, [kind]: r.data } }); await refreshAuditReceipts(); } });
       const runAllRedteamProbes = async () => { for (const p of REDTEAM_PROBES) await runRedteamProbe(p.kind); notify("info", "全部 5 项越权隔离演练已完成：0 行泄露，全部记入审计回执"); };
@@ -992,9 +1014,7 @@ window.__ModuleLoader__.load({
         if (typeof window === "undefined") return unsub;
         const sched = () => { if (!domSyncRaf) domSyncRaf = typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => { domSyncRaf = 0; syncSidecarDom(true); }) : (syncSidecarDom(true), 0); };
         window.addEventListener("resize", sched);
-        const ro = (typeof ResizeObserver !== "undefined" && typeof document !== "undefined" && document.body) ? new ResizeObserver(sched) : null;
-        if (ro) ro.observe(document.body);
-        return () => { unsub(); window.removeEventListener("resize", sched); if (ro) ro.disconnect(); if (domSyncRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(domSyncRaf); };
+        return () => { unsub(); window.removeEventListener("resize", sched); if (domSyncRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(domSyncRaf); };
       };
       const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 
@@ -1090,9 +1110,13 @@ window.__ModuleLoader__.load({
           h("path", { d: "M0 8H8V24H44V32H0Z", fill: "currentColor" }), h("path", { d: "M16 0H60V24H52V8H16Z", fill: "currentColor" }), h("rect", { x: 16, y: 15, width: 28, height: 2, fill: "#22D3EE" })));
     };
     const CantirWordmark = () => h("span", { className: "cantir-wordmark", "data-cantir-brand": "name" }, h("span", { className: "cantir-wordmark-main" }, "Cantir"), h("span", { className: "cantir-wordmark-sub" }, "企业知识库工作台"));
-    const CantirHeroMark = ({ size = 34 }) => h(CantirMark, { size: Math.max(32, size) });
+    const CantirHeroMark = ({ size = 34 }) => h("span", { className: "cantir-hero-brand", "data-cantir-brand": "hero-mark" },
+      h(CantirMark, { size: Math.max(32, size) }),
+      h("span", { className: "cantir-hero-brand-text" },
+        h("span", { className: "cantir-hero-brand-title" }, "Cantir"),
+        h("span", { className: "cantir-hero-brand-badge" }, "跨部门协同工作台")));
     const createSidecarNavIcon = (store, pid, renderSvg) => function SidecarNavIcon({ size = 16 }) {
-      const active = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot).sidecarPanel === pid;
+      const active = useStoreSelector(store, (s) => s.sidecarPanel === pid);
       return h("span", { className: "cantir-nav-icon-wrap", "data-cantir-nav-active": active ? "true" : undefined }, renderSvg(Number.isFinite(size) && size > 0 ? size : 16, active));
     };
     const navSvgProps = (s, a) => ({ width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: a ? "var(--cantir-cyan)" : "currentColor", strokeWidth: a ? 2.15 : 1.75, strokeLinecap: "round", strokeLinejoin: "round" });
@@ -1138,8 +1162,11 @@ window.__ModuleLoader__.load({
     // 4. Native Left Sidebar Workspaces, Identity Footer & Chat Chrome
     // =========================================================================
     const createConversationHeader = (store) => function CantirConversationHeader() {
-      const snap = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-      const p = store.getActivePersona();
+      useStoreSelector(store, (s) => {
+        const p = store.getActivePersona();
+        return `${s.enterpriseName}|${s.activeBu.buId}|${p.persona_id}|${p.display_name}|${p.title_zh}|${p.actor_role}|${s.aiAutoSync ? 1 : 0}`;
+      });
+      const snap = store.getSnapshot(); const p = store.getActivePersona();
       return h(CantirSafeBoundary, null,
         h("div", { className: "cantir-conv-header", "data-cantir-header": "true" },
           h("button", { type: "button", className: "cantir-crumb-pill", title: "切换模拟身份（快捷键 ⌘K）", onClick: () => store.setIdentityMenuOpen(true) },
@@ -1152,16 +1179,29 @@ window.__ModuleLoader__.load({
 
     function createSidebarWorkspaces(store) {
       const getSessionsSnapshot = createMemoizedSessionsReader(() => store.services.sessions);
-      const subscribeSessions = (cb) => {
-        const s = store.services.sessions;
-        if (!s || !s.list || typeof s.list.subscribe !== "function") return () => {};
-        let queued = false; let alive = true;
-        const unsub = s.list.subscribe(() => { if (!queued && alive) { queued = true; scheduleMicrotask(() => { queued = false; if (alive) cb(); }); } });
-        return () => { alive = false; if (typeof unsub === "function") unsub(); };
-      };
       return function CantirSidebarWorkspaces({ wide = true }) {
-        const snap = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-        const sessSnap = useSyncExternalStore(subscribeSessions, getSessionsSnapshot, getSessionsSnapshot);
+        const wsKey = useStoreSelector(store, (s) => {
+          const p = store.getActivePersona();
+          const ds = (s.orgOverview && s.orgOverview.departments) || DEFAULT_DEPARTMENTS;
+          return `${s.activeDeptId}|${s.activePersonaId}|${p ? p.actor_role : ""}|${s.buNavigationLocked ? 1 : 0}|${s.switchingBu || ""}|${s.sessionsEpoch || 0}|${ds.map((d) => `${d.dept_id}:${d.name_zh}:${d.dsh_bu_scope}`).join(",")}`;
+        });
+        const [sessSnap, setSessSnap] = useState(() => getSessionsSnapshot());
+        useEffect(() => {
+          const s = store.services.sessions;
+          setSessSnap((prev) => { const nx = getSessionsSnapshot(); return prev === nx ? prev : nx; });
+          if (!s || !s.list || typeof s.list.subscribe !== "function") return undefined;
+          let timer = null; let alive = true;
+          const unsub = s.list.subscribe(() => {
+            if (!alive || timer) return;
+            timer = setTimeout(() => {
+              timer = null; if (!alive) return;
+              const nx = getSessionsSnapshot();
+              setSessSnap((prev) => (prev === nx ? prev : nx));
+            }, 80);
+          });
+          return () => { alive = false; if (timer) clearTimeout(timer); if (typeof unsub === "function") unsub(); };
+        }, [wsKey]);
+        const snap = store.getSnapshot();
         const depts = getPermittedDepartments(store.getActivePersona(), snap.orgOverview && snap.orgOverview.departments);
         const rows = (sessSnap.ids || []).map((id) => sessSnap.byId && sessSnap.byId[id]).filter((r) => r && !r.blank && (r.title || "").trim()).slice(0, 8);
         if (!wide) return h(CantirSafeBoundary, null, h("div", { className: "cantir-ws-rail", "data-cantir-workspaces": "rail" }, depts.map((d) => h("button", { key: d.dept_id, type: "button", className: `cantir-ws-rail-btn${d.dept_id === snap.activeDeptId ? " is-active" : ""}`, title: deptDisplayName(d), onClick: () => store.switchDepartmentWorkspace((BU_BY_ID[d.dsh_bu_scope] || BU_PROFILES[0]).slug, d.dept_id) }, deptIcon(d)))));
@@ -1182,38 +1222,45 @@ window.__ModuleLoader__.load({
     }
 
     const createSidebarFooterIdentity = (store) => function CantirSidebarFooterIdentity({ wide }) {
-      const snap = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-      const p = store.getActivePersona(); const rShort = p.actor_role === "super_admin" ? "超级管理员" : p.title_zh;
+      useStoreSelector(store, (s) => {
+        const p = store.getActivePersona();
+        return `${s.activeBu.buId}|${p.persona_id}|${p.display_name}|${p.title_zh}|${p.actor_role}|${s.switchingBu || ""}`;
+      });
+      const snap = store.getSnapshot(); const p = store.getActivePersona(); const rShort = p.actor_role === "super_admin" ? "超级管理员" : p.title_zh;
       return h(CantirSafeBoundary, null,
         h("button", { type: "button", className: `cantir-footer-id-btn${wide ? " is-wide" : " is-compact"}`, "data-cantir-footer-identity": "true", title: `${p.display_name} · ${rShort}（点击或按 ⌘K 切换模拟身份）`, onClick: () => store.setIdentityMenuOpen(true) },
           h("span", { className: "cantir-footer-avatar", style: { borderColor: snap.activeBu.accent } }, personaEmoji(p)),
           wide ? h("span", { className: "cantir-footer-meta" }, h("span", { className: "cantir-footer-name" }, `${p.display_name} · ${rShort}`), h("span", { className: "cantir-footer-sub" }, snap.switchingBu ? "切换中…" : `${snap.activeBu.labelZh} · 切换身份 ▾`)) : null));
     };
 
-    const createHeroFrame = (store) => function CantirHeroFrame({ hero, children }) {
-      const snap = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-      if (!hero) return h("div", { className: "cantir-hero-pass" }, children);
-      const counts = computeVisibleLibraryCounts(snap.kbCatalog, getPermittedLibraries(store.getActivePersona()), snap.kbEntries.length);
-      return h(CantirSafeBoundary, null,
-        h("div", { className: "cantir-hero-layer", "data-cantir-hero": "true" },
-          h("div", { className: "cantir-hero-backdrop", "aria-hidden": "true" }), children,
-          h("section", { className: "cantir-starters-wrap", "aria-label": "快捷提问与同屏工作台" },
-            h(ErrorBanner, { kind: "error", message: snap.hydrateError, actionLabel: "重试连接", onAction: () => store.hydrate() }),
-            h("div", { className: "cantir-context-sync-bar", "data-cantir-context-sync": "true" },
-              h("div", { className: "cantir-context-sync-info" },
-                h("span", { className: "cantir-sync-dot is-live" }),
-                h("span", { className: "cantir-hero-bu-pill", style: { borderColor: snap.activeBu.accent } }, `${snap.activeBu.icon} ${snap.activeBu.labelZh}`),
-                !snap.bootstrapped ? h("span", { className: "cantir-muted" }, "加载中…") : h("span", null, `已接入 ${counts.all} 项当前可见知识资产`)),
-              h("div", { className: "cantir-context-sync-actions" },
-                h("button", { type: "button", className: "cantir-sync-chip", onClick: () => store.openSidecar(PANEL_IDS.KB, { fullscreen: false, kbLifecycle: "active", kbViewTab: "catalog" }) }, "📚 同屏知识库"),
-                h("button", { type: "button", className: "cantir-sync-chip", onClick: () => store.openSidecar(PANEL_IDS.DECISION, { fullscreen: false }) }, "🧭 跨部门决策"),
-                h("button", { type: "button", className: "cantir-sync-chip", onClick: () => store.openSidecar(PANEL_IDS.KB, { fullscreen: false, kbLifecycle: "active", kbViewTab: "graph" }) }, "🕸 关联图谱"))),
-            h("div", { className: "cantir-starters-grid" }, getStarterPromptsForBu(snap.activeBu.buId).map((item) =>
-              h("div", { key: item.id, className: "cantir-starter-card", role: "button", tabIndex: 0, onClick: () => store.sendPromptToChat(item.prompt, { autoSubmit: true }), onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); store.sendPromptToChat(item.prompt, { autoSubmit: true }); } } },
-                h("div", { className: "cantir-starter-head" }, h("span", { className: "cantir-starter-title" }, item.title), h("span", { className: "cantir-starter-badge" }, item.badge)),
-                h("p", { className: "cantir-starter-text" }, item.prompt),
-                h("div", { className: "cantir-starter-foot" }, h("span", { className: "cantir-starter-cta" }, "点击立即提问 →"), h("button", { type: "button", className: "cantir-starter-fill-btn", onClick: (e) => { e.stopPropagation(); store.sendPromptToChat(item.prompt, { autoSubmit: false }); } }, "填入"))))))));
-    };
+    function createHeroFrame(store) {
+      function CantirHeroInner({ children }) {
+        const snap = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+        const counts = computeVisibleLibraryCounts(snap.kbCatalog, getPermittedLibraries(store.getActivePersona()), snap.kbEntries.length);
+        return h(CantirSafeBoundary, null,
+          h("div", { className: "cantir-hero-layer", "data-cantir-hero": "true" },
+            h("div", { className: "cantir-hero-backdrop", "aria-hidden": "true" }), children,
+            h("section", { className: "cantir-starters-wrap", "aria-label": "快捷提问与同屏工作台" },
+              h(ErrorBanner, { kind: "error", message: snap.hydrateError, actionLabel: "重试连接", onAction: () => store.hydrate() }),
+              h("div", { className: "cantir-context-sync-bar", "data-cantir-context-sync": "true" },
+                h("div", { className: "cantir-context-sync-info" },
+                  h("span", { className: "cantir-sync-dot is-live" }),
+                  h("span", { className: "cantir-hero-bu-pill", style: { borderColor: snap.activeBu.accent } }, `${snap.activeBu.icon} ${snap.activeBu.labelZh}`),
+                  !snap.bootstrapped ? h("span", { className: "cantir-muted" }, "加载中…") : h("span", null, `已接入 ${counts.all} 项当前可见知识资产`)),
+                h("div", { className: "cantir-context-sync-actions" },
+                  h("button", { type: "button", className: "cantir-sync-chip", onClick: () => store.openSidecar(PANEL_IDS.KB, { fullscreen: false, kbLifecycle: "active", kbViewTab: "catalog" }) }, "📚 同屏知识库"),
+                  h("button", { type: "button", className: "cantir-sync-chip", onClick: () => store.openSidecar(PANEL_IDS.DECISION, { fullscreen: false }) }, "🧭 跨部门决策"),
+                  h("button", { type: "button", className: "cantir-sync-chip", onClick: () => store.openSidecar(PANEL_IDS.KB, { fullscreen: false, kbLifecycle: "active", kbViewTab: "graph" }) }, "🕸 关联图谱"))),
+              h("div", { className: "cantir-starters-grid" }, getStarterPromptsForBu(snap.activeBu.buId).map((item) =>
+                h("div", { key: item.id, className: "cantir-starter-card", role: "button", tabIndex: 0, onClick: () => store.sendPromptToChat(item.prompt, { autoSubmit: true }), onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); store.sendPromptToChat(item.prompt, { autoSubmit: true }); } } },
+                  h("div", { className: "cantir-starter-head" }, h("span", { className: "cantir-starter-title" }, item.title), h("span", { className: "cantir-starter-badge" }, item.badge)),
+                  h("p", { className: "cantir-starter-text" }, item.prompt),
+                  h("div", { className: "cantir-starter-foot" }, h("span", { className: "cantir-starter-cta" }, "点击立即提问 →"), h("button", { type: "button", className: "cantir-starter-fill-btn", onClick: (e) => { e.stopPropagation(); store.sendPromptToChat(item.prompt, { autoSubmit: false }); } }, "填入"))))))));
+      }
+      return function CantirHeroFrame({ hero, children }) {
+        return hero ? h(CantirHeroInner, null, children) : children;
+      };
+    }
 
     // =========================================================================
     // 5. Obsidian Graph (Non-Passive Wheel + Hover Labels) & Orthogonal Lineage SVG
@@ -1617,7 +1664,7 @@ window.__ModuleLoader__.load({
                     onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); store.updateCanvasTables([...snap.selectedTables, s.table_name], "keyboard_add"); } },
                     onClick: () => store.loadPreview(s.table_name, "raw"),
                   },
-                    h("div", null, h("strong", null, tableLabel(s.table_name)), h("div", { className: "cantir-xs cantir-muted" }, `${buLabel(s.owner_bu)} · ${tierLabelZh(s.access_tier)}`)),
+                    h("div", null, h("strong", null, tableLabel(s.table_name)), h("div", { className: "cantir-xs cantir-muted" }, `${buLabel(s.owner_bu || s.bu_id)} · ${tierLabelZh(s.access_tier)}`)),
                     h("button", { type: "button", className: "cantir-btn-xs", onClick: (e) => { e.stopPropagation(); store.updateCanvasTables([...snap.selectedTables, s.table_name], "user_click"); } }, "+ 加入"))))),
             h(SectionCard, { title: `治理画布 (${snap.selectedTables.length})`, actions: h("button", { type: "button", className: "cantir-btn-xs is-ai", onClick: () => store.askAiFromSidecar(`请体检画布中已选源表（${snap.selectedTables.map(tableLabel).join("、") || "全部源表"}）的脏数据异常并起草只读清洗方案。`) }, "✨ 让左侧 AI 诊断脏数据并起草方案") },
               h("div", { className: "cantir-dropzone", onDragOver: (e) => e.preventDefault(), onDrop: (e) => { e.preventDefault(); const tbl = e.dataTransfer && e.dataTransfer.getData("text/plain"); if (tbl && !snap.selectedTables.includes(tbl)) store.updateCanvasTables([...snap.selectedTables, tbl], "user_drag"); } },
@@ -1641,7 +1688,7 @@ window.__ModuleLoader__.load({
               h("label", { className: "cantir-btn-xs is-primary", style: { cursor: "pointer" } }, "📤 导入本地文件", h("input", { type: "file", accept: ".csv,.xlsx,.json,.md,.txt,.pdf,.png,.jpg,.jpeg,.webp,.svg", style: { display: "none" }, onChange: handleFilePick })),
               h("button", { type: "button", className: "cantir-btn-xs", onClick: () => setConnForm({ ...connForm, open: !connForm.open }) }, "+ 挂载本地只读库")),
           },
-            connForm.open ? h("form", { className: "cantir-inline-form", onSubmit: async (e) => { e.preventDefault(); if (!connForm.name.trim()) return; const r = await store.createDbConnection({ name: connForm.name.trim(), adapter_kind: "duckdb_local", connection_uri: connForm.path.trim() || ":memory:", bu_id: connForm.bu, readonly_mode: true }); if (r && r.ok) setConnForm({ open: false, name: "", path: "", bu: "ecom_bu" }); } },
+            connForm.open ? h("form", { className: "cantir-inline-form", onSubmit: async (e) => { e.preventDefault(); if (!connForm.name.trim()) return; const r = await store.createDbConnection({ name: connForm.name.trim(), adapter_kind: "duckdb_local", host: "127.0.0.1", database: connForm.path.trim() || ":memory:", bu_id: store.getEffectiveActor().actorBu, readonly_mode: true }); if (r && r.ok) setConnForm({ open: false, name: "", path: "", bu: store.getEffectiveActor().actorBu }); } },
               h("input", { className: "cantir-input", placeholder: "连接名称（如：电商历史归档库）", value: connForm.name, onChange: (e) => setConnForm({ ...connForm, name: e.target.value }) }),
               h("select", { className: "cantir-select", value: "duckdb_local", disabled: true, "aria-label": "只读库引擎类型" }, h("option", { value: "duckdb_local" }, "本地只读分析库（只读挂载）")),
               h("input", { className: "cantir-input", placeholder: "本地只读数据文件路径", value: connForm.path, onChange: (e) => setConnForm({ ...connForm, path: e.target.value }) }),
@@ -1728,7 +1775,7 @@ window.__ModuleLoader__.load({
       const finPersona = findBuPersona(personas, "fin_bu"); const ecomPersona = findBuPersona(personas, "ecom_bu");
       const finName = (finPersona && finPersona.display_name) || "周远"; const ecomName = (ecomPersona && ecomPersona.display_name) || "苏禾";
 
-      if (snap.decisionsLoading && !ov) return h("div", { className: "cantir-empty", role: "status" }, "正在实时加载跨部门归因瀑布桥与仿真方案…");
+      if ((snap.decisionsLoading || snap.switchingBu) && !ov) return h("div", { className: "cantir-empty", role: "status" }, "正在实时加载跨部门归因瀑布桥与仿真方案…");
       if (!ov) return h(ErrorBanner, { kind: "error", message: snap.decisionsError || "暂未获取到跨部门决策数据", actionLabel: "重试加载", onAction: () => store.refreshDecisions(true) });
       if (ov.silver_ready === false) return h("div", { className: "cantir-warn-banner" }, "基线清洗表尚未编译完成，请先在「知识库 → 导入与治理」完成编译");
 
@@ -1781,7 +1828,7 @@ window.__ModuleLoader__.load({
 
         h(SectionCard, {
           title: "跨部门口径归因瀑布桥（DA）", aiFocus: snap.decisionFocusSection === "waterfall",
-          badge: wf.evidence_ref ? h("span", { className: "cantir-chip" }, `存证 ${shortSha(wf.evidence_ref.sql_sha256 || wf.evidence_ref.evidence_id)}`) : null,
+          badge: wf.evidence_ref ? h("span", { className: "cantir-chip" }, `存证 ${shortSha(wf.evidence_ref.view_hash || wf.evidence_ref.query_fingerprint || wf.evidence_ref.sql_sha256 || wf.evidence_ref.evidence_id)}`) : null,
           actions: h("button", { type: "button", className: "cantir-btn-xs is-ai", onClick: () => store.askAiFromSidecar("请详细解读 2026-10 收入口径桥与权责营销桥的差异成因，以及各渠道真实净 ROI 排名倒挂原因。") }, "💬 问 AI 归因"),
         },
           h("div", { className: "cantir-wf-grid" }, renderBridge("收入口径桥（GMV → 净确收）", revSteps, maxRev, "rev"), renderBridge("营销口径桥（直投 → 权责总营销）", mktSteps, maxMkt, "mkt")),
@@ -1838,8 +1885,8 @@ window.__ModuleLoader__.load({
                   rows: allocs, emptyText: "无投放明细",
                   columns: [
                     { key: "ch", header: "渠道", render: (a) => channelLabel(a.channel_id) },
-                    { key: "base", header: "基准预算", render: (a) => formatWan(a.baseline_budget_wan ?? a.baseline_spend_wan) },
-                    { key: "next", header: "方案预算", render: (a) => formatWan(a.proposed_budget_wan ?? a.new_spend_wan) },
+                    { key: "base", header: "基准预算", render: (a) => formatWan(a.before_spend_wan ?? a.baseline_budget_wan ?? a.baseline_spend_wan) },
+                    { key: "next", header: "方案预算", render: (a) => formatWan(a.after_spend_wan ?? a.proposed_budget_wan ?? a.new_spend_wan) },
                     { key: "cut", header: "削减%", render: (a) => (a.cut_pct != null ? `${Math.round(Number(a.cut_pct) > 1 ? Number(a.cut_pct) : Number(a.cut_pct) * 100)}%` : "—") },
                     { key: "cm2", header: "预计 CM2", render: (a) => formatWan(a.projected_cm2_wan ?? a.cm2_margin_wan) },
                   ],
@@ -2075,7 +2122,9 @@ window.__ModuleLoader__.load({
             h(ModalDialog, { open: Boolean(snap.lightboxAsset), title: (snap.lightboxAsset && snap.lightboxAsset.title_zh) || "架构图放大预览", className: "cantir-lightbox-modal", onClose: () => store.setLightboxAsset(null) },
               snap.lightboxAsset && snap.lightboxAsset.media_svg ? h("img", { src: buildSvgDataUri(snap.lightboxAsset.media_svg), alt: snap.lightboxAsset.title_zh || "架构图", className: "cantir-lightbox-img" }) : null),
 
-            snap.banner ? h("div", { className: `cantir-toast is-${snap.banner.kind || "info"}`, role: "status", "aria-live": "polite" }, snap.banner.text) : null));
+            snap.banner ? h("div", { className: `cantir-toast is-${snap.banner.kind || "info"}`, role: "status", "aria-live": "polite" },
+              h("span", { className: "cantir-toast-text" }, snap.banner.text),
+              h("button", { type: "button", className: "cantir-toast-close", "aria-label": "关闭提示", onClick: () => store.clearBanner() }, "×")) : null));
       };
     }
 
@@ -2117,10 +2166,10 @@ window.__ModuleLoader__.load({
 
     function createTrailingCount(store, getBadge) {
       return function CantirTrailingCount({ wide = true }) {
-        const snap = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-        if (!wide) return null;
-        const val = getBadge(snap);
-        return val ? h("span", { className: `cantir-nav-badge${val.danger ? " is-danger" : val.ok ? " is-ok" : ""}` }, val.text) : null;
+        const key = useStoreSelector(store, (s) => { const v = getBadge(s); return v ? `${v.text}|${v.danger ? 1 : 0}|${v.ok ? 1 : 0}` : ""; });
+        if (!wide || !key) return null;
+        const [text, d, ok] = key.split("|");
+        return h("span", { className: `cantir-nav-badge${d === "1" ? " is-danger" : ok === "1" ? " is-ok" : ""}` }, text);
       };
     }
 
@@ -2164,7 +2213,11 @@ window.__ModuleLoader__.load({
       if (typeof ctx.inject === "function") {
         if (!directLayout) ctx.inject(["layout"], (sc) => { store.attachLayout(sc.layout); sc.effect(() => () => store.detachLayout(sc.layout)); });
         for (const k of ["conversation", "uiWorkspace", "sessions"]) {
-          ctx.inject([k], (sc) => { store.services[k] = sc[k]; sc.effect(() => () => { if (store.services[k] === sc[k]) store.services[k] = null; }); });
+          ctx.inject([k], (sc) => {
+            store.services[k] = sc[k];
+            if (k === "sessions") store.setState({ sessionsEpoch: (store.getSnapshot().sessionsEpoch || 0) + 1 });
+            sc.effect(() => () => { if (store.services[k] === sc[k]) { store.services[k] = null; if (k === "sessions") store.setState({ sessionsEpoch: (store.getSnapshot().sessionsEpoch || 0) + 1 }); } });
+          });
         }
       }
       return store;
@@ -2215,8 +2268,13 @@ body.cantir-sidecar-fullscreen [data-cantir-center-col="true"] { padding-right: 
 .cantir-wordmark { display: inline-flex; flex-direction: column; line-height: 1.1; }
 .cantir-wordmark-main { font-weight: 800; font-size: 14px; color: var(--cantir-fg); }
 .cantir-wordmark-sub { font-size: 10px; color: var(--cantir-muted); }
+.cantir-hero-brand { display: inline-flex; align-items: center; gap: 10px; }
+.cantir-hero-brand-text { display: inline-flex; align-items: center; gap: 8px; }
+.cantir-hero-brand-title { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; color: var(--cantir-fg); }
+.cantir-hero-brand-badge { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); color: var(--cantir-cyan); white-space: nowrap; }
+.BKnynG_titleGroup, .BKnynG_previewBadge, span:has(> [data-cantir-brand="hero-mark"]) + span { display: none !important; }
 .cantir-conv-header { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 44px; min-width: 0; max-width: 100%; overflow: hidden; }
-.cantir-crumb-pill { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: calc(100% - 96px); padding: 4px 10px; border-radius: 999px; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); color: var(--cantir-fg); font-size: 12px; cursor: pointer; }
+.cantir-crumb-pill { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: calc(100% - 92px); padding: 4px 10px; border-radius: 999px; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); color: var(--cantir-fg); font-size: 12px; cursor: pointer; }
 .cantir-crumb-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cantir-crumb-dot, .cantir-sync-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--cantir-cyan); }
 .cantir-autosync-dot-btn { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; white-space: nowrap; padding: 4px 8px; border-radius: 999px; border: 1px solid var(--cantir-border); background: var(--cantir-bg); color: var(--cantir-muted); font-size: 11px; cursor: pointer; }
@@ -2326,7 +2384,10 @@ body.cantir-sidecar-fullscreen [data-cantir-center-col="true"] { padding-right: 
 .cantir-id-head { display: flex; justify-content: space-between; align-items: center; }
 .cantir-id-row { display: flex; align-items: center; gap: 10px; width: 100%; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); color: var(--cantir-fg); border-radius: 10px; padding: 8px 10px; cursor: pointer; text-align: left; }
 .cantir-id-row.is-active { border-color: var(--cantir-cyan); }
-.cantir-toast { position: fixed; bottom: 18px; right: 18px; pointer-events: none; z-index: 9999; max-width: min(420px, 88vw); padding: 9px 13px; border-radius: 10px; background: var(--cantir-fg); color: var(--cantir-bg); font-size: 12px; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,0.22); }
+.cantir-toast { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 9999; max-width: min(540px, 90vw); display: flex; align-items: center; gap: 10px; padding: 9px 13px; border-radius: 10px; background: var(--cantir-fg); color: var(--cantir-bg); font-size: 12px; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,0.22); }
+.cantir-toast-text { min-width: 0; line-height: 1.45; }
+.cantir-toast-close { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 15px; line-height: 1; padding: 0 2px; opacity: 0.8; flex-shrink: 0; }
+.cantir-toast-close:hover { opacity: 1; }
 .cantir-toast.is-warn { background: var(--cantir-amber); color: #111827; }
 .cantir-toast.is-ai { background: var(--cantir-primary-bg); color: var(--cantir-primary-ink); }
 @container cantir-sidecar (max-width: 780px) {

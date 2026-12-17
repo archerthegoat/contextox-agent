@@ -647,9 +647,10 @@ def ds_register_drift_guard(
     delta_pts, margin = round(o_value - b_value, 2), round(o_value - float(threshold_pct), 2)
     applied_freeze = round(freeze_val, 2) if breached else 0.0
     action_code: DriftActionCode = "FREEZE_BUDGET_AND_REOPEN_ADJUDICATION" if breached else "CONTINUE_MONITORING"
+    m_zh, unit = {"return_rate_pct": ("退货率", "%"), "gmv_drop_pct": ("GMV 降幅", "%"), "net_roi": ("财务净 ROI", "x"), "cm2_margin_wan": ("边际贡献 CM2", "万")}.get(metric_typed, ("核心指标", ""))
     action_zh = (
-        f"触发高危漂移熔断（DRIFT_BREACH_HIGH）：{target_lbl} 在 {obs_fm} 的 {metric_typed} 达到 {o_value:.2f}（基准 {base_fm} 为 {b_value:.2f}，变动 {delta_pts:+.2f}，击穿阈值 {threshold_pct:.2f}）。建议立即冻结 ¥{applied_freeze:.2f}万 投放额度并重开财务部 × 电商部双边重裁决卡（绝不自动修改外部投放系统）。"
-        if breached else f"漂移守卫正常（OK）：{target_lbl} 在 {obs_fm} 的 {metric_typed} 为 {o_value:.2f}（基准 {base_fm} 为 {b_value:.2f}，处于阈值 {threshold_pct:.2f} 安全护栏内），继续按既有双边执行契约监控。"
+        f"触发高危漂移熔断：{target_lbl} 在 {obs_fm} 的{m_zh}达到 {o_value:.2f}{unit}（基准 {base_fm} 为 {b_value:.2f}{unit}，变动 {delta_pts:+.2f}{unit}，击穿阈值 {threshold_pct:.2f}{unit}）。建议立即冻结 ¥{applied_freeze:.2f}万 投放额度并重开财务部 × 电商部双边重裁决卡（绝不自动修改外部投放系统）。"
+        if breached else f"漂移守卫正常：{target_lbl} 在 {obs_fm} 的{m_zh}为 {o_value:.2f}{unit}（基准 {base_fm} 为 {b_value:.2f}{unit}，处于阈值 {threshold_pct:.2f}{unit} 安全护栏内），继续按既有双边执行契约监控。"
     )
     ghash = canonical_sha256({"metric_name": metric_typed, "channel_id": resolved_ch, "baseline_month": base_fm, "observed_month": obs_fm, "threshold_pct": round(float(threshold_pct), 4), "view_hash": evidence.view_hash})
     return DriftGuardEvaluation(

@@ -163,8 +163,12 @@ class TestCantirUiPlugin(unittest.TestCase):
             "createCoalescedRefresher",
             "useMemo",
             "defaultPreviewTableForBu",
-            "bottom: 18px; right: 18px",
-            "pointer-events: none",
+            "top: 14px; left: 50%",
+            "cantir-toast-close",
+            "cantir-hero-brand",
+            "BKnynG_titleGroup",
+            "useStoreSelector",
+            "ttl_hours",
             "z-index: 9999",
             "container-type: inline-size",
             "@container cantir-sidecar",
@@ -194,11 +198,11 @@ class TestCantirUiPlugin(unittest.TestCase):
         ):
             self.assertIn(slot_marker, client_src, f"Missing Direction B slot/UX marker: {slot_marker}")
 
-        for retired_panel in ("cantir-builder", "cantir-security"):
+        for retired_panel in ("cantir-builder", "cantir-security", "new ResizeObserver", "connection_uri", "duration_hours: hours"):
             self.assertNotIn(
                 retired_panel,
                 client_src,
-                f"Direction B sidebar must NOT contain retired panel id: {retired_panel}",
+                f"client.js must NOT contain retired/broken marker: {retired_panel}",
             )
 
         # 3. Security Lockdown, Red-Team & 4-Tier PEP markers MUST stay strictly intact (in clean Chinese UI)
@@ -689,8 +693,8 @@ function createMockEnv({ pathname = "/bu/federation/", initialSession = [["canti
         delta_vs_flat_cut: { delta_gmv_wan: 130.0, delta_net_rev_wan: 102.0, delta_cm2_wan: 68.44, delta_net_roi: 0.11 },
         constraints_checked: makeCheck(true),
         allocations: [
-          { channel_id: "CH1", baseline_budget_wan: 540.0, proposed_budget_wan: 340.0, cut_pct: 0.37, projected_cm2_wan: 42.0 },
-          { channel_id: "CH4", baseline_budget_wan: 80.0, proposed_budget_wan: 80.0, cut_pct: 0.0, projected_cm2_wan: 180.0 },
+          { channel_id: "CH1", before_spend_wan: 540.0, after_spend_wan: 340.0, cut_pct: 37.0, projected_cm2_wan: 42.0 },
+          { channel_id: "CH4", before_spend_wan: 80.0, after_spend_wan: 80.0, cut_pct: 0.0, projected_cm2_wan: 180.0 },
         ],
       },
       {
@@ -1092,11 +1096,22 @@ function createMockEnv({ pathname = "/bu/federation/", initialSession = [["canti
       if (effRole !== "org_admin" || effBu !== pg.owner_bu || effBu === pg.requester_bu) {
         return okJson({ code: "approver_forbidden", message_zh: "仅资源归属部门 org_admin 且非申请方可审批" }, 403);
       }
+      if ("duration_hours" in (body || {}) || "reason_zh" in (body || {})) {
+        return okJson({ code: "extra_forbidden", detail: "Use ttl_hours/reason matching GrantDecisionRequest" }, 422);
+      }
       pendingGrants = pendingGrants.filter((x) => x.request_id !== gid);
       if (isApprove) {
         activeGrants = [...activeGrants, { grant_id: gid, target_table: pg.table_name, grantee_bu: pg.requester_bu, granted_by: body.approver_name || effBu, reason_zh: pg.reason_zh, status: "active" }];
       }
-      return okJson({ grant_id: gid, status: isApprove ? "ACTIVE" : "REVOKED", duration_hours: body.duration_hours || 24 }, 200);
+      return okJson({ grant_id: gid, status: isApprove ? "ACTIVE" : "REVOKED", ttl_hours: body.ttl_hours || 24 }, 200);
+    }
+    if (path === "/api/workspaces/ws_demo/connections" && method === "POST") {
+      if ("connection_uri" in (body || {}) || body.port === 0 || !body.database || body.readonly_mode !== true) {
+        return okJson({ code: "extra_forbidden", detail: "DbConnectionCreateRequest requires database, host, readonly_mode=true, no connection_uri/port=0" }, 422);
+      }
+      const conn = { connection_id: "conn_new_1", name: body.name, adapter_kind: body.adapter_kind, host: body.host, port: body.port ?? null, database: body.database, bu_id: body.bu_id, readonly_mode: true, status: "connected" };
+      sampleConnections.push(conn);
+      return okJson(conn, 201);
     }
     if (path === "/api/workspaces/ws_demo/org/grants" && method === "POST") {
       if (body.target_table === "ods_ch_order_events_raw") {
@@ -2065,10 +2080,10 @@ const findElements = (node, pred, out = []) => {
   assert(approveBtn && approveBtn.props.disabled === false && rejectBtn && rejectBtn.props.disabled === false, "Owner-BU org_admin MUST have approve and reject buttons enabled");
   const approveRes = await stableEnv.store.approveElevationGrant("grt_pending_1", 24);
   assert.strictEqual(approveRes.ok, true);
-  assert(stableEnv.fetchCalls.some((c) => c.path === "/api/workspaces/ws_demo/org/grants/grt_pending_1/approve" && c.body && c.body.duration_hours === 24));
+  assert(stableEnv.fetchCalls.some((c) => c.path === "/api/workspaces/ws_demo/org/grants/grt_pending_1/approve" && c.body && c.body.ttl_hours === 24 && !("duration_hours" in c.body)));
   const rejectRes = await stableEnv.store.rejectElevationGrant("grt_pending_2", "暂不批准");
   assert.strictEqual(rejectRes.ok, true);
-  assert(stableEnv.fetchCalls.some((c) => c.path === "/api/workspaces/ws_demo/org/grants/grt_pending_2/reject"));
+  assert(stableEnv.fetchCalls.some((c) => c.path === "/api/workspaces/ws_demo/org/grants/grt_pending_2/reject" && c.body && c.body.reason === "暂不批准" && !("reason_zh" in c.body)));
 
   // 19. SSE `after_seq` reconnect + Deduped `/kb/search` + `fetchKbAssetDetail` 404 Error Banner + Orthogonal Lineage SVG!
   stableEnv.esInstances[0].emitEvent("policy_audit_receipt", { seq: 777, created_at: new Date(Date.now() + 2000).toISOString(), payload: { decision: "allow" } });
@@ -2132,6 +2147,39 @@ const findElements = (node, pred, out = []) => {
   assert(wheelListeners.some((w) => w.ev === "wheel" && w.opt && w.opt.passive === false), "ObsidianGraphCanvas MUST attach wheel listener with { passive: false }");
   const defaultEdgeLabels = findElements(graphTree, (n) => n.props && n.props.className === "cantir-graph-edge-label");
   assert.strictEqual(defaultEdgeLabels.length, 0, "ObsidianGraphCanvas MUST hide edge labels by default when no node is hovered/selected");
+
+  // 20. Regression Checks for Defects #3, #4, #6, #7 (DB mount contract, Step 1 BU labels, Decision view_hash/before_spend_wan, HeroFrame zero-wrap on !hero, split-screen <=540px, deferred collapse, top-center dismissible toast)!
+  const connRes = await stableEnv.store.createDbConnection({ name: "电商归档库", adapter_kind: "duckdb_local", host: "127.0.0.1", database: ":memory:", readonly_mode: true });
+  assert.strictEqual(connRes.ok, true, "createDbConnection MUST match DbConnectionCreateRequest without 422");
+  assert(stableEnv.fetchCalls.some((c) => c.path === "/api/workspaces/ws_demo/connections" && c.body && c.body.database === ":memory:" && c.body.host === "127.0.0.1" && !("connection_uri" in c.body) && c.body.port !== 0));
+  // Step 1 pool BU label never undefined
+  stableEnv.store.openSidecar("cantir-kb", { kbLifecycle: "inbox" });
+  stableEnv.store.setBuilderStage(1);
+  const step1Text = extractText(stableEnv.renderTree({ type: sOverlay.comp, props: {} }));
+  assert(!step1Text.includes("undefined ·"), `Step 1 pool must NEVER render 'undefined ·', got: ${step1Text.slice(0, 200)}`);
+  assert(step1Text.includes("电商部 · 审批脱敏可见") || step1Text.includes("财务部 · 仅聚合可见"), "Step 1 pool must render real BU labels");
+  // Decision waterfall evidence badge reads view_hash (not —) and split-screen width capped <= 540px on 1440px viewport
+  stableEnv.store.openSidecar("cantir-decision", { fullscreen: false });
+  await stableEnv.store.refreshDecisions(true);
+  const decFixTree = stableEnv.renderTree({ type: sOverlay.comp, props: {} });
+  const decFixText = extractText(decFixTree);
+  assert(decFixText.includes("存证 aaaaaaaaaaaa…"), "Waterfall badge must read view_hash/query_fingerprint instead of —");
+  assert(parseInt(stableEnv.cssVars["--cantir-sidecar-w"], 10) <= 540, `Split-screen --cantir-sidecar-w on 1440px must be <= 540px, got ${stableEnv.cssVars["--cantir-sidecar-w"]}`);
+  // HeroFrame (!hero) returns children DIRECTLY (zero wrapper, zero useSyncExternalStore subscription!)
+  const heroSlot = stableEnv.registeredSlots.find((s) => s.meta.name === "conversation.hero.frame");
+  const sentinelChild = { type: "div", props: { id: "dsh-live-stream" } };
+  assert.strictEqual(heroSlot.comp({ hero: false, children: sentinelChild }), sentinelChild, "CantirHeroFrame(!hero) MUST return children directly with zero wrapper!");
+  // HeroMark renders clean Cantir title + badge with data-cantir-brand="hero-mark"
+  const heroMarkSlot = stableEnv.registeredSlots.find((s) => s.meta.name === "conversation.hero.brand.mark");
+  const heroMarkTree = stableEnv.renderTree({ type: heroMarkSlot.comp, props: { size: 34 } });
+  assert(extractText(heroMarkTree).includes("Cantir") && extractText(heroMarkTree).includes("跨部门协同工作台"), "CantirHeroMark must render clean Cantir brand title");
+  // Toast renders clickable dismiss button
+  stableEnv.store.notify("warn", "漂移告警测试");
+  const toastTree = stableEnv.renderTree({ type: sOverlay.comp, props: {} });
+  const toastClose = findElements(toastTree, (n) => n.props && n.props.className === "cantir-toast-close")[0];
+  assert(toastClose && typeof toastClose.props.onClick === "function", "Toast must include dismiss × button");
+  toastClose.props.onClick();
+  assert.strictEqual(stableEnv.store.getSnapshot().banner, null, "Clicking toast dismiss × must clear banner");
   stableEnv.cleanup();
 
   console.log("CANTIR_DIRECTION_B_VM_SMOKE_PASS");
