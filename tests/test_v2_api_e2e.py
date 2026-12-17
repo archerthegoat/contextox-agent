@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -187,7 +188,7 @@ class V2ApiEndToEndTests(unittest.TestCase):
                 self.assertEqual(sim_res.status_code, 200)
                 sim_body = sim_res.json()
                 self.assertEqual(sim_body["scenarios"]["recommended_scenario_id"], "option_a_roi_protect")
-                self.assertEqual(len(sim_body["scenarios"]["items"]), 4)
+                self.assertEqual(len(sim_body["scenarios"]["scenarios"]), 4)
 
                 # 7. Strict Dual-BU `/decisions/sign` & 409 rebind guard + Double-11 Drift Guard
                 s_fin = client.post(
@@ -388,8 +389,9 @@ class V2ApiEndToEndTests(unittest.TestCase):
                     deny_rest = client2.get(
                         f"/api/workspaces/{ws_id}/kb/assets/{priv['asset_id']}?actor_bu=ecom_bu&actor_role=bu_analyst"
                     )
-                    self.assertEqual(deny_rest.status_code, 403)
-                    self.assertTrue(deny_rest.json()["detail"]["audit_receipt_id"].startswith("aud_"))
+                    self.assertEqual(deny_rest.status_code, 404)
+                    self.assertEqual(deny_rest.json()["code"], "kb_asset_not_found")
+                    self.assertNotIn("SECRET_REST_403_ONLY", deny_rest.text)
 
                     cat_lite = client2.get(
                         f"/api/workspaces/{ws_id}/kb/catalog?actor_bu=federation_mediator&include_content=false"
@@ -465,25 +467,48 @@ class V2ApiEndToEndTests(unittest.TestCase):
                     audits_after_304 = client2.get(f"/api/workspaces/{ws_id}/audit-receipts").json()
                     self.assertEqual(audits_after_304["total_count"], audits_after_200["total_count"])
 
-                    # Different actor scope MUST NOT get 304 from fin_bu's ETag!
+                    # Different actor scope MUST NOT get 304 from fin_bu's ETag, AND gets its OWN audit_receipt_id!
                     ecom_ov_res = client2.get(
                         f"/api/workspaces/{ws_id}/decisions/overview?actor_bu=ecom_bu&actor_role=bu_analyst",
                         headers={"If-None-Match": fin_ov_etag},
                     )
                     self.assertEqual(ecom_ov_res.status_code, 200)
+                    ecom_ov = ecom_ov_res.json()
+                    fin_ov = fin_ov_res.json()
+                    self.assertNotEqual(fin_ov["audit_receipt_id"], ecom_ov["audit_receipt_id"])
+                    self.assertEqual(fin_ov["waterfall"]["evidence_ref"]["audit_receipt_id"], fin_ov["audit_receipt_id"])
+                    self.assertEqual(ecom_ov["waterfall"]["evidence_ref"]["audit_receipt_id"], ecom_ov["audit_receipt_id"])
+                    self.assertEqual(ecom_ov["scenarios"]["evidence_ref"]["audit_receipt_id"], ecom_ov["audit_receipt_id"])
 
-                    # 5. Decision Overview & Simulate exact UI keys + empty protect_channels/protect_vip_tiers preservation
-                    dec_ov = fin_ov_res.json()
+                    # 5. Decision Overview & Simulate canonical keys + empty protect_channels/protect_vip_tiers preservation
+                    dec_ov = fin_ov
                     self.assertTrue(dec_ov["silver_ready"])
                     wf = dec_ov["waterfall"]
                     self.assertAlmostEqual(wf["ecom_gmv_wan"], 3200.0, delta=0.01)
                     self.assertAlmostEqual(wf["fin_net_recognized_rev_wan"], 2190.0, delta=0.01)
-                    self.assertGreater(len(wf["revenue_bridge"]), 0)
-                    self.assertGreater(len(wf["marketing_bridge"]), 0)
-                    self.assertEqual(len(wf["channels"]), 4)
+                    self.assertGreater(len(wf["revenue_waterfall"]), 0)
+                    self.assertGreater(len(wf["marketing_waterfall"]), 0)
+                    self.assertEqual(len(wf["channel_breakdown"]), 4)
+                    self.assertIn("return_rate_pct", wf["channel_breakdown"][0])
+                    self.assertIn("cm2_margin_wan", wf["channel_breakdown"][0])
+                    self.assertIn("ecom_rank", wf["channel_breakdown"][0])
+                    self.assertIn("fin_rank", wf["channel_breakdown"][0])
+                    self.assertIn("v6_t30_exemption_impact", wf)
                     sc = dec_ov["scenarios"]
                     self.assertEqual(sc["recommended_scenario_id"], "option_a_roi_protect")
-                    self.assertEqual(len(sc["items"]), 4)
+                    self.assertEqual(len(sc["scenarios"]), 4)
+                    self.assertIn("allocations", sc["scenarios"][0])
+                    self.assertIn("violations", sc["scenarios"][0]["constraints_checked"])
+
+                    # Bootstrap ui_pack check (no numerical spoilers in starter prompts)
+                    ui_pack = b_body["ui_pack"]
+                    self.assertEqual(ui_pack["pack_id"], "qinglan_outdoor_v1")
+                    self.assertIn("ods_ch_order_events_raw", ui_pack["table_labels_zh"])
+                    self.assertIn("CH1", ui_pack["channel_labels_zh"])
+                    self.assertIn("da_sku_cost_quantile_drilldown", ui_pack["audit_tool_labels_zh"])
+                    all_prompts = "\n".join(p for plist in ui_pack["starter_prompts_by_bu"].values() for p in plist)
+                    for spoiler in ("3,200万", "1,140万", "49.5%", "35%"):
+                        self.assertNotIn(spoiler, all_prompts)
 
                     # Explicit empty arrays [] MUST be honored (NOT silently replaced by CH4 / V5,V6!)
                     sim_empty_res = client2.post(
@@ -541,8 +566,8 @@ class V2ApiEndToEndTests(unittest.TestCase):
 
                     for sa_query, sa_side in (
                         ("actor_bu=federation_mediator&actor_role=super_admin", "fin_bu"),
-                        ("actor_bu=federation_mediator&actor_role=super_admin", "ecom_bu"),
-                        ("actor_bu=fin_bu&actor_role=super_admin", "fin_bu"),
+                        ("actor_bu=federation_mediator&actor_role=Super_Admin", "ecom_bu"),
+                        ("actor_bu=fin_bu&actor_role=SUPER_ADMIN", "fin_bu"),
                         ("actor_bu=ecom_bu&actor_role=super_admin", "ecom_bu"),
                     ):
                         with self.subTest(sa_query=sa_query, sa_side=sa_side):
@@ -563,6 +588,26 @@ class V2ApiEndToEndTests(unittest.TestCase):
                             matched_deny = next(r for r in all_rcpts if r["receipt_id"] == deny_rcpt_id)
                             self.assertEqual(matched_deny["decision"], "deny")
                             self.assertEqual(matched_deny["reason_code"], "decision_sign_bu_mismatch")
+
+                    # Query vs body actor_bu / actor_role conflict MUST fail closed with 400!
+                    bu_conflict = client2.post(
+                        f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=fin_bu&actor_role=bu_analyst",
+                        json={
+                            "adjudication_id": "adj_q4_budget_cut_2026",
+                            "scenario_id": "option_a_roi_protect",
+                            "side": "ecom_bu",
+                            "actor_bu": "ecom_bu",
+                        },
+                    )
+                    self.assertEqual(bu_conflict.status_code, 400)
+                    self.assertEqual(bu_conflict.json()["code"], "actor_bu_conflict")
+
+                    # Export BEFORE BOUND_CONTRACT MUST fail closed with 409!
+                    pre_exp = client2.get(
+                        f"/api/workspaces/{ws_id}/decisions/adj_q4_budget_cut_2026/export?mode=brief"
+                    )
+                    self.assertEqual(pre_exp.status_code, 409)
+                    self.assertEqual(pre_exp.json()["code"], "decision_not_bound_for_export")
 
                     # Finance BU signs option_a_roi_protect -> FIN_SIGNED
                     fin_sign_a = client2.post(
@@ -653,7 +698,57 @@ class V2ApiEndToEndTests(unittest.TestCase):
                     self.assertEqual(ov_still_bound["adjudications"][0]["contract_id"], adj_bound["contract_id"])
                     self.assertEqual(ov_still_bound["adjudications"][0]["selected_scenario_id"], "option_c_gmv_floor")
 
-                    # 7. Drift Check (Nov 49.5% breach) freezes ¥60万 and transitions BOUND_CONTRACT -> REOPENED_DRIFT!
+                    # Simulating while BOUND_CONTRACT MUST fail closed with 409 decision_already_bound!
+                    sim_bound = client2.post(
+                        f"/api/workspaces/{ws_id}/decisions/simulate",
+                        json={"target_cut_pct": 0.25, "fiscal_month": "2026-10"},
+                    )
+                    self.assertEqual(sim_bound.status_code, 409)
+                    self.assertEqual(sim_bound.json()["code"], "decision_already_bound")
+
+                    # Wave 3 Dual-Mode Export (brief + context_pack) succeeds on BOUND_CONTRACT with IDENTICAL export_sha256!
+                    exp_brief = client2.get(
+                        f"/api/workspaces/{ws_id}/decisions/adj_q4_budget_cut_2026/export?mode=brief&actor_bu=fin_bu&actor_role=bu_analyst"
+                    )
+                    self.assertEqual(exp_brief.status_code, 200, msg=exp_brief.text)
+                    eb = exp_brief.json()
+                    self.assertEqual(eb["mode"], "brief")
+                    self.assertTrue(eb["filename"].endswith("_brief.md"))
+                    self.assertIsNone(eb["memory_md"])
+                    self.assertIn(adj_bound["contract_id"], eb["content"])
+                    self.assertTrue(eb["audit_receipt_id"].startswith("aud_"))
+
+                    exp_pack = client2.get(
+                        f"/api/workspaces/{ws_id}/decisions/adj_q4_budget_cut_2026/export?mode=context_pack&actor_bu=ecom_bu&actor_role=bu_analyst"
+                    )
+                    self.assertEqual(exp_pack.status_code, 200, msg=exp_pack.text)
+                    ep = exp_pack.json()
+                    self.assertEqual(ep["mode"], "context_pack")
+                    self.assertTrue(ep["filename"].endswith("_context_pack.json"))
+                    self.assertEqual(ep["export_sha256"], eb["export_sha256"])
+                    self.assertIsNotNone(ep["memory_md"])
+                    self.assertIn("Cantir Decision Memory", ep["memory_md"])
+                    parsed_pack = json.loads(ep["content"])
+                    self.assertEqual(parsed_pack["contract_id"], adj_bound["contract_id"])
+                    self.assertEqual(parsed_pack["selected_scenario_id"], "option_c_gmv_floor")
+
+                    # Synthetic observed_override_pct on BOUND_CONTRACT MUST be rejected (409)!
+                    syn_drift = client2.post(
+                        f"/api/workspaces/{ws_id}/decisions/drift-check",
+                        json={
+                            "observed_month": "2026-10",
+                            "observed_override_pct": 55.0,
+                            "threshold_pct": 35.0,
+                            "freeze_budget_wan": 60.0,
+                            "channel_id": "CH1",
+                        },
+                    )
+                    self.assertEqual(syn_drift.status_code, 409)
+                    self.assertEqual(syn_drift.json()["code"], "bound_contract_synthetic_override_forbidden")
+
+                    # 7. Real 2026-11 Silver DB Drift Check (49.5% breach) reopens BOUND_CONTRACT -> REOPENED_DRIFT
+                    #    WITHOUT emitting kb_ui_focus SSE and WITH clean Chinese summary_zh!
+                    sse_before_drift = client2.get(f"/api/workspaces/{ws_id}/events?once=true").text
                     drift_res = client2.post(
                         f"/api/workspaces/{ws_id}/decisions/drift-check",
                         json={
@@ -671,6 +766,47 @@ class V2ApiEndToEndTests(unittest.TestCase):
                     self.assertFalse(drift_body["adjudication"]["fin_signed"])
                     self.assertFalse(drift_body["adjudication"]["ecom_signed"])
                     self.assertAlmostEqual(drift_body["adjudication"]["frozen_budget_wan"], 60.0, delta=0.01)
+                    self.assertTrue(drift_body["summary_zh"])
+                    self.assertNotIn("DRIFT_BREACH_HIGH", drift_body["summary_zh"])
+                    self.assertNotIn("return_rate_pct", drift_body["summary_zh"])
+                    sse_after_drift = client2.get(f"/api/workspaces/{ws_id}/events?once=true").text
+                    new_sse_chunk = sse_after_drift[len(sse_before_drift) :]
+                    self.assertIn("event: decision_updated", new_sse_chunk)
+                    self.assertNotIn("event: kb_ui_focus", new_sse_chunk)
+
+                    # Export STILL works on REOPENED_DRIFT!
+                    exp_reopened = client2.get(
+                        f"/api/workspaces/{ws_id}/decisions/adj_q4_budget_cut_2026/export?mode=brief"
+                    )
+                    self.assertEqual(exp_reopened.status_code, 200)
+
+                    # PUT /api/settings rejects arbitrary external base_url (400) and allows allowlisted URLs
+                    for bad_url in (
+                        "https://evil.example.com/v1",
+                        "https://api.deepseek.com.evil.com/v1",
+                        "http://127.0.0.1@evil.example.com/v1",
+                    ):
+                        r_bad_url = client2.put("/api/settings", json={"base_url": bad_url})
+                        self.assertEqual(r_bad_url.status_code, 400, msg=f"{bad_url} -> {r_bad_url.text}")
+                        self.assertEqual(r_bad_url.json()["code"], "disallowed_base_url")
+                    self.assertEqual(client2.put("/api/settings", json={"base_url": "https://api.deepseek.com"}).status_code, 200)
+                    self.assertEqual(client2.put("/api/settings", json={"base_url": "http://127.0.0.1:9001/v1"}).status_code, 200)
+
+                    # BU-filtered & localized GET /audit-receipts + ?after_seq= on GET /events
+                    fin_audits = client2.get(
+                        f"/api/workspaces/{ws_id}/audit-receipts?actor_bu=fin_bu&actor_role=bu_analyst"
+                    ).json()
+                    self.assertGreater(fin_audits["total_count"], 0)
+                    for r in fin_audits["receipts"]:
+                        self.assertIn(r["bu_id"], ("fin_bu", "federation_mediator"))
+                        self.assertTrue(r["tool_label_zh"])
+                        self.assertTrue(r["resource_label_zh"])
+                        self.assertTrue(r["detail_zh"])
+                    sse_tail = client2.get(
+                        f"/api/workspaces/{ws_id}/events?once=true&after_seq=999999&actor_bu=fin_bu&actor_role=bu_analyst"
+                    )
+                    self.assertEqual(sse_tail.status_code, 200)
+                    self.assertNotIn("event: ", sse_tail.text)
 
                     # 8. Cached GET /api/doctor (< 50ms warm) & checks all 3 skills
                     doc1 = client2.get("/api/doctor")

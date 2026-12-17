@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from typing import Awaitable, Callable
 from urllib.parse import parse_qs, urlsplit
 
@@ -221,6 +222,81 @@ class LoopbackReverseProxy:
         self._actual_port: int = self.port
         self._active_tasks: set[asyncio.Task[None]] = set()
         self._boot_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        self._upstream_pool: dict[int, list[tuple[asyncio.StreamReader, asyncio.StreamWriter, float]]] = {}
+        self._pool_max_per_port = 6
+        self._pool_idle_ttl_sec = 20.0
+
+    def _validate_loopback_host_and_origin(self, headers: list[tuple[str, str]]) -> tuple[str, str] | None:
+        """Fail closed (403) on DNS-rebinding `Host` or cross-origin `Origin` BEFORE redirects or proxying."""
+        host_val = (_header_value(headers, "host") or "").strip().lower()
+        allowed_hosts = {f"{LOOPBACK_HOST}:{self._actual_port}", f"localhost:{self._actual_port}"}
+        if self._actual_port == 80:
+            allowed_hosts.update({LOOPBACK_HOST, "localhost"})
+        if not host_val or host_val not in allowed_hosts:
+            return (
+                "untrusted_host",
+                f"Untrusted Host header {host_val!r}; only loopback {LOOPBACK_HOST}:{self._actual_port} or localhost:{self._actual_port} allowed.",
+            )
+        origin_val = _header_value(headers, "origin")
+        if origin_val is not None:
+            cleaned = origin_val.strip()
+            try:
+                orig = urlsplit(cleaned)
+            except Exception:
+                return ("untrusted_origin", "Malformed Origin header rejected.")
+            orig_port = orig.port if orig.port is not None else (80 if orig.scheme == "http" else None)
+            if (
+                orig.scheme != "http"
+                or (orig.hostname or "").lower() not in (LOOPBACK_HOST, "localhost")
+                or orig_port != self._actual_port
+                or orig.path not in ("", "/")
+                or orig.query
+                or orig.fragment
+            ):
+                return ("untrusted_origin", f"Cross-origin request rejected: Origin {cleaned!r} is not loopback.")
+        return None
+
+    async def _acquire_upstream(self, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter, bool]:
+        """Pop a live pooled HTTP/1.1 connection for `port` or open a new loopback TCP connection."""
+        now = time.monotonic()
+        bucket = self._upstream_pool.get(port)
+        while bucket:
+            reader, writer, ts = bucket.pop()
+            if (now - ts) > self._pool_idle_ttl_sec or writer.is_closing() or reader.at_eof():
+                try:
+                    writer.close()
+                except Exception:
+                    pass
+                continue
+            return reader, writer, True
+        reader, writer = await asyncio.open_connection(LOOPBACK_HOST, port)
+        return reader, writer, False
+
+    def _release_upstream(self, port: int, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if writer.is_closing() or reader.at_eof():
+            try:
+                writer.close()
+            except Exception:
+                pass
+            return
+        bucket = self._upstream_pool.setdefault(port, [])
+        if len(bucket) >= self._pool_max_per_port:
+            try:
+                writer.close()
+            except Exception:
+                pass
+            return
+        bucket.append((reader, writer, time.monotonic()))
+
+    async def _close_upstream_pool(self) -> None:
+        all_conns = [item for bucket in self._upstream_pool.values() for item in bucket]
+        self._upstream_pool.clear()
+        for _reader, writer, _ts in all_conns:
+            try:
+                writer.close()
+                await writer.wait_closed()
+            except Exception:
+                pass
 
     def _boot_lock(self, ws_id: str, bu_slug: str) -> asyncio.Lock:
         key = (ws_id, bu_slug)
@@ -276,6 +352,7 @@ class LoopbackReverseProxy:
         return self._actual_port
 
     async def stop(self) -> None:
+        await self._close_upstream_pool()
         if self._server is not None:
             server = self._server
             self._server = None
@@ -326,6 +403,17 @@ class LoopbackReverseProxy:
                 return
 
             method, raw_target, http_version = parts[0].upper(), parts[1], parts[2]
+            if (host_err := self._validate_loopback_host_and_origin(headers)) is not None:
+                code, msg = host_err
+                await _send_simple_response(
+                    client_writer,
+                    403,
+                    "Forbidden",
+                    body=f'{{"code":"{code}","message":"{msg}"}}'.encode("utf-8"),
+                    content_type="application/json",
+                    head_only=(method == "HEAD"),
+                )
+                return
             split = urlsplit(raw_target)
             path = split.path or "/"
             query = split.query
@@ -497,7 +585,12 @@ class LoopbackReverseProxy:
         conn_hdr = (_header_value(headers, "connection") or "").lower()
         is_websocket = "websocket" in upgrade_hdr and "upgrade" in conn_hdr
 
-        up_reader, up_writer = await asyncio.open_connection(LOOPBACK_HOST, upstream_port)
+        if is_websocket:
+            up_reader, up_writer = await asyncio.open_connection(LOOPBACK_HOST, upstream_port)
+            reused = False
+        else:
+            up_reader, up_writer, reused = await self._acquire_upstream(upstream_port)
+        keep_upstream = False
         try:
             front_authority = f"{LOOPBACK_HOST}:{self._actual_port}"
             out_headers: list[tuple[str, str]] = []
@@ -512,8 +605,6 @@ class LoopbackReverseProxy:
                     continue
                 if low == "host":
                     has_host = True
-                    # Preserve canonical loopback front authority so `dsh --trusted-host` and
-                    # MCP DNS-rebinding guards consistently match.
                     out_headers.append(("Host", front_authority if bu_slug else value))
                     continue
                 out_headers.append((name, value))
@@ -521,18 +612,34 @@ class LoopbackReverseProxy:
             if not has_host:
                 out_headers.append(("Host", front_authority))
             if not is_websocket:
-                out_headers.append(("Connection", "close"))
+                out_headers.append(("Connection", "keep-alive"))
 
-            req_lines = [f"{method} {upstream_target} {http_version}"]
-            req_lines.extend(f"{k}: {v}" for k, v in out_headers)
-            up_writer.write(("\r\n".join(req_lines) + "\r\n\r\n").encode("latin-1"))
-            await up_writer.drain()
+            req_head_bytes = (
+                "\r\n".join([f"{method} {upstream_target} {http_version}", *(f"{k}: {v}" for k, v in out_headers)])
+                + "\r\n\r\n"
+            ).encode("latin-1")
 
-            if not is_websocket:
-                await _forward_request_body(client_reader, up_writer, headers)
+            async def _send_and_read_head() -> bytes | None:
+                up_writer.write(req_head_bytes)
+                await up_writer.drain()
+                if not is_websocket:
+                    await _forward_request_body(client_reader, up_writer, headers)
+                return await _read_http_head(up_reader)
 
-            # Read upstream response header block
-            raw_resp_head = await _read_http_head(up_reader)
+            try:
+                raw_resp_head = await _send_and_read_head()
+            except (asyncio.IncompleteReadError, ConnectionError, OSError):
+                if reused and method in ("GET", "HEAD") and not _header_value(headers, "content-length") and not _header_value(headers, "transfer-encoding"):
+                    try:
+                        up_writer.close()
+                    except Exception:
+                        pass
+                    up_reader, up_writer = await asyncio.open_connection(LOOPBACK_HOST, upstream_port)
+                    reused = False
+                    raw_resp_head = await _send_and_read_head()
+                else:
+                    raise
+
             if not raw_resp_head:
                 await _send_simple_response(client_writer, 502, "Bad Gateway", body=b"Empty upstream response")
                 return
@@ -540,9 +647,9 @@ class LoopbackReverseProxy:
             resp_status_line, resp_headers = _parse_header_block(raw_resp_head)
             resp_parts = resp_status_line.split(" ", 2)
             resp_status = int(resp_parts[1]) if len(resp_parts) >= 2 and resp_parts[1].isdigit() else 502
+            up_conn_close = "close" in (_header_value(resp_headers, "connection") or "").lower()
 
-            # Self-healing cookie refresh: if browser had a stale `dsh-auth-` cookie from a previous run
-            # and upstream returns 401 on `/bu/{bu_slug}/`, transparently re-auth once with `?token=...`!
+            # Self-healing cookie refresh on stale dsh-auth cookie
             if is_bu_root_nav and resp_status == 401 and bu_slug and auth_token:
                 await _send_simple_response(
                     client_writer,
@@ -589,15 +696,12 @@ class LoopbackReverseProxy:
             client_writer.write(resp_head_bytes)
             await client_writer.drain()
 
-            # WebSocket 101 Switching Protocols -> raw bidirectional TCP pipe!
+            # WebSocket 101 Switching Protocols -> raw bidirectional TCP pipe
             if is_websocket and resp_status == 101:
                 c2u = asyncio.create_task(_pipe_raw_stream(client_reader, up_writer))
                 u2c = asyncio.create_task(_pipe_raw_stream(up_reader, client_writer))
                 try:
-                    _done, pending = await asyncio.wait(
-                        {c2u, u2c},
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
+                    _done, pending = await asyncio.wait({c2u, u2c}, return_when=asyncio.FIRST_COMPLETED)
                     for task in pending:
                         task.cancel()
                         try:
@@ -610,13 +714,49 @@ class LoopbackReverseProxy:
                             task.cancel()
                 return
 
-            # HEAD responses have no body
+            # HEAD / 204 / 304 have no body -> upstream socket stays clean for keep-alive reuse
             if method == "HEAD" or resp_status in (204, 304):
+                keep_upstream = not up_conn_close
                 return
 
-            # Stream upstream HTTP/SSE body to client immediately (never buffer full body in RAM).
             resp_ct = (_header_value(resp_headers, "content-type") or "").lower()
             is_sse = "text/event-stream" in resp_ct
+            resp_te = (_header_value(resp_headers, "transfer-encoding") or "").lower()
+            resp_cl_raw = _header_value(resp_headers, "content-length")
+
+            if not is_sse and "chunked" in resp_te:
+                while True:
+                    size_line = await up_reader.readuntil(b"\r\n")
+                    client_writer.write(size_line)
+                    chunk_size = int(size_line.split(b";", 1)[0].strip(), 16)
+                    if chunk_size == 0:
+                        while True:
+                            trailer = await up_reader.readuntil(b"\r\n")
+                            client_writer.write(trailer)
+                            if trailer == b"\r\n":
+                                break
+                        await client_writer.drain()
+                        keep_upstream = not up_conn_close
+                        return
+                    remaining = chunk_size + 2
+                    while remaining > 0:
+                        data = await up_reader.read(min(_STREAM_CHUNK_BYTES, remaining))
+                        if not data:
+                            return
+                        client_writer.write(data)
+                        remaining -= len(data)
+                    await client_writer.drain()
+            elif not is_sse and resp_cl_raw is not None and resp_cl_raw.strip().isdigit():
+                remaining = int(resp_cl_raw.strip())
+                while remaining > 0:
+                    data = await up_reader.read(min(_STREAM_CHUNK_BYTES, remaining))
+                    if not data:
+                        return
+                    client_writer.write(data)
+                    await client_writer.drain()
+                    remaining -= len(data)
+                keep_upstream = not up_conn_close
+                return
 
             async def _stream_upstream_to_client() -> None:
                 while True:
@@ -629,12 +769,10 @@ class LoopbackReverseProxy:
             if not is_sse:
                 await _stream_upstream_to_client()
             else:
-                # For long-lived SSE streams, also detect browser tab close immediately.
                 async def _watch_client_eof() -> None:
                     try:
                         while True:
-                            data = await client_reader.read(1)
-                            if not data:
+                            if not await client_reader.read(1):
                                 return
                     except (ConnectionError, asyncio.CancelledError, OSError):
                         return
@@ -642,10 +780,7 @@ class LoopbackReverseProxy:
                 stream_task = asyncio.create_task(_stream_upstream_to_client())
                 eof_task = asyncio.create_task(_watch_client_eof())
                 try:
-                    done, pending = await asyncio.wait(
-                        {stream_task, eof_task},
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
+                    done, pending = await asyncio.wait({stream_task, eof_task}, return_when=asyncio.FIRST_COMPLETED)
                     for task in pending:
                         task.cancel()
                         try:
@@ -662,11 +797,14 @@ class LoopbackReverseProxy:
                         if not task.done():
                             task.cancel()
         finally:
-            try:
-                up_writer.close()
-                await up_writer.wait_closed()
-            except Exception:
-                pass
+            if keep_upstream:
+                self._release_upstream(upstream_port, up_reader, up_writer)
+            else:
+                try:
+                    up_writer.close()
+                    await up_writer.wait_closed()
+                except Exception:
+                    pass
 
 
 __all__ = ["LoopbackReverseProxy", "LOOPBACK_HOST"]

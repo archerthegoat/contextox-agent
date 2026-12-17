@@ -11,335 +11,412 @@ from pathlib import Path
 import socket
 import sys
 import threading
-from typing import Any, AsyncIterator, Literal
+from typing import Any, AsyncIterator
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import duckdb
 from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import ValidationError
 
 from contextox import __version__
 from contextox.adapters.base import AdapterSecurityError, utc_now_rfc3339
-from contextox.analytics_duckdb import (
-    AnalyticsError,
-    VarianceWaterfallResult,
-    da_variance_waterfall,
-)
-from contextox.cleansing import (
-    compile_silver_views,
-    inspect_physical_anomalies,
-    propose_cleansing_plan,
-)
-from contextox.credentials import (
-    CredentialUnavailableError,
-    MacKeychain,
-    external_key_source,
-)
+from contextox.analytics_duckdb import AnalyticsError, VarianceWaterfallResult, da_variance_waterfall
+from contextox.cleansing import compile_silver_views, inspect_physical_anomalies, propose_cleansing_plan
+from contextox.credentials import CredentialUnavailableError, MacKeychain, external_key_source
 from contextox.data_seed import seed_finance_ecom_v2
-from contextox.ds_sandbox import (
-    BudgetSimulationReport,
-    ds_register_drift_guard,
-    ds_simulate_budget_scenarios,
-)
+from contextox.ds_sandbox import BudgetSimulationReport, ds_register_drift_guard, ds_simulate_budget_scenarios
 from contextox.local_install import data_directory
 from contextox.mcp_gateway import McpGateway, execute_pep_guarded_preview
 from contextox.models import (
-    AuditReceiptListResponse,
-    BU_TO_MCP_SCOPE,
-    BuId,
-    CleansingCompileRequest,
-    CleansingCompileResponse,
-    CleansingInspectRequest,
-    CleansingInspectResponse,
-    CleansingPlanListResponse,
-    CleansingPlanRecord,
-    CleansingProposeRequest,
-    DbConnectionCreateRequest,
-    DbConnectionListResponse,
-    DbConnectionRecord,
-    DbConnectionStatus,
-    DecisionAdjudicationRecord,
-    DecisionDriftCheckRequest,
-    DecisionDriftCheckResponse,
-    DecisionOverviewResponse,
-    DecisionScenariosPayload,
-    DecisionSignRequest,
-    DecisionSignResponse,
-    DecisionSimulateRequest,
-    DecisionSimulateResponse,
-    DecisionWaterfallPayload,
-    DoctorCheckItem,
-    DoctorReport,
-    ErrorResponse,
-    HealthResponse,
-    KbAssetCreateRequest,
-    KbAssetDetailResponse,
-    KbAssetRecord,
-    KbBusinessConfirmRequest,
-    KbBusinessConfirmResponse,
-    KbCanvasTablesResponse,
-    KbCanvasTablesUpdateRequest,
-    KbCatalogResponse,
-    KbCloneDraftRequest,
-    KbCloneDraftResponse,
-    KbEntryListResponse,
-    KbEntryViewDataResponse,
-    KbFinalApproveRequest,
-    KbFinalApproveResponse,
-    KbGraphResponse,
-    KbLibraryScopeFilter,
-    KbPipelineResponse,
-    KbPushReviewRequest,
-    KbSavedViewCreateRequest,
-    KbSavedViewDeleteResponse,
-    KbSavedViewRecord,
-    KbSchemaDraftRecord,
-    KbSchemaDraftUpdateRequest,
-    KbSearchResponse,
-    KbSuperAdminQuickConfirmRequest,
-    KbSuperAdminQuickConfirmResponse,
-    ModelSettingsResponse,
-    ModelSettingsUpdateRequest,
-    OrgAccessGrantCreateRequest,
-    OrgAccessGrantRecord,
-    OrgAccessGrantRevokeResponse,
-    OrgDepartmentCreateRequest,
-    OrgDepartmentRecord,
-    OrgOverviewResponse,
-    OrgPersonaCreateRequest,
-    OrgPersonaRecord,
-    OrgProcessStatus,
-    OrgProcessWarmResponse,
-    PolicyAuditReceipt,
-    PreviewDeniedResponse,
-    PreviewStage,
-    RedTeamProbeRequest,
-    RedTeamProbeResponse,
-    SeedWorkspaceRequest,
-    SeedWorkspaceResponse,
-    SourceListResponse,
-    SourcePreviewResponse,
-    UploadFileJsonRequest,
-    UploadedFileRecord,
-    Workspace,
-    WorkspaceCreateRequest,
-    WorkspaceListResponse,
+    AuditReceiptListResponse, BU_TO_MCP_SCOPE, BootstrapUiPack, BuId, CantirBootstrapResponse,
+    CleansingCompileRequest, CleansingCompileResponse, CleansingInspectRequest, CleansingInspectResponse,
+    CleansingPlanListResponse, CleansingPlanRecord, CleansingProposeRequest, DbConnectionCreateRequest,
+    DbConnectionListResponse, DbConnectionRecord, DbConnectionStatus, DecisionAdjudicationRecord,
+    DecisionDriftCheckRequest, DecisionDriftCheckResponse, DecisionExportMode, DecisionExportResponse,
+    DecisionOverviewResponse, DecisionSignRequest, DecisionSignResponse, DecisionSimulateRequest,
+    DecisionSimulateResponse, DoctorCheckItem, DoctorReport, DshWebInstanceStatus, ErrorResponse,
+    GrantDecisionRequest, HealthResponse, KbAssetCreateRequest, KbAssetDetailResponse, KbAssetRecord,
+    KbBusinessConfirmRequest, KbBusinessConfirmResponse, KbCanvasTablesResponse, KbCanvasTablesUpdateRequest,
+    KbCatalogResponse, KbCloneDraftRequest, KbCloneDraftResponse, KbEntryListResponse, KbEntryViewDataResponse,
+    KbFinalApproveRequest, KbFinalApproveResponse, KbGraphResponse, KbLibraryScopeFilter, KbPipelineResponse,
+    KbPushReviewRequest, KbSavedViewCreateRequest, KbSavedViewDeleteResponse, KbSavedViewRecord,
+    KbSchemaDraftRecord, KbSchemaDraftUpdateRequest, KbSearchResponse, LockdownSummary,
+    ModelSettingsResponse, ModelSettingsUpdateRequest, OrgAccessGrantCreateRequest, OrgAccessGrantRecord,
+    OrgAccessGrantRevokeResponse, OrgDepartmentCreateRequest, OrgDepartmentRecord, OrgOverviewResponse,
+    OrgPersonaCreateRequest, OrgPersonaRecord, OrgProcessStatus, OrgProcessWarmResponse, PolicyAuditReceipt,
+    PreviewDeniedResponse, PreviewStage, RedTeamProbeRequest, RedTeamProbeResponse, RunEventEnvelope,
+    SeedWorkspaceRequest, SeedWorkspaceResponse, SourceListResponse, SourcePreviewResponse,
+    UploadFileJsonRequest, UploadedFileRecord, Workspace, WorkspaceCreateRequest, WorkspaceListResponse,
 )
-from contextox.policy import (
-    DecisionStateStore,
-    PolicyDeniedError,
-    PolicyEngine,
-    PolicyTokenError,
-)
+from contextox.policy import DecisionStateStore, PolicyDeniedError, PolicyEngine, PolicyTokenError
 from contextox.runtime import (
-    DEFAULT_WEB_MODEL,
-    DEFAULT_WEB_REASONING_EFFORT,
-    DshWebBootError,
-    DshWebPool,
-    EventBroker,
-    REQUIRED_LOCAL_SKILL_BUNDLES,
-    SLUG_TO_BU_ID,
-    WEB_LOCKDOWN_DISABLED_PLUGINS,
-    build_web_lockdown_patch,
-    default_cantir_plugin_entry_path,
-    default_skill_directory,
-    render_lockdown_patch_yaml,
-    resolve_dsh_launch_args,
-    verify_dsh_web_lockdown_with_binary,
+    DEFAULT_WEB_MODEL, DEFAULT_WEB_REASONING_EFFORT, DshWebBootError, DshWebPool, EventBroker,
+    REQUIRED_LOCAL_SKILL_BUNDLES, SLUG_TO_BU_ID, WEB_LOCKDOWN_DISABLED_PLUGINS, build_web_lockdown_patch,
+    default_cantir_plugin_entry_path, default_skill_directory, render_lockdown_patch_yaml,
+    resolve_dsh_launch_args, verify_dsh_web_lockdown_with_binary,
 )
+from contextox.scenarios.pack import get_default_scenario_pack
 from contextox.store import (
-    GovernanceStore,
-    MAX_UPLOAD_BYTES,
-    StoreConflictError,
-    StoreNotFoundError,
-    StorePermissionError,
-    StoreValidationError,
+    GovernanceStore, MAX_UPLOAD_BYTES, StoreConflictError, StoreNotFoundError,
+    StorePermissionError, StoreValidationError,
 )
 
 LOOPBACK_HOST = "127.0.0.1"
 DEFAULT_BOOTSTRAP_WORKSPACE_NAME = "Qinglan Oct-2026 Governance"
 
-
-class DshWebInstanceStatus(BaseModel):
-    """Non-secret runtime status of one OS-isolated `dsh --profile web` BU process."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    workspace_id: str
-    bu_id: BuId
-    bu_slug: Literal["finance", "ecommerce", "federation"]
-    mcp_scope: str
-    status: Literal["running", "stopped", "error"]
-    pid: int | None = None
-    port: int | None = None
-    rss_mb: float | None = None
-    public_url: str
-    path_prefix: str
-
-
-class LockdownSummary(BaseModel):
-    """Declarative `dsh --profile web` Lockdown posture summary for the Cantir UI."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    profile: str = "web"
-    telemetry_disabled: bool = True
-    session_log_deepseek_disabled: bool = True
-    otel_disabled: bool = True
-    coding_tools_disabled: bool = True
-    disabled_plugin_count: int
-    skill_isolation_enforced: bool = True
-    mcp_env_bound: bool = True
-
-
-class CantirBootstrapResponse(BaseModel):
-    """Single-call hydration payload for `plugins/cantir-ui` inside `dsh --profile web`."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    workspace_id: str
-    workspace_name: str
-    enterprise_name: str
-    actor_mode: Literal["local-simulated-bu-actor"] = "local-simulated-bu-actor"
-    seeded: bool
-    silver_ready: bool = False
-    total_rows: int
-    table_count: int
-    bu_instances: list[DshWebInstanceStatus]
-    doctor_ok: bool
-    lockdown_summary: LockdownSummary
-    default_model: str
-    reasoning_effort: str
-    api_key_configured: bool
-    api_key_source: str
-
-
-def _detect_api_key_source() -> tuple[bool, str]:
-    """Safely detect whether an API key is configured without ever reading or echoing secrets."""
-    ext = external_key_source()
-    if ext is not None:
-        return True, ext
-    try:
-        if MacKeychain().contains():
-            return True, "keychain"
-        return False, "missing"
-    except CredentialUnavailableError:
-        return False, "unavailable"
-
+_ALLOWED_ACTOR_ROLES: frozenset[str] = frozenset(
+    {"super_admin", "federation_mediator", "bu_analyst", "kb_admin", "fin_bu_owner", "ecom_bu_owner", "org_admin"}
+)
+_BU_LABEL_ZH: dict[str, str] = {"fin_bu": "财务部", "ecom_bu": "电商部", "federation_mediator": "跨部门协同"}
+_AUDIT_TOOL_LABELS_ZH: dict[str, str] = {
+    "de_list_bu_datasets": "查询部门数据源目录",
+    "de_profile_dataset": "只读数据表画像",
+    "de_inspect_physical_anomalies": "物理脏数据扫描",
+    "de_propose_cleansing_plan": "生成清洗方案",
+    "de_compile_silver_views": "编译标准清洗视图",
+    "de_detect_cross_bu_conflicts": "跨部门口径对账",
+    "kb_get_evidence_bundle": "分页读取对账证据",
+    "kb_get_pipeline_status": "查询知识库治理进度",
+    "kb_list_knowledge_base": "浏览企业知识库目录",
+    "kb_select_workspace_tables": "编排知识库画布源表",
+    "kb_preview_source_sample": "受控样本预览",
+    "kb_propose_json_schema": "编辑元数据草案",
+    "kb_search_knowledge": "知识库全文检索",
+    "kb_get_knowledge_graph": "读取双向知识图谱",
+    "kb_read_asset": "精读知识资产",
+    "kb_entry_view_data": "读取知识模型多视图",
+    "kb_business_confirm": "双部门业务口径确认",
+    "kb_final_approve": "知识库终审发布",
+    "da_query_contract_metric": "核心经营指标查询",
+    "da_variance_waterfall": "收入与营销归因瀑布",
+    "da_cohort_breakdown": "渠道与会员漏斗拆解",
+    "da_sku_cost_quantile_drilldown": "脱敏商品成本分位下钻",
+    "ds_fit_channel_elasticity": "渠道边际弹性拟合",
+    "ds_simulate_budget_scenarios": "预算压降四方案仿真",
+    "ds_register_drift_guard": "次月漂移守卫检测",
+    "gov_submit_dual_bu_decision_card": "查看双边会签卡片",
+    "gov_list_approved_contracts": "查询已生效契约",
+    "gov_test_raw_table_access": "原始表权限红队核验",
+    "gov_request_cross_bu_grant": "申请跨部门脱敏授权",
+    "org_grant_issue": "签发跨部门脱敏授权",
+    "org_grant_approve": "审批通过跨部门授权",
+    "org_grant_reject": "驳回跨部门授权申请",
+    "org_grant_revoke": "撤销跨部门授权",
+    "decisions_overview": "读取跨部门决策总览",
+    "decision_sign": "跨部门决策会签",
+    "decision_export": "导出双部门决策产物",
+    "mcp_auth_middleware": "MCP 令牌鉴权守卫",
+    "redteam_probe": "安全边界红队验证",
+}
+_STARTER_PROMPTS_BY_BU: dict[str, list[str]] = {
+    "fin_bu": [
+        "请核对 10 月财务净确收与电商侧口径之间的主要差异项，并说明权责营销费用的构成。",
+        "如果 Q4 需要压降 20% 营销预算，按财务真实净 ROI 口径评估哪套预算分配方案对边际贡献更优？",
+        "我想评估高退货渠道的商品采购成本结构，财务视角如何合规申请跨部门脱敏下钻？",
+    ],
+    "ecom_bu": [
+        "请梳理 10 月各投放渠道的 GMV、退货表现与净 ROI 差异，并检查高价值会员渠道的保护状态。",
+        "帮我检索知识库中关于会员分级保护与退货豁免口径的最新业务词典。",
+        "如果按 20% 目标压降 Q4 投放预算，对比一刀切与保护核心渠道的约束仿真结果。",
+    ],
+    "federation_mediator": [
+        "请拆解 10 月跨部门收入确认与权责营销费用差异，并列出当前各渠道的真实经营排序。",
+        "基于最新清洗标准表运行 20% 预算削减四方案对比，并展示当前双部门会签卡片状态。",
+        "检查 11 月各渠道关键经营指标是否存在异常漂移风险，评估是否需要触发预算冻结护栏。",
+    ],
+}
 
 _doctor_cache_lock = threading.Lock()
 _doctor_binary_cache: dict[tuple[str, int, str, str], tuple[bool, str]] = {}
 _doctor_duckdb_version_cache: str | None = None
 
 
-def _compute_skills_digest(skills_dir: Path) -> str:
-    h = hashlib.sha256()
-    if skills_dir.is_dir():
-        for md in sorted(skills_dir.glob("*/SKILL.md")):
-            try:
-                st = md.stat()
-                h.update(f"{md.relative_to(skills_dir)}:{st.st_mtime_ns}:{st.st_size}\n".encode("utf-8"))
-            except OSError:
-                continue
-    return h.hexdigest()[:16]
+def _detect_api_key_source() -> tuple[bool, str]:
+    ext = external_key_source()
+    if ext is not None:
+        return True, ext
+    try:
+        return (True, "keychain") if MacKeychain().contains() else (False, "missing")
+    except CredentialUnavailableError:
+        return False, "unavailable"
+
+
+def _validate_settings_base_url(base_url: str | None) -> str | None:
+    """Allow ONLY empty/None, https://api.deepseek.com[/...], http://127.0.0.1[:port][/...], or http://localhost[:port][/...]."""
+    if base_url is None:
+        return None
+    cleaned = base_url.strip()
+    if not cleaned:
+        return None
+    parsed = urlsplit(cleaned)
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise StoreValidationError("disallowed_base_url", "模型接口地址不可包含凭证、查询参数或非法组件。")
+    host = (parsed.hostname or "").lower()
+    scheme = (parsed.scheme or "").lower()
+    if scheme == "https" and host == "api.deepseek.com" and parsed.port in (None, 443):
+        return cleaned.rstrip("/")
+    if scheme == "http" and host in ("127.0.0.1", "localhost"):
+        return cleaned.rstrip("/")
+    raise StoreValidationError(
+        "disallowed_base_url",
+        "仅允许配置 https://api.deepseek.com 或本机回环地址（http://127.0.0.1 / http://localhost），已拒绝外部地址。",
+    )
+
+
+def _build_ui_pack() -> BootstrapUiPack:
+    pack = get_default_scenario_pack()
+    col_labels = {c.key: c.label_zh for c in pack.channel_sku_columns}
+    col_labels.update({m.key: m.label_zh for m in pack.rev_metrics})
+    return BootstrapUiPack(
+        pack_id=pack.pack_id,
+        table_labels_zh=pack.table_label_map(),
+        column_labels_zh=col_labels,
+        channel_labels_zh=dict(pack.dimensions.get("channel_id") or {}),
+        audit_tool_labels_zh=dict(_AUDIT_TOOL_LABELS_ZH),
+        starter_prompts_by_bu={k: list(v) for k, v in _STARTER_PROMPTS_BY_BU.items()},
+    )
+
+
+def _localize_receipt(receipt: PolicyAuditReceipt, table_labels: dict[str, str]) -> PolicyAuditReceipt:
+    tool_zh = _AUDIT_TOOL_LABELS_ZH.get(receipt.tool_name, receipt.tool_name)
+    raw_res = receipt.target_resource
+    inner = raw_res.split(":", 1)[1] if ":" in raw_res else raw_res
+    if raw_res in table_labels:
+        res_zh = f"{table_labels[raw_res]}（{raw_res}）"
+    elif inner in table_labels:
+        prefix = "清洗视图 · " if raw_res.startswith("silver:") else ""
+        res_zh = f"{prefix}{table_labels[inner]}"
+    elif raw_res.startswith("decisions_overview:"):
+        res_zh = "跨部门决策总览"
+    elif raw_res.startswith("decision_export:"):
+        res_zh = "双部门决策导出产物"
+    elif raw_res.startswith("decision:"):
+        res_zh = "跨部门双边会签单"
+    elif raw_res.startswith("kb_asset:"):
+        res_zh = f"知识资产（{inner}）"
+    elif raw_res.startswith("kb_search:"):
+        res_zh = "企业知识库检索"
+    elif raw_res.startswith("kb_graph:"):
+        res_zh = "企业知识图谱"
+    elif raw_res.startswith("kb_entry:"):
+        res_zh = f"知识库模型（{inner}）"
+    elif raw_res.startswith("/mcp/"):
+        res_zh = f"MCP 网关接口 {raw_res}"
+    else:
+        res_zh = raw_res
+    dec_zh = {"allow": "已放行", "deny": "已拦截", "redact": "脱敏放行", "suppress_k_anonymity": "k-匿名抑制"}.get(
+        receipt.decision, receipt.decision
+    )
+    detail_zh = receipt.detail if any("\u4e00" <= ch <= "\u9fff" for ch in receipt.detail) else f"{tool_zh} · {res_zh}（{dec_zh}）"
+    return receipt.model_copy(update={"tool_label_zh": tool_zh, "resource_label_zh": res_zh, "detail_zh": detail_zh})
 
 
 def _compute_doctor_lockdown_cache_key(resolved_skills: Path) -> tuple[str, int, str, str]:
     try:
-        launch_args = resolve_dsh_launch_args()
-        bin_path = str(Path(launch_args[0]).resolve())
-        bin_mtime_ns = Path(launch_args[0]).stat().st_mtime_ns
+        bin_p = Path(resolve_dsh_launch_args()[0]).resolve()
+        bin_path, bin_mtime = str(bin_p), bin_p.stat().st_mtime_ns
     except Exception:
-        bin_path = "unavailable"
-        bin_mtime_ns = 0
-    skills_digest = _compute_skills_digest(resolved_skills)
-    web_yaml = render_lockdown_patch_yaml(
-        build_web_lockdown_patch("federation_mediator", resolved_skills)
-    )
-    patch_hash = hashlib.sha256(web_yaml.encode("utf-8")).hexdigest()[:16]
-    return (bin_path, bin_mtime_ns, skills_digest, patch_hash)
+        bin_path, bin_mtime = "unavailable", 0
+    h = hashlib.sha256()
+    if resolved_skills.is_dir():
+        for md in sorted(resolved_skills.glob("*/SKILL.md")):
+            try:
+                st = md.stat()
+                h.update(f"{md.relative_to(resolved_skills)}:{st.st_mtime_ns}:{st.st_size}\n".encode("utf-8"))
+            except OSError:
+                continue
+    web_yaml = render_lockdown_patch_yaml(build_web_lockdown_patch("federation_mediator", resolved_skills))
+    return (bin_path, bin_mtime, h.hexdigest()[:16], hashlib.sha256(web_yaml.encode("utf-8")).hexdigest()[:16])
 
 
-def _build_waterfall_payload(wf: VarianceWaterfallResult) -> DecisionWaterfallPayload:
-    return DecisionWaterfallPayload(
-        fiscal_month=wf.fiscal_month,
-        revenue_bridge=wf.revenue_waterfall,
-        marketing_bridge=wf.marketing_waterfall,
-        channels=wf.channel_breakdown,
-        ecom_gmv_wan=wf.ecom_gmv_wan,
-        ecom_valid_order_wan=wf.ecom_valid_order_wan,
-        fin_net_recognized_rev_wan=wf.fin_net_recognized_rev_wan,
-        ecom_direct_ad_spend_wan=wf.ecom_direct_ad_spend_wan,
-        fin_kol_accrual_wan=wf.fin_kol_accrual_wan,
-        fin_accrued_mktg_wan=wf.fin_accrued_mktg_wan,
-        ecom_gmv_roi=wf.ecom_gmv_roi,
-        fin_net_roi=wf.fin_net_roi,
-        roi_illusion_gap=wf.roi_illusion_gap,
-        cogs_platform_reverse_wan=wf.cogs_platform_reverse_wan,
-        pre_mktg_gross_margin_wan=wf.pre_mktg_gross_margin_wan,
-        cm2_margin_wan=wf.cm2_margin_wan,
-        v6_t30_exemption_impact=wf.v6_t30_exemption_impact,
-        ranking_inversion_detected=wf.ranking_inversion_detected,
-        suppressed_bucket_count=wf.suppressed_bucket_count,
-        all_suppressed=wf.all_suppressed,
-        evidence_ref=wf.evidence_ref,
-    )
-
-
-def _build_scenarios_payload(sim: BudgetSimulationReport) -> DecisionScenariosPayload:
-    return DecisionScenariosPayload(
-        fiscal_month=sim.fiscal_month,
-        target_cut_pct=sim.target_cut_pct,
-        target_cut_wan=sim.target_cut_wan,
-        protect_channels=sim.protect_channels,
-        protect_vip_tiers=sim.protect_vip_tiers,
-        max_single_channel_cut_pct=sim.max_single_channel_cut_pct,
-        baseline_spend_wan=sim.baseline_spend_wan,
-        baseline_gmv_wan=sim.baseline_gmv_wan,
-        baseline_net_rev_wan=sim.baseline_net_rev_wan,
-        baseline_cm2_wan=sim.baseline_cm2_wan,
-        baseline_net_roi=sim.baseline_net_roi,
-        v6_t30_exemption_impact=sim.v6_t30_exemption_impact,
-        recommended_scenario_id=sim.recommended_scenario_id,
-        recommendation_rationale_zh=sim.recommendation_rationale_zh,
-        items=sim.scenarios,
-        constraints_checked=sim.constraints_checked,
-        evidence_ref=sim.evidence_ref,
-    )
-
-
-def _make_workspace_etag(rev: int, *scope_parts: str) -> str:
-    if not scope_parts:
-        return f'W/"rev-{rev}"'
-    digest = hashlib.sha256("|".join(scope_parts).encode("utf-8")).hexdigest()[:10]
-    return f'W/"rev-{rev}-{digest}"'
-
-
-def _if_none_match_hit(request: Request, etag: str) -> bool:
+def _etag_gate(request: Request, response: Response, rev: int, *scope_parts: str) -> Response | None:
+    """Generic weak-ETag validator & response header setter."""
+    digest = hashlib.sha256("|".join(scope_parts).encode("utf-8")).hexdigest()[:10] if scope_parts else ""
+    etag = f'W/"rev-{rev}-{digest}"' if digest else f'W/"rev-{rev}"'
     raw = request.headers.get("if-none-match")
-    if not raw:
-        return False
-    norm_target = etag.strip()
-    weak_target = norm_target[2:] if norm_target.startswith("W/") else norm_target
-    for part in raw.split(","):
-        cand = part.strip()
-        if cand == "*":
-            return True
-        weak_cand = cand[2:] if cand.startswith("W/") else cand
-        if weak_cand == weak_target:
-            return True
-    return False
+    if raw:
+        target = etag[2:] if etag.startswith("W/") else etag
+        for part in raw.split(","):
+            cand = part.strip()
+            if cand == "*" or (cand[2:] if cand.startswith("W/") else cand) == target:
+                return Response(
+                    status_code=304,
+                    headers={"ETag": etag, "X-Workspace-Revision": str(rev), "Cache-Control": "no-cache"},
+                )
+    response.headers["ETag"] = etag
+    response.headers["X-Workspace-Revision"] = str(rev)
+    response.headers["Cache-Control"] = "no-cache"
+    return None
 
 
-def _not_modified_response(etag: str, rev: int) -> Response:
-    return Response(
-        status_code=304,
-        headers={
-            "ETag": etag,
-            "X-Workspace-Revision": str(rev),
-            "Cache-Control": "no-cache",
+def _event_visible_to(env: RunEventEnvelope, actor_bu: BuId | None, actor_role: str) -> bool:
+    if actor_bu is None or actor_role == "super_admin":
+        return True
+    return env.bu_id is None or env.bu_id == "federation_mediator" or env.bu_id == actor_bu
+
+
+def _build_drift_summary_zh(ev: Any, reopened_ids: list[str]) -> str:
+    ch_labels = get_default_scenario_pack().dimensions.get("channel_id") or {}
+    ch_zh = ch_labels.get(ev.channel_id or "", ev.channel_id or "全渠道")
+    metric_zh = {"return_rate_pct": "退货率", "net_roi": "财务净 ROI", "cm2_wan": "边际贡献 CM2"}.get(ev.metric_name, "核心监测指标")
+    if ev.breached:
+        reopen_note = f"，已自动重开 {len(reopened_ids)} 份跨部门会签单" if reopened_ids else ""
+        return f"高危漂移预警：{ev.observed_month}「{ch_zh}」{metric_zh}升至 {ev.observed_value:.1f}%（突破 {ev.threshold_pct:.1f}% 警戒线），建议立即冻结 ¥{ev.freeze_budget_wan:.0f}万 预算{reopen_note}。"
+    return f"漂移监测正常：{ev.observed_month}「{ch_zh}」{metric_zh}为 {ev.observed_value:.1f}%，处于 {ev.threshold_pct:.1f}% 安全护栏以内，无需冻结预算。"
+
+
+def _build_decision_export(
+    *,
+    adj: DecisionAdjudicationRecord,
+    mode: DecisionExportMode,
+    silver_rev: str,
+    waterfall: VarianceWaterfallResult | None,
+    scenarios: BudgetSimulationReport | None,
+    drift_guard: Any | None,
+    audit_receipt_id: str,
+) -> DecisionExportResponse:
+    """Build tier-redacted Dual-Mode Decision Export (`brief` or `context_pack`) with shared canonical SHA-256."""
+    selected_sc = next((s for s in (scenarios.scenarios if scenarios else []) if s.scenario_id == adj.selected_scenario_id), None)
+    allocations = (
+        [
+            {
+                "channel_id": a.channel_id,
+                "channel_label_zh": a.channel_name_zh,
+                "protected": a.protected,
+                "before_spend_wan": a.before_spend_wan,
+                "after_spend_wan": a.after_spend_wan,
+                "cut_pct": a.cut_pct,
+                "projected_net_rev_wan": a.projected_net_rev_wan,
+                "projected_cm2_wan": a.projected_cm2_wan,
+                "projected_net_roi": a.projected_net_roi,
+            }
+            for a in selected_sc.allocations
+        ]
+        if selected_sc is not None
+        else []
+    )
+    canonical_pack: dict[str, Any] = {
+        "schema": "cantir.decision_context_pack.v1",
+        "workspace_id": adj.workspace_id,
+        "adjudication_id": adj.adjudication_id,
+        "contract_id": adj.contract_id,
+        "title_zh": adj.title_zh,
+        "status": adj.status,
+        "selected_scenario_id": adj.selected_scenario_id,
+        "target_cut_pct": adj.target_cut_pct,
+        "silver_revision": silver_rev,
+        "evidence_view_hash": adj.evidence_view_hash or (waterfall.evidence_ref.view_hash if waterfall else ""),
+        "k_min": waterfall.evidence_ref.k_min if waterfall else 10,
+        "signoffs": {
+            "fin_bu": {"signed": adj.fin_signed, "signed_by": adj.fin_signed_by, "signed_at": adj.fin_signed_at, "receipt_id": adj.fin_receipt_id},
+            "ecom_bu": {"signed": adj.ecom_signed, "signed_by": adj.ecom_signed_by, "signed_at": adj.ecom_signed_at, "receipt_id": adj.ecom_receipt_id},
+            "contract_bound_at": adj.contract_bound_at,
         },
+        "drift_status": {
+            "frozen_budget_wan": adj.frozen_budget_wan,
+            "reopen_reason": adj.drift_reopen_reason_zh,
+            "guard_status": drift_guard.status if drift_guard else "NOT_EVALUATED",
+            "observed_value": drift_guard.observed_value if drift_guard else None,
+        },
+        "metric_definitions": {
+            "net_recognized_revenue": "财务总账确收口径（剔除未签收、跨期退货与 V6 T+30 豁免备付）",
+            "accrued_marketing_spend": "直投消耗 + 财务权责达人坑位补计",
+            "cm2": "财务净确收 - 商品成本 - 履约物流 - 全口径权责营销",
+        },
+        "waterfall_summary": (
+            {
+                "fiscal_month": waterfall.fiscal_month,
+                "ecom_gmv_wan": waterfall.ecom_gmv_wan,
+                "ecom_valid_order_wan": waterfall.ecom_valid_order_wan,
+                "fin_net_recognized_rev_wan": waterfall.fin_net_recognized_rev_wan,
+                "fin_accrued_mktg_wan": waterfall.fin_accrued_mktg_wan,
+                "cm2_margin_wan": waterfall.cm2_margin_wan,
+                "fin_net_roi": waterfall.fin_net_roi,
+            }
+            if waterfall is not None
+            else None
+        ),
+        "selected_scenario_summary": (
+            {
+                "label_zh": selected_sc.label_zh,
+                "after_total_spend_wan": selected_sc.after_total_spend_wan,
+                "total_spend_cut_wan": selected_sc.total_spend_cut_wan,
+                "projected_net_rev_wan": selected_sc.projected_net_rev_wan,
+                "projected_cm2_wan": selected_sc.projected_cm2_wan,
+                "projected_net_roi": selected_sc.projected_net_roi,
+            }
+            if selected_sc is not None
+            else None
+        ),
+        "allocations": allocations,
+    }
+    canonical_json = json.dumps(canonical_pack, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    export_sha256 = hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
+    slug = adj.contract_id or adj.adjudication_id
+    status_zh = "已双边签收生效" if adj.status == "BOUND_CONTRACT" else "漂移预警重开留档"
+
+    alloc_lines = [
+        f"| {a['channel_label_zh']} ({a['channel_id']}) | ¥{a['before_spend_wan']:.1f}万 | ¥{a['after_spend_wan']:.1f}万 | {a['cut_pct']*100:.1f}% | ¥{a['projected_cm2_wan']:.1f}万 | {a['projected_net_roi']:.2f}x |"
+        for a in allocations
+    ]
+    brief_md = "\n".join(
+        [
+            f"# 跨部门决策执行纪要：{adj.title_zh}",
+            "",
+            f"- **契约编号**：`{adj.contract_id or '待重新签收'}` · **状态**：{status_zh}",
+            f"- **选定方案**：`{adj.selected_scenario_id}`（目标压降 {adj.target_cut_pct * 100:.0f}%）",
+            f"- **证据指纹**：`{canonical_pack['evidence_view_hash'][:16]}` · **导出校验 SHA-256**：`{export_sha256[:16]}`",
+            f"- **双边会签回执**：财务部 `{adj.fin_signed_by or '-'}`（`{adj.fin_receipt_id or '-'}`） × 电商部 `{adj.ecom_signed_by or '-'}`（`{adj.ecom_receipt_id or '-'}`）",
+            f"- **漂移守卫冻结额度**：¥{adj.frozen_budget_wan:.1f}万（仅聚合脱敏指标，k≥{canonical_pack['k_min']}，零原始明细）",
+            "",
+            "## 渠道预算分配摘要",
+            "",
+            "| 渠道 | 原预算 | 调整后预算 | 压降幅度 | 预计 CM2 | 财务净 ROI |",
+            "| --- | ---: | ---: | ---: | ---: | ---: |",
+            *(alloc_lines or ["| （暂无渠道明细） | - | - | - | - | - |"]),
+            "",
+            f"_审计回执：`{audit_receipt_id}`_",
+        ]
+    )
+    if mode == "brief":
+        return DecisionExportResponse(
+            workspace_id=adj.workspace_id,
+            adjudication_id=adj.adjudication_id,
+            contract_id=adj.contract_id,
+            status=adj.status,
+            mode="brief",
+            filename=f"{slug}_brief.md",
+            content_type="text/markdown; charset=utf-8",
+            content=brief_md,
+            memory_md=None,
+            export_sha256=export_sha256,
+            audit_receipt_id=audit_receipt_id,
+        )
+
+    memory_md = "\n".join(
+        [
+            f"# Cantir Decision Memory ({slug})",
+            f"- status: {adj.status} | scenario: {adj.selected_scenario_id} | cut: {adj.target_cut_pct*100:.0f}%",
+            f"- contract_id: {adj.contract_id or 'REOPENED'} | evidence_hash: {canonical_pack['evidence_view_hash']}",
+            f"- export_sha256: {export_sha256} | k_min: {canonical_pack['k_min']}",
+            f"- signoffs: fin={adj.fin_receipt_id or 'cleared'}, ecom={adj.ecom_receipt_id or 'cleared'}",
+            f"- frozen_budget_wan: {adj.frozen_budget_wan:.1f}",
+        ]
+    )
+    return DecisionExportResponse(
+        workspace_id=adj.workspace_id,
+        adjudication_id=adj.adjudication_id,
+        contract_id=adj.contract_id,
+        status=adj.status,
+        mode="context_pack",
+        filename=f"{slug}_context_pack.json",
+        content_type="application/json; charset=utf-8",
+        content=canonical_json,
+        memory_md=memory_md,
+        export_sha256=export_sha256,
+        audit_receipt_id=audit_receipt_id,
     )
 
 
@@ -355,196 +432,77 @@ def build_doctor_report(
     checks: list[DoctorCheckItem] = []
 
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-    py_ok = sys.version_info >= (3, 14) and sys.version_info < (3, 15)
-    checks.append(
-        DoctorCheckItem(
-            check_id="python_version",
-            label="Python Runtime",
-            status="PASS" if py_ok else "FAIL",
-            detail=f"Python {py_ver} (requires >=3.14,<3.15).",
-            blocking=True,
-        )
-    )
+    py_ok = (3, 14) <= sys.version_info[:2] < (3, 15)
+    checks.append(DoctorCheckItem(check_id="python_version", label="Python Runtime", status="PASS" if py_ok else "FAIL", detail=f"Python {py_ver} (requires >=3.14,<3.15).", blocking=True))
 
-    # SQLite WAL + foreign keys check (reuse live store when supplied to avoid re-running _init_schema)
     try:
         if store is not None:
-            ro_con = store._ro_connect()
-            mode = ro_con.execute("PRAGMA journal_mode").fetchone()
-            fk = ro_con.execute("PRAGMA foreign_keys").fetchone()
+            ro = store._ro_connect()
+            mode, fk = ro.execute("PRAGMA journal_mode").fetchone(), ro.execute("PRAGMA foreign_keys").fetchone()
         else:
             data_dir.mkdir(parents=True, exist_ok=True)
-            temp_store = GovernanceStore(data_dir)
+            tmp = GovernanceStore(data_dir)
             try:
-                con = temp_store._connect()
+                con = tmp._connect()
                 try:
-                    mode = con.execute("PRAGMA journal_mode").fetchone()
-                    fk = con.execute("PRAGMA foreign_keys").fetchone()
+                    mode, fk = con.execute("PRAGMA journal_mode").fetchone(), con.execute("PRAGMA foreign_keys").fetchone()
                 finally:
                     con.close()
             finally:
-                temp_store.close()
-        checks.append(
-            DoctorCheckItem(
-                check_id="sqlite_store",
-                label="SQLite Governance Store",
-                status="PASS",
-                detail=(
-                    f"cantir_v2.db ready (journal_mode={mode[0] if mode else 'unknown'}, "
-                    f"foreign_keys={'ON' if fk and fk[0] == 1 else 'OFF'})."
-                ),
-                blocking=True,
-            )
-        )
+                tmp.close()
+        checks.append(DoctorCheckItem(check_id="sqlite_store", label="SQLite Governance Store", status="PASS", detail=f"cantir_v2.db ready (journal_mode={mode[0] if mode else 'unknown'}, foreign_keys={'ON' if fk and fk[0] == 1 else 'OFF'}).", blocking=True))
     except Exception as exc:
-        checks.append(
-            DoctorCheckItem(
-                check_id="sqlite_store",
-                label="SQLite Governance Store",
-                status="FAIL",
-                detail=f"SQLite initialization failed: {exc}",
-                blocking=True,
-            )
-        )
+        checks.append(DoctorCheckItem(check_id="sqlite_store", label="SQLite Governance Store", status="FAIL", detail=f"SQLite initialization failed: {exc}", blocking=True))
 
-    # DuckDB readiness check (cached immutable version string unless refresh=True)
     try:
         ver_str = None if refresh else _doctor_duckdb_version_cache
         if ver_str is None:
             con = duckdb.connect(":memory:")
             try:
-                ver_row = con.execute("SELECT version()").fetchone()
+                vr = con.execute("SELECT version()").fetchone()
             finally:
                 con.close()
-            ver_str = str(ver_row[0]) if ver_row else str(duckdb.__version__)
+            ver_str = str(vr[0]) if vr else str(duckdb.__version__)
             _doctor_duckdb_version_cache = ver_str
-        checks.append(
-            DoctorCheckItem(
-                check_id="duckdb_engine",
-                label="DuckDB Analytics Engine",
-                status="PASS",
-                detail=f"DuckDB {ver_str} ready (read-only Silver materialized table engine).",
-                blocking=True,
-            )
-        )
+        checks.append(DoctorCheckItem(check_id="duckdb_engine", label="DuckDB Analytics Engine", status="PASS", detail=f"DuckDB {ver_str} ready (read-only Silver materialized table engine).", blocking=True))
     except Exception as exc:
-        checks.append(
-            DoctorCheckItem(
-                check_id="duckdb_engine",
-                label="DuckDB Analytics Engine",
-                status="FAIL",
-                detail=f"DuckDB check failed: {exc}",
-                blocking=True,
-            )
-        )
+        checks.append(DoctorCheckItem(check_id="duckdb_engine", label="DuckDB Analytics Engine", status="FAIL", detail=f"DuckDB check failed: {exc}", blocking=True))
 
-    # Official Python MCP SDK check
     try:
         from mcp.server.mcpserver import MCPServer
         from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
         _ = (MCPServer, StreamableHTTPSessionManager)
-        checks.append(
-            DoctorCheckItem(
-                check_id="mcp_sdk",
-                label="Python MCP Gateway SDK",
-                status="PASS",
-                detail="mcp.server.mcpserver.MCPServer & StreamableHTTPSessionManager ready.",
-                blocking=True,
-            )
-        )
+        checks.append(DoctorCheckItem(check_id="mcp_sdk", label="Python MCP Gateway SDK", status="PASS", detail="mcp.server.mcpserver.MCPServer & StreamableHTTPSessionManager ready.", blocking=True))
     except Exception as exc:
-        checks.append(
-            DoctorCheckItem(
-                check_id="mcp_sdk",
-                label="Python MCP Gateway SDK",
-                status="FAIL",
-                detail=f"MCP SDK unavailable: {exc}",
-                blocking=True,
-            )
-        )
+        checks.append(DoctorCheckItem(check_id="mcp_sdk", label="Python MCP Gateway SDK", status="FAIL", detail=f"MCP SDK unavailable: {exc}", blocking=True))
 
-    # DeepSeek Harness bundled dsh binary + declarative Web Lockdown Patch check (memoized by binary+skill+patch digest)
     resolved_skills = skill_dir or default_skill_directory()
     cache_key = _compute_doctor_lockdown_cache_key(resolved_skills)
-    cached_binary: tuple[bool, str] | None = None
+    cached_bin: tuple[bool, str] | None = None
     if not refresh:
         with _doctor_cache_lock:
-            cached_binary = _doctor_binary_cache.get(cache_key)
-    if cached_binary is not None:
-        web_ok, web_detail = cached_binary
+            cached_bin = _doctor_binary_cache.get(cache_key)
+    if cached_bin is not None:
+        web_ok, web_detail = cached_bin
     else:
         web_ok, web_detail = verify_dsh_web_lockdown_with_binary(resolved_skills)
         with _doctor_cache_lock:
             _doctor_binary_cache[cache_key] = (web_ok, web_detail)
-    checks.append(
-        DoctorCheckItem(
-            check_id="dsh_web_lockdown",
-            label="DeepSeek Harness Web Profile Lockdown",
-            status="PASS" if web_ok else "FAIL",
-            detail=web_detail,
-            blocking=True,
-        )
-    )
+    checks.append(DoctorCheckItem(check_id="dsh_web_lockdown", label="DeepSeek Harness Web Profile Lockdown", status="PASS" if web_ok else "FAIL", detail=web_detail, blocking=True))
 
-    # Local BU skill check (DE + DA + DS bundles)
-    missing_skills = [
-        name
-        for name in REQUIRED_LOCAL_SKILL_BUNDLES
-        if not (resolved_skills / name / "SKILL.md").is_file()
-    ]
-    checks.append(
-        DoctorCheckItem(
-            check_id="local_skills",
-            label="BU-Scoped DE/DA/DS Skill Bundles",
-            status="PASS" if not missing_skills else "FAIL",
-            detail=(
-                f"Verified {len(REQUIRED_LOCAL_SKILL_BUNDLES)} local skill bundles "
-                f"({', '.join(REQUIRED_LOCAL_SKILL_BUNDLES)}; host skill discovery disabled)."
-                if not missing_skills
-                else f"Missing required local skill bundle(s): {', '.join(missing_skills)}"
-            ),
-            blocking=True,
-        )
-    )
+    missing = [n for n in REQUIRED_LOCAL_SKILL_BUNDLES if not (resolved_skills / n / "SKILL.md").is_file()]
+    checks.append(DoctorCheckItem(check_id="local_skills", label="BU-Scoped DE/DA/DS Skill Bundles", status="PASS" if not missing else "FAIL", detail=f"Verified {len(REQUIRED_LOCAL_SKILL_BUNDLES)} local skill bundles ({', '.join(REQUIRED_LOCAL_SKILL_BUNDLES)}; host skill discovery disabled)." if not missing else f"Missing required local skill bundle(s): {', '.join(missing)}", blocking=True))
 
-    # Model credentials status (non-blocking: deterministic_local works offline without key)
-    key_ok, key_source = _detect_api_key_source()
-    checks.append(
-        DoctorCheckItem(
-            check_id="model_credentials",
-            label="Live Model Credentials (Optional for Deterministic Mode)",
-            status="PASS" if key_ok else "WARN",
-            detail=(
-                f"API credential configured via {key_source} (live dsh_live execution enabled)."
-                if key_ok
-                else f"No live API key ({key_source}); deterministic_local execution ready without cloud key."
-            ),
-            blocking=False,
-        )
-    )
+    key_ok, key_src = _detect_api_key_source()
+    checks.append(DoctorCheckItem(check_id="model_credentials", label="Live Model Credentials (Optional for Deterministic Mode)", status="PASS" if key_ok else "WARN", detail=f"API credential configured via {key_src} (live dsh_live execution enabled)." if key_ok else f"No live API key ({key_src}); deterministic_local execution ready without cloud key.", blocking=False))
 
-    # Native dsh --profile web Cordis UI plugin readiness check
-    plugin_index = default_cantir_plugin_entry_path().resolve()
-    plugin_client = plugin_index.parent / "client.js"
-    plugin_ready = plugin_index.is_file() and plugin_client.is_file()
-    checks.append(
-        DoctorCheckItem(
-            check_id="cantir_ui_plugin",
-            label="Cantir Native Cordis UI Plugin",
-            status="PASS" if plugin_ready else "FAIL",
-            detail=(
-                f"Native Cordis UI plugin ready at {plugin_index.parent} (index.js & client.js present)."
-                if plugin_ready
-                else f"Missing native Cordis UI plugin assets under {plugin_index.parent} (expected index.js and client.js)."
-            ),
-            blocking=True,
-        )
-    )
+    p_idx = default_cantir_plugin_entry_path().resolve()
+    p_ready = p_idx.is_file() and (p_idx.parent / "client.js").is_file()
+    checks.append(DoctorCheckItem(check_id="cantir_ui_plugin", label="Cantir Native Cordis UI Plugin", status="PASS" if p_ready else "FAIL", detail=f"Native Cordis UI plugin ready at {p_idx.parent} (index.js & client.js present)." if p_ready else f"Missing native Cordis UI plugin assets under {p_idx.parent}.", blocking=True))
 
-    overall_ok = all(item.status != "FAIL" for item in checks if item.blocking)
     return DoctorReport(
-        ok=overall_ok,
+        ok=all(c.status != "FAIL" for c in checks if c.blocking),
         app_name="Cantir (ContextOx v2)",
         version=__version__,
         python_version=py_ver,
@@ -556,13 +514,10 @@ def build_doctor_report(
 
 
 def _error_json(status_code: int, code: str, message: str, detail: dict[str, Any] | None = None) -> JSONResponse:
-    payload = ErrorResponse(
-        code=code,
-        message=message,
-        detail=detail,
-        request_id=f"req_{uuid4().hex[:12]}",
+    return JSONResponse(
+        status_code=status_code,
+        content=ErrorResponse(code=code, message=message, detail=detail, request_id=f"req_{uuid4().hex[:12]}").model_dump(),
     )
-    return JSONResponse(status_code=status_code, content=payload.model_dump())
 
 
 def create_app(
@@ -589,30 +544,16 @@ def create_app(
             phase="pep_audit",
             title=f"PEP {receipt.decision.upper()} · {receipt.tool_name} ({receipt.target_resource})",
             detail=receipt.detail or f"{receipt.reason_code} ({receipt.requested_tier})",
-            payload={
-                "receipt_id": receipt.receipt_id,
-                "decision": receipt.decision,
-                "reason_code": receipt.reason_code,
-                "requested_tier": receipt.requested_tier,
-                "tool_name": receipt.tool_name,
-                "target_resource": receipt.target_resource,
-            },
+            payload={"receipt_id": receipt.receipt_id, "decision": receipt.decision, "reason_code": receipt.reason_code, "requested_tier": receipt.requested_tier, "tool_name": receipt.tool_name, "target_resource": receipt.target_resource},
         )
 
     policy = PolicyEngine(store, on_receipt=_publish_policy_receipt)
-    decision_store = DecisionStateStore(resolved_data_dir)
-    mcp_gateway = McpGateway(
-        store=store,
-        policy=policy,
-        events=events,
-        decision_store=decision_store,
-    )
+    decision_store = DecisionStateStore(store)
+    mcp_gateway = McpGateway(store=store, policy=policy, events=events, decision_store=decision_store)
     bootstrap_lock = threading.Lock()
     doctor_cache: dict[str, bool | None] = {"ok": None}
     decision_analytics_lock = threading.Lock()
-    decision_analytics_cache: dict[
-        tuple[str, str, str], tuple[DecisionWaterfallPayload, DecisionScenariosPayload]
-    ] = {}
+    decision_analytics_cache: dict[tuple[str, str, str], tuple[VarianceWaterfallResult, BudgetSimulationReport]] = {}
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -627,27 +568,57 @@ def create_app(
     app = FastAPI(
         title="Cantir — Cross-BU Federated Coordination Harness API",
         version=__version__,
-        description=(
-            "Local-first Cross-BU Federated Coordination Harness (ContextOx v2) enforcing "
-            "4-tier data boundaries, Zone 1 read-only physical cleansing, Dual-BU cryptographic "
-            "adjudication, and loopback MCP PEP isolation."
-        ),
+        description="Local-first Cross-BU Federated Coordination Harness (ContextOx v2) enforcing 4-tier data boundaries, Zone 1 read-only physical cleansing, Dual-BU adjudication, and loopback MCP PEP isolation.",
         lifespan=lifespan,
     )
-    app.state.store = store
-    app.state.policy = policy
-    app.state.decision_store = decision_store
-    app.state.events = events
-    app.state.dsh_web_pool = dsh_web_pool
-    app.state.mcp_gateway = mcp_gateway
-    app.state.data_dir = resolved_data_dir
-    app.state.skill_dir = resolved_skill_dir
-    app.state.default_model = default_model
-    app.state.reasoning_effort = reasoning_effort
-    app.state.front_port = port
+    app.state.store, app.state.policy, app.state.decision_store, app.state.events = store, policy, decision_store, events
+    app.state.dsh_web_pool, app.state.mcp_gateway = dsh_web_pool, mcp_gateway
+    app.state.data_dir, app.state.skill_dir = resolved_data_dir, resolved_skill_dir
+    app.state.default_model, app.state.reasoning_effort, app.state.front_port = default_model, reasoning_effort, port
+
+    def _combined_rev(ws_id: str) -> int:
+        return store.get_workspace_revision(ws_id) + decision_store.get_revision(ws_id)
+
+    def _is_silver_ready(ws: Workspace) -> bool:
+        m = {b.bu_id: b.silver_compiled for b in ws.business_units}
+        return bool(m.get("ecom_bu") and m.get("fin_bu"))
+
+    def _resolve_actor(
+        ws_id: str,
+        *,
+        query_bu: BuId | None = None,
+        query_role: str | None = None,
+        body_bu: BuId | None = None,
+        body_role: str | None = None,
+        default_bu: BuId = "federation_mediator",
+        default_role: str = "bu_analyst",
+        tool_name: str = "api_actor_check",
+    ) -> tuple[BuId, str]:
+        """ONE unified actor resolver: lowercases role, rejects query/body conflicts (400) & unknown roles (403)."""
+        if query_bu is not None and body_bu is not None and query_bu != body_bu:
+            raise StoreValidationError("actor_bu_conflict", "查询参数与请求体中的 actor_bu 不一致，已拒绝执行。")
+        q_role = query_role.strip().lower() if query_role is not None else None
+        b_role = body_role.strip().lower() if body_role is not None else None
+        if q_role is not None and b_role is not None and q_role != b_role:
+            raise StoreValidationError("actor_role_conflict", "查询参数与请求体中的 actor_role 不一致，已拒绝执行。")
+        eff_bu: BuId = body_bu if body_bu is not None else (query_bu if query_bu is not None else default_bu)
+        eff_role = b_role if b_role is not None else (q_role if q_role is not None else default_role)
+        if not eff_role or eff_role not in _ALLOWED_ACTOR_ROLES:
+            rcpt = store.append_policy_audit_receipt(
+                workspace_id=ws_id,
+                bu_id=eff_bu,
+                actor_role=eff_role or "unknown",
+                tool_name=tool_name,
+                target_resource=f"{tool_name}:{ws_id}",
+                requested_tier="BOUNDARY_AGGREGATE",
+                decision="deny",
+                reason_code="invalid_actor_role",
+                detail=f"权限网关拒绝请求：未识别或无权限的角色 {eff_role!r}（作用域 {eff_bu}）。",
+            )
+            raise PolicyDeniedError(rcpt, http_status=403)
+        return eff_bu, eff_role
 
     def ensure_default_workspace(*, auto_seed: bool = True) -> Workspace:
-        """Idempotently ensure a default workspace exists (and optionally seeds the 505,600-row dataset)."""
         with bootstrap_lock:
             existing = store.list_workspaces()
             if existing:
@@ -655,528 +626,210 @@ def create_app(
             else:
                 ws = store.create_workspace(
                     name=DEFAULT_BOOTSTRAP_WORKSPACE_NAME,
-                    description=(
-                        "Cross-BU Federated DE Alignment & Governance workspace for "
-                        "Qinglan Outdoor (2026-10 Revenue Bridge & Marketing ROI)."
-                    ),
+                    description="Cross-BU Federated DE Alignment & Governance workspace for Qinglan Outdoor (2026-10 Revenue Bridge & Marketing ROI).",
                     enterprise_name="Qinglan Outdoor (青岚轻户外)",
                 )
-                events.publish(
-                    workspace_id=ws.workspace_id,
-                    event_type="workspace_created",
-                    phase="setup",
-                    title=f"Workspace {ws.name} initialized",
-                    detail="Created isolated fin_bu, ecom_bu, and federation_mediator scopes.",
-                    payload={"workspace_id": ws.workspace_id},
-                )
+                events.publish(workspace_id=ws.workspace_id, event_type="workspace_created", phase="setup", title=f"Workspace {ws.name} initialized", detail="Created isolated fin_bu, ecom_bu, and federation_mediator scopes.", payload={"workspace_id": ws.workspace_id})
             if auto_seed and not ws.seeded:
-                dataset_dir = store.workspace_dataset_dir(ws.workspace_id)
-                manifest = seed_finance_ecom_v2(dataset_dir, seed=42)
-                ws = store.register_seed_manifest(ws.workspace_id, dataset_dir, manifest)
-                events.publish(
-                    workspace_id=ws.workspace_id,
-                    event_type="dataset_seeded",
-                    phase="zone0_seed",
-                    title=f"Seeded {manifest.total_rows:,} dirty rows across {manifest.table_count} tables",
-                    detail=f"Deterministic Zone 0 Parquet/CSV manifest sha256={manifest.manifest_sha256[:12]}…",
-                    payload={
-                        "total_rows": manifest.total_rows,
-                        "table_count": manifest.table_count,
-                        "manifest_sha256": manifest.manifest_sha256,
-                    },
-                )
-            if auto_seed and ws.seeded and ws.dataset_dir:
-                bu_compiled = {b.bu_id: b.silver_compiled for b in ws.business_units}
-                if not (bu_compiled.get("ecom_bu") and bu_compiled.get("fin_bu")):
-                    dataset_dir = Path(ws.dataset_dir)
-                    analytics_db = store.workspace_analytics_db(ws.workspace_id)
-                    for bu_id in ("ecom_bu", "fin_bu"):
-                        if bu_compiled.get(bu_id):
-                            continue
-                        spec = propose_cleansing_plan(dataset_dir, bu_id)  # type: ignore[arg-type]
-                        plan_rec = store.save_cleansing_plan(ws.workspace_id, spec)
-                        compiled_resp = store.mark_cleansing_plan_compiled(
-                            workspace_id=ws.workspace_id,
-                            plan_id=plan_rec.plan_id,
-                            bu_id=bu_id,  # type: ignore[arg-type]
-                            plan_sha256=plan_rec.plan_sha256,
-                            approved_by="bootstrap_baseline",
-                            expected_version=plan_rec.version,
-                            compile_fn=lambda s, _bu=bu_id: compile_silver_views(
-                                dataset_dir, _bu, s, analytics_db  # type: ignore[arg-type]
-                            ),
-                        )
-                        events.publish(
-                            workspace_id=ws.workspace_id,
-                            bu_id=bu_id,  # type: ignore[arg-type]
-                            event_type="silver_views_compiled",
-                            phase="zone1_cleansing",
-                            title=f"{bu_id}: auto-compiled baseline {compiled_resp.compiled.schema_name} tables",
-                            detail=(
-                                f"Materialized baseline read-only Silver tables "
-                                f"(quarantined {compiled_resp.compiled.quarantine_row_count:,} dirty rows)."
-                            ),
-                            payload={
-                                "plan_id": plan_rec.plan_id,
-                                "plan_sha256": compiled_resp.plan.plan_sha256,
-                                "schema_name": compiled_resp.compiled.schema_name,
-                                "idempotent_replay": compiled_resp.idempotent_replay,
-                            },
-                        )
-                    ws = store.get_workspace(ws.workspace_id)
+                ds_dir = store.workspace_dataset_dir(ws.workspace_id)
+                manifest = seed_finance_ecom_v2(ds_dir, seed=42)
+                ws = store.register_seed_manifest(ws.workspace_id, ds_dir, manifest)
+                events.publish(workspace_id=ws.workspace_id, event_type="dataset_seeded", phase="zone0_seed", title=f"Seeded {manifest.total_rows:,} dirty rows across {manifest.table_count} tables", detail=f"Deterministic Zone 0 manifest sha256={manifest.manifest_sha256[:12]}…", payload={"total_rows": manifest.total_rows, "table_count": manifest.table_count, "manifest_sha256": manifest.manifest_sha256})
+            if auto_seed and ws.seeded and ws.dataset_dir and not _is_silver_ready(ws):
+                ds_dir, adb = Path(ws.dataset_dir), store.workspace_analytics_db(ws.workspace_id)
+                compiled = {b.bu_id: b.silver_compiled for b in ws.business_units}
+                for bu_id in ("ecom_bu", "fin_bu"):
+                    if compiled.get(bu_id):
+                        continue
+                    rec = store.save_cleansing_plan(ws.workspace_id, propose_cleansing_plan(ds_dir, bu_id))  # type: ignore[arg-type]
+                    c_resp = store.mark_cleansing_plan_compiled(
+                        workspace_id=ws.workspace_id, plan_id=rec.plan_id, bu_id=bu_id, plan_sha256=rec.plan_sha256,  # type: ignore[arg-type]
+                        approved_by="bootstrap_baseline", expected_version=rec.version,
+                        compile_fn=lambda s, _bu=bu_id: compile_silver_views(ds_dir, _bu, s, adb, store=store, workspace_id=ws.workspace_id),  # type: ignore[arg-type]
+                    )
+                    events.publish(workspace_id=ws.workspace_id, bu_id=bu_id, event_type="silver_views_compiled", phase="zone1_cleansing", title=f"{bu_id}: auto-compiled baseline {c_resp.compiled.schema_name} tables", detail=f"Materialized baseline read-only Silver tables (quarantined {c_resp.compiled.quarantine_row_count:,} dirty rows).", payload={"plan_id": rec.plan_id, "plan_sha256": c_resp.plan.plan_sha256, "schema_name": c_resp.compiled.schema_name, "idempotent_replay": c_resp.idempotent_replay})  # type: ignore[arg-type]
+                ws = store.get_workspace(ws.workspace_id)
             return ws
 
     app.state.ensure_default_workspace = ensure_default_workspace
-
-    # Mount 3 loopback MCP Gateway endpoints (`/mcp/bu-finance`, `/mcp/bu-ecommerce`, `/mcp/federation-mediator`)
     mcp_gateway.mount_on_fastapi(app)
 
-    # -----------------------------------------------------------------------
-    # Structured Fail-Closed Exception Handlers
-    # -----------------------------------------------------------------------
+    # ---- Structured Fail-Closed Exception Handlers ----
+    for exc_cls, st_code in (
+        (StoreNotFoundError, 404), (StoreConflictError, 409), (StoreValidationError, 400),
+        (StorePermissionError, 403), (AdapterSecurityError, 403),
+    ):
+        app.add_exception_handler(exc_cls, lambda _r, exc, s=st_code: _error_json(s, exc.code, exc.message))  # type: ignore[misc]
+    app.add_exception_handler(AnalyticsError, lambda _r, exc: _error_json(exc.http_status, exc.code, exc.message, detail=exc.details or None))  # type: ignore[arg-type]
+    app.add_exception_handler(PolicyTokenError, lambda _r, exc: _error_json(exc.http_status, exc.code, exc.message))  # type: ignore[arg-type]
+    app.add_exception_handler(PolicyDeniedError, lambda _r, exc: _error_json(exc.http_status, exc.receipt.reason_code, exc.receipt.detail, detail={"audit_receipt_id": exc.receipt.receipt_id}))  # type: ignore[arg-type]
+    app.add_exception_handler(HTTPException, lambda _r, exc: _error_json(exc.status_code, f"http_{exc.status_code}", exc.detail if isinstance(exc.detail, str) else "Request failed."))  # type: ignore[arg-type]
 
-    @app.exception_handler(StoreNotFoundError)
-    async def _handle_not_found(_req: Request, exc: StoreNotFoundError) -> JSONResponse:
-        return _error_json(404, exc.code, exc.message)
-
-    @app.exception_handler(StoreConflictError)
-    async def _handle_conflict(_req: Request, exc: StoreConflictError) -> JSONResponse:
-        return _error_json(409, exc.code, exc.message)
-
-    @app.exception_handler(StoreValidationError)
-    async def _handle_validation(_req: Request, exc: StoreValidationError) -> JSONResponse:
-        return _error_json(400, exc.code, exc.message)
-
-    @app.exception_handler(StorePermissionError)
-    async def _handle_store_permission(_req: Request, exc: StorePermissionError) -> JSONResponse:
-        return _error_json(403, exc.code, exc.message)
-
-    @app.exception_handler(AnalyticsError)
-    async def _handle_analytics_error(_req: Request, exc: AnalyticsError) -> JSONResponse:
-        return _error_json(exc.http_status, exc.code, exc.message, detail=exc.details or None)
-
-    @app.exception_handler(AdapterSecurityError)
-    async def _handle_adapter_security(_req: Request, exc: AdapterSecurityError) -> JSONResponse:
-        return _error_json(403, exc.code, exc.message)
-
-    @app.exception_handler(PolicyTokenError)
-    async def _handle_token_err(_req: Request, exc: PolicyTokenError) -> JSONResponse:
-        return _error_json(exc.http_status, exc.code, exc.message)
-
-    @app.exception_handler(PolicyDeniedError)
-    async def _handle_policy_denied(_req: Request, exc: PolicyDeniedError) -> JSONResponse:
-        return _error_json(
-            exc.http_status,
-            exc.receipt.reason_code,
-            exc.receipt.detail,
-            detail={"audit_receipt_id": exc.receipt.receipt_id},
-        )
-
-    @app.exception_handler(HTTPException)
-    async def _handle_http_exc(_req: Request, exc: HTTPException) -> JSONResponse:
-        msg = exc.detail if isinstance(exc.detail, str) else "Request failed."
-        return _error_json(exc.status_code, f"http_{exc.status_code}", msg)
-
-    error_responses: dict[int | str, dict[str, Any]] = {
-        400: {"model": ErrorResponse},
-        403: {"model": ErrorResponse},
-        404: {"model": ErrorResponse},
-        409: {"model": ErrorResponse},
-    }
+    err_resp: dict[int | str, dict[str, Any]] = {s: {"model": ErrorResponse} for s in (400, 403, 404, 409)}
 
     # -----------------------------------------------------------------------
-    # Health, Doctor & Non-Secret Model Settings
+    # 1. System, Bootstrap & Model Settings
     # -----------------------------------------------------------------------
 
     @app.get("/api/health", response_model=HealthResponse, tags=["system"])
     def get_health() -> HealthResponse:
         key_ok, _ = _detect_api_key_source()
-        return HealthResponse(
-            ok=True,
-            service="cantir-v2",
-            brand="Cantir",
-            version=__version__,
-            bind_host=LOOPBACK_HOST,
-            data_dir=str(resolved_data_dir),
-            live_model_configured=key_ok,
-            timestamp=utc_now_rfc3339(),
-        )
+        return HealthResponse(ok=True, service="cantir-v2", brand="Cantir", version=__version__, bind_host=LOOPBACK_HOST, data_dir=str(resolved_data_dir), live_model_configured=key_ok, timestamp=utc_now_rfc3339())
 
     @app.get("/api/doctor", response_model=DoctorReport, tags=["system"])
     def get_doctor(refresh: bool = Query(default=False)) -> DoctorReport:
-        report = build_doctor_report(
-            data_dir=resolved_data_dir,
-            skill_dir=resolved_skill_dir,
-            store=store,
-            refresh=refresh,
-        )
-        doctor_cache["ok"] = report.ok
-        return report
+        rep = build_doctor_report(data_dir=resolved_data_dir, skill_dir=resolved_skill_dir, store=store, refresh=refresh)
+        doctor_cache["ok"] = rep.ok
+        return rep
 
-    @app.get(
-        "/api/cantir/bootstrap",
-        response_model=CantirBootstrapResponse,
-        tags=["system"],
-    )
-    def get_cantir_bootstrap(
-        auto_seed: bool = Query(default=True),
-    ) -> CantirBootstrapResponse:
+    @app.get("/api/cantir/bootstrap", response_model=CantirBootstrapResponse, tags=["system"])
+    def get_cantir_bootstrap(auto_seed: bool = Query(default=True)) -> CantirBootstrapResponse:
         ws = ensure_default_workspace(auto_seed=auto_seed)
         if doctor_cache["ok"] is None:
-            doctor_cache["ok"] = build_doctor_report(
-                data_dir=resolved_data_dir,
-                skill_dir=resolved_skill_dir,
-                store=store,
-            ).ok
+            doctor_cache["ok"] = build_doctor_report(data_dir=resolved_data_dir, skill_dir=resolved_skill_dir, store=store).ok
         pool: DshWebPool | None = app.state.dsh_web_pool
         if pool is not None:
-            raw_instances = (
-                pool.status_for_workspace(ws.workspace_id, include_rss=True)
-                if isinstance(pool, DshWebPool)
-                else pool.status_for_workspace(ws.workspace_id)
-            )
-            eff_model = pool.default_model
-            eff_effort = pool.reasoning_effort
+            raw_insts = pool.status_for_workspace(ws.workspace_id, include_rss=True) if isinstance(pool, DshWebPool) else pool.status_for_workspace(ws.workspace_id)
+            eff_model, eff_effort = pool.default_model, pool.reasoning_effort
         else:
-            raw_instances = [
-                {
-                    "workspace_id": ws.workspace_id,
-                    "bu_id": bu_id,
-                    "bu_slug": slug,
-                    "mcp_scope": BU_TO_MCP_SCOPE[bu_id],
-                    "status": "stopped",
-                    "pid": None,
-                    "port": None,
-                    "rss_mb": None,
-                    "public_url": f"http://{LOOPBACK_HOST}:{app.state.front_port}/bu/{slug}/",
-                    "path_prefix": f"/bu/{slug}/",
-                }
+            raw_insts = [
+                {"workspace_id": ws.workspace_id, "bu_id": bu_id, "bu_slug": slug, "mcp_scope": BU_TO_MCP_SCOPE[bu_id], "status": "stopped", "pid": None, "port": None, "rss_mb": None, "public_url": f"http://{LOOPBACK_HOST}:{app.state.front_port}/bu/{slug}/", "path_prefix": f"/bu/{slug}/"}
                 for slug, bu_id in SLUG_TO_BU_ID.items()
             ]
-            eff_model = app.state.default_model
-            eff_effort = app.state.reasoning_effort
-
-        bu_compiled = {b.bu_id: b.silver_compiled for b in ws.business_units}
-        silver_ready = bool(bu_compiled.get("ecom_bu") and bu_compiled.get("fin_bu"))
-        key_ok, key_source = _detect_api_key_source()
+            eff_model, eff_effort = app.state.default_model, app.state.reasoning_effort
+        key_ok, key_src = _detect_api_key_source()
         return CantirBootstrapResponse(
-            workspace_id=ws.workspace_id,
-            workspace_name=ws.name,
-            enterprise_name=ws.enterprise_name,
-            seeded=ws.seeded,
-            silver_ready=silver_ready,
-            total_rows=ws.total_rows,
-            table_count=ws.table_count,
-            bu_instances=[DshWebInstanceStatus(**item) for item in raw_instances],
-            doctor_ok=bool(doctor_cache["ok"]),
-            lockdown_summary=LockdownSummary(
-                profile="web",
-                telemetry_disabled=True,
-                session_log_deepseek_disabled=True,
-                otel_disabled=True,
-                coding_tools_disabled=True,
-                disabled_plugin_count=len(WEB_LOCKDOWN_DISABLED_PLUGINS),
-                skill_isolation_enforced=True,
-                mcp_env_bound=True,
-            ),
-            default_model=eff_model,
-            reasoning_effort=eff_effort,
-            api_key_configured=key_ok,
-            api_key_source=key_source,
+            workspace_id=ws.workspace_id, workspace_name=ws.name, enterprise_name=ws.enterprise_name,
+            seeded=ws.seeded, silver_ready=_is_silver_ready(ws), total_rows=ws.total_rows, table_count=ws.table_count,
+            bu_instances=[DshWebInstanceStatus(**i) for i in raw_insts], doctor_ok=bool(doctor_cache["ok"]),
+            lockdown_summary=LockdownSummary(disabled_plugin_count=len(WEB_LOCKDOWN_DISABLED_PLUGINS)),
+            default_model=eff_model, reasoning_effort=eff_effort, api_key_configured=key_ok, api_key_source=key_src,
+            ui_pack=_build_ui_pack(),
+        )
+
+    def _settings_response(raw: dict[str, Any]) -> ModelSettingsResponse:
+        key_ok, key_src = _detect_api_key_source()
+        return ModelSettingsResponse(
+            provider=raw["provider"], model=raw["model"], base_url=raw.get("base_url"),
+            api_key_configured=key_ok, api_key_source=key_src, default_execution_mode=raw["default_execution_mode"],  # type: ignore[arg-type]
+            dsh_live_ready=key_ok, lockdown_verified=True, telemetry_disabled=True,
         )
 
     @app.get("/api/settings", response_model=ModelSettingsResponse, tags=["settings"])
     def get_settings() -> ModelSettingsResponse:
-        raw = store.get_model_settings_raw()
-        key_ok, key_source = _detect_api_key_source()
-        return ModelSettingsResponse(
-            provider=raw["provider"],
-            model=raw["model"],
-            base_url=raw.get("base_url"),
-            api_key_configured=key_ok,
-            api_key_source=key_source,  # type: ignore[arg-type]
-            default_execution_mode=raw["default_execution_mode"],
-            dsh_live_ready=key_ok,
-            lockdown_verified=True,
-            telemetry_disabled=True,
-        )
+        return _settings_response(store.get_model_settings_raw())
 
-    @app.put(
-        "/api/settings",
-        response_model=ModelSettingsResponse,
-        responses=error_responses,
-        tags=["settings"],
-    )
+    @app.put("/api/settings", response_model=ModelSettingsResponse, responses=err_resp, tags=["settings"])
     def update_settings(payload: ModelSettingsUpdateRequest) -> ModelSettingsResponse:
+        upd_url = "base_url" in payload.model_fields_set
+        clean_url = _validate_settings_base_url(payload.base_url) if upd_url else None
         raw = store.update_model_settings_raw(
-            provider=payload.provider,
-            model=payload.model,
-            base_url=payload.base_url,
-            update_base_url=("base_url" in payload.model_fields_set),
-            default_execution_mode=payload.default_execution_mode,
+            provider=payload.provider, model=payload.model, base_url=clean_url,
+            update_base_url=upd_url, default_execution_mode=payload.default_execution_mode,
         )
-        key_ok, key_source = _detect_api_key_source()
-        return ModelSettingsResponse(
-            provider=raw["provider"],
-            model=raw["model"],
-            base_url=raw.get("base_url"),
-            api_key_configured=key_ok,
-            api_key_source=key_source,  # type: ignore[arg-type]
-            default_execution_mode=raw["default_execution_mode"],
-            dsh_live_ready=key_ok,
-            lockdown_verified=True,
-            telemetry_disabled=True,
-        )
+        return _settings_response(raw)
 
     # -----------------------------------------------------------------------
-    # Workspaces, Dataset Seeding & BU-Scoped Source Catalog
+    # 2. Workspaces, Seeding, Sources, Uploads & Read-Only DB Connections
     # -----------------------------------------------------------------------
 
     @app.get("/api/workspaces", response_model=WorkspaceListResponse, tags=["workspaces"])
     def list_workspaces() -> WorkspaceListResponse:
         return WorkspaceListResponse(workspaces=store.list_workspaces())
 
-    @app.post(
-        "/api/workspaces",
-        response_model=Workspace,
-        status_code=201,
-        responses=error_responses,
-        tags=["workspaces"],
-    )
+    @app.post("/api/workspaces", response_model=Workspace, status_code=201, responses=err_resp, tags=["workspaces"])
     def create_workspace(payload: WorkspaceCreateRequest) -> Workspace:
-        ws = store.create_workspace(
-            name=payload.name,
-            description=payload.description,
-            enterprise_name=payload.enterprise_name,
-        )
-        events.publish(
-            workspace_id=ws.workspace_id,
-            event_type="workspace_created",
-            phase="setup",
-            title=f"Workspace {ws.name} initialized",
-            detail="Created isolated fin_bu, ecom_bu, and federation_mediator scopes.",
-            payload={"workspace_id": ws.workspace_id},
-        )
+        ws = store.create_workspace(name=payload.name, description=payload.description, enterprise_name=payload.enterprise_name)
+        events.publish(workspace_id=ws.workspace_id, event_type="workspace_created", phase="setup", title=f"Workspace {ws.name} initialized", detail="Created isolated fin_bu, ecom_bu, and federation_mediator scopes.", payload={"workspace_id": ws.workspace_id})
         return ws
 
-    @app.get(
-        "/api/workspaces/{ws_id}",
-        response_model=Workspace,
-        responses=error_responses,
-        tags=["workspaces"],
-    )
+    @app.get("/api/workspaces/{ws_id}", response_model=Workspace, responses=err_resp, tags=["workspaces"])
     def get_workspace(ws_id: str) -> Workspace:
         return store.get_workspace(ws_id)
 
-    @app.post(
-        "/api/workspaces/{ws_id}/seed",
-        response_model=SeedWorkspaceResponse,
-        responses=error_responses,
-        tags=["workspaces"],
-    )
-    def seed_workspace(
-        ws_id: str,
-        payload: SeedWorkspaceRequest | None = None,
-    ) -> SeedWorkspaceResponse:
+    @app.post("/api/workspaces/{ws_id}/seed", response_model=SeedWorkspaceResponse, responses=err_resp, tags=["workspaces"])
+    def seed_workspace(ws_id: str, payload: SeedWorkspaceRequest | None = None) -> SeedWorkspaceResponse:
         req = payload or SeedWorkspaceRequest()
-        store.get_workspace(ws_id)  # Validate workspace exists
-        dataset_dir = store.workspace_dataset_dir(ws_id)
-        manifest = seed_finance_ecom_v2(dataset_dir, seed=req.seed)
-        ws = store.register_seed_manifest(ws_id, dataset_dir, manifest)
-        sources = store.annotate_sources_for_bu(ws_id, "fin_bu")
-        events.publish(
-            workspace_id=ws_id,
-            event_type="dataset_seeded",
-            phase="zone0_seed",
-            title=f"Seeded {manifest.total_rows:,} dirty rows across {manifest.table_count} tables",
-            detail=f"Deterministic Zone 0 Parquet/CSV manifest sha256={manifest.manifest_sha256[:12]}…",
-            payload={
-                "total_rows": manifest.total_rows,
-                "table_count": manifest.table_count,
-                "manifest_sha256": manifest.manifest_sha256,
-            },
-        )
-        return SeedWorkspaceResponse(workspace=ws, manifest=manifest, sources=sources)
+        store.get_workspace(ws_id)
+        ds_dir = store.workspace_dataset_dir(ws_id)
+        manifest = seed_finance_ecom_v2(ds_dir, seed=req.seed)
+        ws = store.register_seed_manifest(ws_id, ds_dir, manifest)
+        events.publish(workspace_id=ws_id, event_type="dataset_seeded", phase="zone0_seed", title=f"Seeded {manifest.total_rows:,} dirty rows across {manifest.table_count} tables", detail=f"Deterministic Zone 0 manifest sha256={manifest.manifest_sha256[:12]}…", payload={"total_rows": manifest.total_rows, "table_count": manifest.table_count, "manifest_sha256": manifest.manifest_sha256})
+        return SeedWorkspaceResponse(workspace=ws, manifest=manifest, sources=store.annotate_sources_for_bu(ws_id, "fin_bu"))
 
-    @app.get(
-        "/api/workspaces/{ws_id}/sources",
-        response_model=SourceListResponse,
-        responses=error_responses,
-        tags=["sources"],
-    )
-    def list_sources(
-        ws_id: str,
-        actor_bu: BuId = Query(default="fin_bu"),
-        actor_role: str = Query(default="bu_analyst"),
-    ) -> SourceListResponse:
-        active_grants = {
-            g.target_resource
-            for g in store.list_active_grants(ws_id, grantee_bu=actor_bu)
-        }
-        active_org_grants = {
-            g.target_table
-            for g in store.list_org_grants(ws_id, grantee_bu=actor_bu, active_only=True)
-        }
-        sources = store.annotate_sources_for_bu(
-            ws_id,
-            actor_bu,
-            active_grant_resources=active_grants,
-            actor_role=actor_role,
-            active_org_grant_resources=active_org_grants,
-        )
-        return SourceListResponse(
-            workspace_id=ws_id,
-            actor_bu=actor_bu,
-            actor_role=actor_role,
-            sources=sources,
-        )
+    @app.get("/api/workspaces/{ws_id}/sources", response_model=SourceListResponse, responses=err_resp, tags=["sources"])
+    def list_sources(ws_id: str, actor_bu: BuId = Query(default="fin_bu"), actor_role: str = Query(default="bu_analyst")) -> SourceListResponse:
+        store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, default_bu="fin_bu", tool_name="list_sources")
+        active = {g.target_resource for g in store.list_active_grants(ws_id, grantee_bu=eff_bu)}
+        org_active = {g.target_table for g in store.list_org_grants(ws_id, grantee_bu=eff_bu, active_only=True)}
+        sources = store.annotate_sources_for_bu(ws_id, eff_bu, active_grant_resources=active, actor_role=eff_role, active_org_grant_resources=org_active)
+        return SourceListResponse(workspace_id=ws_id, actor_bu=eff_bu, actor_role=eff_role, sources=sources)
 
-    # -----------------------------------------------------------------------
-    # 6-Step Knowledge Base Construction Pipeline APIs
-    # -----------------------------------------------------------------------
-
-    def _validate_readonly_db_connection(
-        payload: DbConnectionCreateRequest,
-    ) -> tuple[int | None, DbConnectionStatus, str, str]:
-        """Bounded read-only healthcheck / dry validation (never persists passwords or mutates DB)."""
+    def _validate_readonly_db_connection(payload: DbConnectionCreateRequest) -> tuple[int | None, DbConnectionStatus, str, str]:
         if not payload.readonly_mode:
-            raise StoreValidationError(
-                "readonly_mode_required",
-                "仅允许只读模式（readonly_mode=true）连接数据源，严禁修改源库。",
-            )
-
-        host_clean = payload.host.strip()
-        db_clean = payload.database.strip()
-        if ".." in db_clean or "\x00" in db_clean or "\x00" in host_clean:
-            raise StoreValidationError(
-                "invalid_connection_target",
-                "数据库连接参数包含非法路径字符，已拒绝接入。",
-            )
-
+            raise StoreValidationError("readonly_mode_required", "仅允许只读模式（readonly_mode=true）连接数据源，严禁修改源库。")
+        host_c, db_c = payload.host.strip(), payload.database.strip()
+        if ".." in db_c or "\x00" in db_c or "\x00" in host_c:
+            raise StoreValidationError("invalid_connection_target", "数据库连接参数包含非法路径字符，已拒绝接入。")
         if payload.adapter_kind == "duckdb_local":
-            if db_clean == ":memory:":
+            if db_c == ":memory:":
                 con = duckdb.connect(":memory:")
                 try:
                     ver = con.execute("SELECT version()").fetchone()
                 finally:
                     con.close()
-                ver_s = ver[0] if ver else duckdb.__version__
-                return (
-                    None,
-                    "connected",
-                    "只读引擎已连通",
-                    f"本地 DuckDB 只读引擎验证通过（{ver_s}，严格只读模式，零源库写入）。",
-                )
-            # Only allow paths bounded under data_dir or logical database identifiers (never arbitrary host files)
-            if "/" in db_clean or "\\" in db_clean:
-                candidate = Path(db_clean).expanduser().resolve()
-                if resolved_data_dir not in candidate.parents and candidate != resolved_data_dir:
-                    raise StoreValidationError(
-                        "duckdb_path_outside_workspace",
-                        "本地 DuckDB 仅允许连接工作区数据目录内的只读文件或逻辑库名，禁止越界访问宿主机路径。",
-                    )
-            return (
-                None,
-                "connected",
-                "本地只读库已就绪",
-                f"已登记本地 DuckDB 只读库 `{db_clean}`（仅只读查询，源库零修改）。",
-            )
-
-        default_port = 8123 if payload.adapter_kind == "clickhouse_http" else 5432
-        eff_port = payload.port if payload.port is not None else default_port
-        adapter_label = "ClickHouse HTTP" if payload.adapter_kind == "clickhouse_http" else "PostgreSQL"
-
-        if host_clean in ("127.0.0.1", "localhost"):
+                return None, "connected", "只读引擎已连通", f"本地 DuckDB 只读引擎验证通过（{ver[0] if ver else duckdb.__version__}，零源库写入）。"
+            if "/" in db_c or "\\" in db_c:
+                cand = Path(db_c).expanduser().resolve()
+                if resolved_data_dir not in cand.parents and cand != resolved_data_dir:
+                    raise StoreValidationError("duckdb_path_outside_workspace", "本地 DuckDB 仅允许连接工作区数据目录内的只读文件或逻辑库名。")
+            return None, "connected", "本地只读库已就绪", f"已登记本地 DuckDB 只读库 `{db_c}`（仅只读查询，源库零修改）。"
+        eff_port = payload.port if payload.port is not None else (8123 if payload.adapter_kind == "clickhouse_http" else 5432)
+        lbl = "ClickHouse HTTP" if payload.adapter_kind == "clickhouse_http" else "PostgreSQL"
+        if host_c in ("127.0.0.1", "localhost"):
             try:
                 with socket.create_connection(("127.0.0.1", eff_port), timeout=0.4):
-                    return (
-                        eff_port,
-                        "connected",
-                        "本地只读端口已连通",
-                        f"{adapter_label} 只读探测通过（127.0.0.1:{eff_port}/{db_clean}，已锁定只读模式，未保存密码）。",
-                    )
+                    return eff_port, "connected", "本地只读端口已连通", f"{lbl} 只读探测通过（127.0.0.1:{eff_port}/{db_c}，密码不落盘）。"
             except OSError:
-                return (
-                    eff_port,
-                    "configured_readonly",
-                    "已通过只读校验（待机）",
-                    f"已通过 {adapter_label} 只读参数校验并登记（127.0.0.1:{eff_port}/{db_clean} 当前未监听，密码不落盘）。",
-                )
-
-        return (
-            eff_port,
-            "configured_readonly",
-            "已登记只读配置",
-            f"已通过 {adapter_label} 只读连接安全校验并登记（{host_clean}:{eff_port}/{db_clean}；本地离线模式不向外网写入，密码不落盘）。",
-        )
+                return eff_port, "configured_readonly", "已通过只读校验（待机）", f"已通过 {lbl} 只读参数校验并登记（127.0.0.1:{eff_port}/{db_c} 当前未监听）。"
+        return eff_port, "configured_readonly", "已登记只读配置", f"已通过 {lbl} 只读连接安全校验并登记（{host_c}:{eff_port}/{db_c}，密码不落盘）。"
 
     @app.post(
         "/api/workspaces/{ws_id}/uploads",
         response_model=UploadedFileRecord,
         status_code=201,
-        responses=error_responses,
+        responses=err_resp,
         tags=["kb-pipeline"],
-        openapi_extra={
-            "requestBody": {
-                "required": True,
-                "content": {
-                    "application/json": {
-                        "schema": UploadFileJsonRequest.model_json_schema(),
-                    },
-                    "multipart/form-data": {
-                        "schema": {
-                            "type": "object",
-                            "required": ["file"],
-                            "properties": {
-                                "file": {"type": "string", "format": "binary"},
-                                "bu_id": {"type": "string", "default": "ecom_bu"},
-                                "kind": {"type": "string", "default": "auto"},
-                                "description": {"type": "string", "default": ""},
-                            },
-                        }
-                    },
-                },
-            }
-        },
+        openapi_extra={"requestBody": {"required": True, "content": {"application/json": {"schema": UploadFileJsonRequest.model_json_schema()}, "multipart/form-data": {"schema": {"type": "object", "required": ["file"], "properties": {"file": {"type": "string", "format": "binary"}, "bu_id": {"type": "string", "default": "ecom_bu"}, "kind": {"type": "string", "default": "auto"}, "description": {"type": "string", "default": ""}}}}}}},
     )
-    async def upload_workspace_file(ws_id: str, request: Request) -> UploadedFileRecord:
-        store.get_workspace(ws_id)
-        content_type = (request.headers.get("content-type") or "").lower()
-
-        if "multipart/form-data" in content_type:
+    async def upload_workspace_file(
+        ws_id: str,
+        request: Request,
+        actor_bu: BuId | None = Query(default=None),
+        actor_role: str | None = Query(default=None),
+    ) -> UploadedFileRecord:
+        await asyncio.to_thread(store.get_workspace, ws_id)
+        ctype = (request.headers.get("content-type") or "").lower()
+        if "multipart/form-data" in ctype:
             form = await request.form()
             try:
-                up_file = form.get("file")
-                if up_file is None or not hasattr(up_file, "read"):
+                up = form.get("file")
+                if up is None or not hasattr(up, "read"):
                     raise StoreValidationError("missing_upload_file", "multipart 上传缺少 file 字段。")
-                filename = str(getattr(up_file, "filename", "") or "")
-                raw_bytes = await up_file.read(MAX_UPLOAD_BYTES + 1)
+                filename = str(getattr(up, "filename", "") or "")
+                raw_bytes = await up.read(MAX_UPLOAD_BYTES + 1)
                 if len(raw_bytes) > MAX_UPLOAD_BYTES:
                     raise StoreValidationError("upload_too_large", "上传文件超过 10 MiB 上限。")
-                bu_id_raw = str(form.get("bu_id") or "ecom_bu")
-                if bu_id_raw not in ("fin_bu", "ecom_bu", "federation_mediator"):
-                    raise StoreValidationError("invalid_bu_id", f"无效的部门标识：{bu_id_raw!r}")
-                kind_raw = str(form.get("kind") or "auto")
-                desc_raw = str(form.get("description") or "")
-                tier_raw = str(form.get("access_tier") or "SHARED_CONTRACT")
-                if tier_raw not in (
-                    "PRIVATE_NEVER_CROSS",
-                    "ELEVATION_GATED",
-                    "BOUNDARY_AGGREGATE",
-                    "SHARED_CONTRACT",
-                ):
+                bu_raw, kind_raw, desc_raw, tier_raw = str(form.get("bu_id") or "ecom_bu"), str(form.get("kind") or "auto"), str(form.get("description") or ""), str(form.get("access_tier") or "SHARED_CONTRACT")
+                if bu_raw not in ("fin_bu", "ecom_bu", "federation_mediator"):
+                    raise StoreValidationError("invalid_bu_id", f"无效的部门标识：{bu_raw!r}")
+                if tier_raw not in ("PRIVATE_NEVER_CROSS", "ELEVATION_GATED", "BOUNDARY_AGGREGATE", "SHARED_CONTRACT"):
                     raise StoreValidationError("invalid_access_tier", f"无效的权限分级：{tier_raw!r}")
             finally:
                 await form.close()
-            record = store.save_uploaded_file(
-                workspace_id=ws_id,
-                filename=filename,
-                raw_bytes=raw_bytes,
-                bu_id=bu_id_raw,  # type: ignore[arg-type]
-                kind=kind_raw,
-                description=desc_raw,
-                access_tier=tier_raw,  # type: ignore[arg-type]
-            )
+            _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, body_bu=bu_raw, tool_name="upload_file")  # type: ignore[arg-type]
+            rec = await asyncio.to_thread(store.save_uploaded_file, workspace_id=ws_id, filename=filename, raw_bytes=raw_bytes, bu_id=bu_raw, kind=kind_raw, description=desc_raw, access_tier=tier_raw)  # type: ignore[arg-type]
         else:
             try:
                 raw_json = await request.json()
@@ -1186,130 +839,46 @@ def create_app(
                 req = UploadFileJsonRequest.model_validate(raw_json)
             except ValidationError as exc:
                 raise StoreValidationError("invalid_upload_payload", f"上传参数校验失败：{exc.errors()[0].get('msg', 'invalid')}") from exc
+            _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, body_bu=req.bu_id, tool_name="upload_file")
 
-            if req.content_base64 is not None:
-                b64_text = req.content_base64.strip()
-                if "," in b64_text and b64_text.lower().startswith("data:"):
-                    b64_text = b64_text.split(",", 1)[1]
-                try:
-                    raw_bytes = base64.b64decode(b64_text, validate=True)
-                except Exception as exc:
-                    raise StoreValidationError("invalid_base64_upload", "Base64 文件内容解码失败。") from exc
-            elif req.content_text is not None:
-                raw_bytes = req.content_text.encode("utf-8")
-            else:
-                raise StoreValidationError(
-                    "missing_upload_content",
-                    "请提供 content_text 或 content_base64 文件内容。",
-                )
+            def _decode_and_save() -> UploadedFileRecord:
+                if req.content_base64 is not None:
+                    b64 = req.content_base64.strip()
+                    if "," in b64 and b64.lower().startswith("data:"):
+                        b64 = b64.split(",", 1)[1]
+                    try:
+                        data = base64.b64decode(b64, validate=True)
+                    except Exception as exc:
+                        raise StoreValidationError("invalid_base64_upload", "Base64 文件内容解码失败。") from exc
+                elif req.content_text is not None:
+                    data = req.content_text.encode("utf-8")
+                else:
+                    raise StoreValidationError("missing_upload_content", "请提供 content_text 或 content_base64 文件内容。")
+                return store.save_uploaded_file(workspace_id=ws_id, filename=req.filename, raw_bytes=data, bu_id=req.bu_id, kind=req.kind, description=req.description, access_tier=req.access_tier)
 
-            record = store.save_uploaded_file(
-                workspace_id=ws_id,
-                filename=req.filename,
-                raw_bytes=raw_bytes,
-                bu_id=req.bu_id,
-                kind=req.kind,
-                description=req.description,
-                access_tier=req.access_tier,
-            )
+            rec = await asyncio.to_thread(_decode_and_save)
 
-        events.publish(
-            workspace_id=ws_id,
-            bu_id=record.bu_id,
-            event_type="kb_source_uploaded",
-            phase="kb_ingest",
-            title=f"已上传知识文件：{record.filename}",
-            detail=f"格式 {record.kind.upper()} · {record.row_count:,} 行 / {record.column_count} 列 · 映射表名 {record.table_name}",
-            payload={
-                "upload_id": record.upload_id,
-                "filename": record.filename,
-                "table_name": record.table_name,
-                "kind": record.kind,
-                "row_count": record.row_count,
-                "sha256": record.sha256,
-            },
-        )
-        events.publish(
-            workspace_id=ws_id,
-            bu_id=record.bu_id,
-            event_type="kb_catalog_updated",
-            phase="kb_catalog",
-            title=f"知识库待治理收件箱已新增文件：{record.filename}",
-            detail=f"类型 {record.kind.upper()} · {record.byte_size:,} 字节",
-            payload={
-                "action": "upload_created",
-                "upload_id": record.upload_id,
-                "filename": record.filename,
-                "kind": record.kind,
-                "emitted_at": utc_now_rfc3339(),
-            },
-        )
-        return record
+        await asyncio.to_thread(events.publish, workspace_id=ws_id, bu_id=rec.bu_id, event_type="kb_source_uploaded", phase="kb_ingest", title=f"已上传知识文件：{rec.filename}", detail=f"格式 {rec.kind.upper()} · {rec.row_count:,} 行 / {rec.column_count} 列 · 映射表名 {rec.table_name}", payload={"upload_id": rec.upload_id, "filename": rec.filename, "table_name": rec.table_name, "kind": rec.kind, "row_count": rec.row_count, "sha256": rec.sha256})
+        await asyncio.to_thread(events.publish, workspace_id=ws_id, bu_id=rec.bu_id, event_type="kb_catalog_updated", phase="kb_catalog", title=f"知识库待治理收件箱已新增文件：{rec.filename}", detail=f"类型 {rec.kind.upper()} · {rec.byte_size:,} 字节", payload={"action": "upload_created", "upload_id": rec.upload_id, "filename": rec.filename, "kind": rec.kind, "emitted_at": utc_now_rfc3339()})
+        return rec
 
-    @app.get(
-        "/api/workspaces/{ws_id}/connections",
-        response_model=DbConnectionListResponse,
-        responses=error_responses,
-        tags=["kb-pipeline"],
-    )
+    @app.get("/api/workspaces/{ws_id}/connections", response_model=DbConnectionListResponse, responses=err_resp, tags=["kb-pipeline"])
     def list_db_connections(ws_id: str) -> DbConnectionListResponse:
-        return DbConnectionListResponse(
-            workspace_id=ws_id,
-            connections=store.list_db_connections(ws_id),
-        )
+        return DbConnectionListResponse(workspace_id=ws_id, connections=store.list_db_connections(ws_id))
 
-    @app.post(
-        "/api/workspaces/{ws_id}/connections",
-        response_model=DbConnectionRecord,
-        status_code=201,
-        responses=error_responses,
-        tags=["kb-pipeline"],
-    )
-    def create_db_connection(
-        ws_id: str,
-        payload: DbConnectionCreateRequest,
-    ) -> DbConnectionRecord:
+    @app.post("/api/workspaces/{ws_id}/connections", response_model=DbConnectionRecord, status_code=201, responses=err_resp, tags=["kb-pipeline"])
+    def create_db_connection(ws_id: str, payload: DbConnectionCreateRequest, actor_bu: BuId | None = Query(default=None), actor_role: str | None = Query(default=None)) -> DbConnectionRecord:
         store.get_workspace(ws_id)
-        eff_port, status, status_zh, health_msg_zh = _validate_readonly_db_connection(payload)
-        record = store.create_db_connection(
-            workspace_id=ws_id,
-            name=payload.name,
-            adapter_kind=payload.adapter_kind,
-            bu_id=payload.bu_id,
-            host=payload.host,
-            port=eff_port,
-            database=payload.database,
-            username=payload.username,
-            readonly_mode=payload.readonly_mode,
-            status=status,
-            status_zh=status_zh,
-            health_message_zh=health_msg_zh,
-        )
-        events.publish(
-            workspace_id=ws_id,
-            bu_id=record.bu_id,
-            event_type="kb_connection_added",
-            phase="kb_ingest",
-            title=f"已登记只读数据库：{record.name}（{record.adapter_kind}）",
-            detail=record.health_message_zh,
-            payload={
-                "connection_id": record.connection_id,
-                "adapter_kind": record.adapter_kind,
-                "database": record.database,
-                "status": record.status,
-            },
-        )
-        return record
+        _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, body_bu=payload.bu_id, tool_name="create_db_connection")
+        eff_port, status, status_zh, health_msg = _validate_readonly_db_connection(payload)
+        rec = store.create_db_connection(workspace_id=ws_id, name=payload.name, adapter_kind=payload.adapter_kind, bu_id=payload.bu_id, host=payload.host, port=eff_port, database=payload.database, username=payload.username, readonly_mode=payload.readonly_mode, status=status, status_zh=status_zh, health_message_zh=health_msg)
+        events.publish(workspace_id=ws_id, bu_id=rec.bu_id, event_type="kb_connection_added", phase="kb_ingest", title=f"已登记只读数据库：{rec.name}（{rec.adapter_kind}）", detail=rec.health_message_zh, payload={"connection_id": rec.connection_id, "adapter_kind": rec.adapter_kind, "database": rec.database, "status": rec.status})
+        return rec
 
     @app.get(
         "/api/workspaces/{ws_id}/sources/{table_name}/preview",
         response_model=SourcePreviewResponse,
-        responses={
-            400: {"model": ErrorResponse},
-            403: {"model": PreviewDeniedResponse},
-            404: {"model": ErrorResponse},
-            409: {"model": ErrorResponse},
-        },
+        responses={400: {"model": ErrorResponse}, 403: {"model": PreviewDeniedResponse}, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
         tags=["kb-pipeline"],
     )
     def preview_source_sample(
@@ -1320,1657 +889,577 @@ def create_app(
         limit: int = Query(default=10, ge=1, le=20),
         actor_role: str = Query(default="bu_analyst"),
     ) -> Any:
-        is_super_admin = actor_role == "super_admin"
-        if not is_super_admin and stage == "raw":
-            store.get_workspace(ws_id)
-            elev = policy.check_org_elevation_preview(
-                workspace_id=ws_id,
-                actor_bu=actor_bu,
-                actor_role=actor_role,
-                table_name=table_name,
-            )
+        store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, default_bu="ecom_bu", tool_name="kb_preview_source_sample")
+        is_sa = eff_role == "super_admin"
+        if not is_sa and stage == "raw":
+            elev = policy.check_org_elevation_preview(workspace_id=ws_id, actor_bu=eff_bu, actor_role=eff_role, table_name=table_name)
             if elev is not None:
-                _grant, receipt, resolved_owner, _sha = elev
-                upload = store.get_uploaded_file(ws_id, table_name)
-                if upload is not None:
-                    total_rows, cols, rows, highlights = store.read_uploaded_file_preview(
-                        ws_id, upload, limit=limit, elevation_mask=True
-                    )
-                    return SourcePreviewResponse(
-                        workspace_id=ws_id,
-                        table_name=upload.table_name,
-                        stage="raw",
-                        actor_bu=actor_bu,
-                        owner_bu=upload.bu_id,
-                        access_tier=upload.access_tier,
-                        silver_view_name=None,
-                        total_rows=total_rows,
-                        columns=cols,
-                        rows=rows,
-                        dirty_highlights=highlights,
-                        receipt_id=receipt.receipt_id,
-                    )
-                total_rows, cols, rows, highlights = store.read_raw_source_preview_rows(
-                    ws_id, table_name, limit=limit, elevation_mask=True
-                )
-                return SourcePreviewResponse(
-                    workspace_id=ws_id,
-                    table_name=table_name,
-                    stage="raw",
-                    actor_bu=actor_bu,
-                    owner_bu=resolved_owner,
-                    access_tier="ELEVATION_GATED",
-                    silver_view_name=None,
-                    total_rows=total_rows,
-                    columns=cols,
-                    rows=rows,
-                    dirty_highlights=highlights,
-                    receipt_id=receipt.receipt_id,
-                )
+                _grant, rcpt, owner, _sha = elev
+                up = store.get_uploaded_file(ws_id, table_name)
+                if up is not None:
+                    tr, cols, rows, hl = store.read_uploaded_file_preview(ws_id, up, limit=limit, elevation_mask=True)
+                    return SourcePreviewResponse(workspace_id=ws_id, table_name=up.table_name, stage="raw", actor_bu=eff_bu, owner_bu=up.bu_id, access_tier=up.access_tier, total_rows=tr, columns=cols, rows=rows, dirty_highlights=hl, receipt_id=rcpt.receipt_id)
+                tr, cols, rows, hl = store.read_raw_source_preview_rows(ws_id, table_name, limit=limit, elevation_mask=True)
+                return SourcePreviewResponse(workspace_id=ws_id, table_name=table_name, stage="raw", actor_bu=eff_bu, owner_bu=owner, access_tier="ELEVATION_GATED", total_rows=tr, columns=cols, rows=rows, dirty_highlights=hl, receipt_id=rcpt.receipt_id)
 
         preview, denied = execute_pep_guarded_preview(
-            store,
-            policy,
-            workspace_id=ws_id,
-            actor_bu=actor_bu,
-            table_name=table_name,
-            stage=stage,
-            limit=limit,
-            actor_role=("super_admin" if is_super_admin else None),
-            allow_super_admin_workbench_bypass=is_super_admin,
+            store, policy, workspace_id=ws_id, actor_bu=eff_bu, table_name=table_name, stage=stage,
+            limit=limit, actor_role=eff_role, allow_super_admin_workbench_bypass=is_sa,
         )
-        if denied is not None:
-            return JSONResponse(status_code=403, content=denied.model_dump())
-        assert preview is not None
-        return preview
+        return JSONResponse(status_code=403, content=denied.model_dump()) if denied is not None else preview
 
-    @app.get(
-        "/api/workspaces/{ws_id}/kb/pipeline",
-        response_model=KbPipelineResponse,
-        responses=error_responses,
-        tags=["kb-pipeline"],
-    )
-    def get_kb_pipeline(ws_id: str) -> KbPipelineResponse:
-        return store.get_kb_pipeline_state(ws_id)
+    # -----------------------------------------------------------------------
+    # 3. Knowledge Base v2 & Governed Construction Pipeline
+    # -----------------------------------------------------------------------
 
-    @app.get(
-        "/api/workspaces/{ws_id}/kb/entries",
-        response_model=KbEntryListResponse,
-        responses=error_responses,
-        tags=["kb-pipeline"],
-    )
+    @app.get("/api/workspaces/{ws_id}/kb/pipeline", response_model=KbPipelineResponse, responses=err_resp, tags=["kb-pipeline"])
+    def get_kb_pipeline(ws_id: str, actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst")) -> KbPipelineResponse:
+        store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="kb_get_pipeline_status")
+        return store.get_kb_pipeline_state(ws_id, actor_bu=eff_bu, actor_role=eff_role)
+
+    @app.get("/api/workspaces/{ws_id}/kb/entries", response_model=KbEntryListResponse, responses=err_resp, tags=["kb-pipeline"])
     def list_kb_entries(ws_id: str) -> KbEntryListResponse:
-        all_entries = store.list_kb_entries(ws_id)
-        return KbEntryListResponse(
-            workspace_id=ws_id,
-            entries=all_entries,
-            active_entries=[e for e in all_entries if e.status == "active"],
-            archived_versions=[e for e in all_entries if e.status != "active"],
-        )
+        all_e = store.list_kb_entries(ws_id)
+        return KbEntryListResponse(workspace_id=ws_id, entries=all_e, active_entries=[e for e in all_e if e.status == "active"], archived_versions=[e for e in all_e if e.status != "active"])
 
-    def _combined_workspace_revision(ws_id: str) -> int:
-        return store.get_workspace_revision(ws_id) + decision_store.get_revision(ws_id)
-
-    @app.get(
-        "/api/workspaces/{ws_id}/kb/catalog",
-        response_model=KbCatalogResponse,
-        responses=error_responses,
-        tags=["kb-v2"],
-    )
+    @app.get("/api/workspaces/{ws_id}/kb/catalog", response_model=KbCatalogResponse, responses=err_resp, tags=["kb-v2"])
     def get_kb_catalog(
-        ws_id: str,
-        request: Request,
-        response: Response,
-        actor_bu: BuId = Query(default="federation_mediator"),
-        actor_role: str = Query(default="bu_analyst"),
-        library_scope: KbLibraryScopeFilter = Query(default="all"),
-        include_content: bool = Query(default=True),
+        ws_id: str, request: Request, response: Response,
+        actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst"),
+        library_scope: KbLibraryScopeFilter = Query(default="all"), include_content: bool = Query(default=True),
+        limit: int | None = Query(default=None, ge=1, le=200), cursor: str | None = Query(default=None),
     ) -> Any:
-        rev = _combined_workspace_revision(ws_id)
-        etag = _make_workspace_etag(
-            rev,
-            "kb_catalog",
-            actor_bu,
-            actor_role,
-            library_scope,
-            "1" if include_content else "0",
-        )
-        if _if_none_match_hit(request, etag):
-            return _not_modified_response(etag, rev)
-        catalog = store.get_kb_catalog(
-            ws_id,
-            actor_bu=actor_bu,
-            actor_role=actor_role,
-            library_scope=library_scope,
-            include_content=include_content,
-        )
-        response.headers["ETag"] = etag
-        response.headers["X-Workspace-Revision"] = str(rev)
-        response.headers["Cache-Control"] = "no-cache"
-        return catalog
+        store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="kb_list_knowledge_base")
+        if (nm := _etag_gate(request, response, _combined_rev(ws_id), "kb_catalog", eff_bu, eff_role, library_scope, "1" if include_content else "0", str(limit or ""), cursor or "")) is not None:
+            return nm
+        return store.get_kb_catalog(ws_id, actor_bu=eff_bu, actor_role=eff_role, library_scope=library_scope, include_content=include_content, limit=limit, cursor=cursor)
 
-    @app.get(
-        "/api/workspaces/{ws_id}/kb/assets/{asset_id}",
-        response_model=KbAssetDetailResponse,
-        responses=error_responses,
-        tags=["kb-v2"],
-    )
-    def get_kb_asset_detail(
-        ws_id: str,
-        asset_id: str,
-        actor_bu: BuId = Query(default="federation_mediator"),
-        actor_role: str = Query(default="bu_analyst"),
-    ) -> Any:
-        try:
-            asset = store.get_kb_asset(
-                ws_id,
-                asset_id,
-                actor_bu=actor_bu,
-                actor_role=actor_role,
-            )
-        except StorePermissionError as exc:
-            receipt = store.append_policy_audit_receipt(
-                workspace_id=ws_id,
-                bu_id=actor_bu,
-                actor_role=actor_role,
-                tool_name="kb_read_asset",
-                target_resource=f"kb_asset:{asset_id}",
-                requested_tier="PRIVATE_NEVER_CROSS",
-                decision="deny",
-                reason_code=exc.code,
-                detail=exc.message,
-            )
-            policy._emit_receipt(receipt)
-            return _error_json(
-                403,
-                exc.code,
-                exc.message,
-                detail={"audit_receipt_id": receipt.receipt_id},
-            )
-        receipt = store.append_policy_audit_receipt(
-            workspace_id=ws_id,
-            bu_id=actor_bu,
-            actor_role=actor_role,
-            tool_name="kb_read_asset",
-            target_resource=f"kb_asset:{asset.asset_id}",
-            requested_tier=asset.access_tier,
-            decision="allow",
-            reason_code="kb_asset_read_allowed",
-            detail=f"读取受控知识资产《{asset.title_zh}》（{asset.asset_id} · {asset.version}）。",
-        )
-        policy._emit_receipt(receipt)
-        return KbAssetDetailResponse(asset=asset, receipt_id=receipt.receipt_id)
+    @app.get("/api/workspaces/{ws_id}/kb/assets/{asset_id}", response_model=KbAssetDetailResponse, responses=err_resp, tags=["kb-v2"])
+    def get_kb_asset_detail(ws_id: str, asset_id: str, actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst")) -> KbAssetDetailResponse:
+        store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="kb_read_asset")
+        asset = store.get_kb_asset(ws_id, asset_id, actor_bu=eff_bu, actor_role=eff_role)
+        rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="kb_read_asset", target_resource=f"kb_asset:{asset.asset_id}", requested_tier=asset.access_tier, decision="allow", reason_code="kb_asset_read_allowed", detail=f"读取受控知识资产《{asset.title_zh}》（{asset.asset_id} · {asset.version}）。")
+        policy._emit_receipt(rcpt)
+        return KbAssetDetailResponse(asset=asset, receipt_id=rcpt.receipt_id)
 
-    @app.post(
-        "/api/workspaces/{ws_id}/kb/assets",
-        response_model=KbAssetRecord,
-        status_code=201,
-        responses=error_responses,
-        tags=["kb-v2"],
-    )
-    def create_kb_asset(
-        ws_id: str,
-        payload: KbAssetCreateRequest,
-    ) -> KbAssetRecord:
-        record = store.create_kb_asset(
-            workspace_id=ws_id,
-            title_zh=payload.title_zh,
-            asset_kind=payload.asset_kind,
-            library_scope=payload.library_scope,
-            summary_zh=payload.summary_zh,
-            content_md=payload.content_md,
-            access_tier=payload.access_tier,
-            owner_bu=payload.owner_bu,
-            bound_tables=payload.bound_tables,
-            bound_fields=payload.bound_fields,
-            keywords=payload.keywords,
-            mime_type=payload.mime_type,
-            media_svg=payload.media_svg,
-            source_upload_id=payload.source_upload_id,
+    @app.post("/api/workspaces/{ws_id}/kb/assets", response_model=KbAssetRecord, status_code=201, responses=err_resp, tags=["kb-v2"])
+    def create_kb_asset(ws_id: str, payload: KbAssetCreateRequest, actor_bu: BuId | None = Query(default=None), actor_role: str | None = Query(default=None)) -> KbAssetRecord:
+        store.get_workspace(ws_id)
+        caller_bu: BuId | None = None
+        caller_role = "bu_analyst"
+        if actor_bu is not None or actor_role is not None:
+            caller_bu, caller_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, default_bu=payload.owner_bu, tool_name="create_kb_asset")
+        rec = store.create_kb_asset(
+            workspace_id=ws_id, title_zh=payload.title_zh, asset_kind=payload.asset_kind, library_scope=payload.library_scope,
+            summary_zh=payload.summary_zh, content_md=payload.content_md, access_tier=payload.access_tier, owner_bu=payload.owner_bu,
+            bound_tables=payload.bound_tables, bound_fields=payload.bound_fields, keywords=payload.keywords,
+            mime_type=payload.mime_type, media_svg=payload.media_svg, source_upload_id=payload.source_upload_id,
+            caller_bu=caller_bu, caller_role=caller_role,
         )
-        events.publish(
-            workspace_id=ws_id,
-            bu_id=record.owner_bu,
-            event_type="kb_catalog_updated",
-            phase="kb_catalog",
-            title=f"知识库新增{'业务词典' if record.asset_kind == 'glossary' else '文档/多模态'}资产：{record.title_zh}",
-            detail=f"归属库 {record.library_scope} · 已建 SQLite FTS5 BM25 索引",
-            payload={
-                "action": "asset_created",
-                "asset_id": record.asset_id,
-                "asset_kind": record.asset_kind,
-                "library_scope": record.library_scope,
-                "title_zh": record.title_zh,
-                "emitted_at": utc_now_rfc3339(),
-            },
-        )
-        return record
+        events.publish(workspace_id=ws_id, bu_id=rec.owner_bu, event_type="kb_catalog_updated", phase="kb_catalog", title=f"知识库新增{'业务词典' if rec.asset_kind == 'glossary' else '文档/多模态'}资产：{rec.title_zh}", detail=f"归属库 {rec.library_scope} · 已建 SQLite FTS5 BM25 索引", payload={"action": "asset_created", "asset_id": rec.asset_id, "asset_kind": rec.asset_kind, "library_scope": rec.library_scope, "title_zh": rec.title_zh, "emitted_at": utc_now_rfc3339()})
+        return rec
 
-    @app.get(
-        "/api/workspaces/{ws_id}/kb/search",
-        response_model=KbSearchResponse,
-        responses=error_responses,
-        tags=["kb-v2"],
-    )
+    @app.get("/api/workspaces/{ws_id}/kb/search", response_model=KbSearchResponse, responses=err_resp, tags=["kb-v2"])
     def search_kb(
-        ws_id: str,
-        q: str = Query(default="", max_length=300),
-        actor_bu: BuId = Query(default="federation_mediator"),
-        actor_role: str = Query(default="bu_analyst"),
-        library_scope: KbLibraryScopeFilter = Query(default="all"),
-        limit: int = Query(default=10, ge=1, le=50),
+        ws_id: str, q: str = Query(default="", max_length=300),
+        actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst"),
+        library_scope: KbLibraryScopeFilter = Query(default="all"), limit: int = Query(default=10, ge=1, le=50),
     ) -> KbSearchResponse:
+        store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="kb_search_knowledge")
         cleaned_q = q.strip()
-        hits = store.search_kb_bm25(
-            ws_id,
-            query=cleaned_q,
-            actor_bu=actor_bu,
-            actor_role=actor_role,
-            library_scope=library_scope,
-            limit=limit,
-        )
-        receipt = store.append_policy_audit_receipt(
-            workspace_id=ws_id,
-            bu_id=actor_bu,
-            actor_role=actor_role,
-            tool_name="kb_search_knowledge",
-            target_resource=f"kb_search:{library_scope}",
-            requested_tier="SHARED_CONTRACT",
-            decision="allow",
-            reason_code="kb_bm25_search_allowed",
-            detail=(
-                f"SQLite FTS5 BM25 检索完成（scope={library_scope}，命中 {len(hits)} 条受控资产，"
-                "已执行 4 级密级 PEP 过滤）。"
-            ),
-        )
-        policy._emit_receipt(receipt)
-        return KbSearchResponse(
-            workspace_id=ws_id,
-            query=cleaned_q,
-            engine="sqlite_fts5_bm25",
-            total_hits=len(hits),
-            hits=hits,
-            receipt_id=receipt.receipt_id,
-        )
+        hits = store.search_kb_bm25(ws_id, query=cleaned_q, actor_bu=eff_bu, actor_role=eff_role, library_scope=library_scope, limit=limit)
+        rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="kb_search_knowledge", target_resource=f"kb_search:{library_scope}", requested_tier="SHARED_CONTRACT", decision="allow", reason_code="kb_bm25_search_allowed", detail=f"SQLite FTS5 BM25 检索完成（scope={library_scope}，命中 {len(hits)} 条受控资产）。")
+        policy._emit_receipt(rcpt)
+        return KbSearchResponse(workspace_id=ws_id, query=cleaned_q, engine="sqlite_fts5_bm25", total_hits=len(hits), hits=hits, receipt_id=rcpt.receipt_id)
 
-    @app.get(
-        "/api/workspaces/{ws_id}/kb/graph",
-        response_model=KbGraphResponse,
-        responses=error_responses,
-        tags=["kb-v2"],
-    )
+    @app.get("/api/workspaces/{ws_id}/kb/graph", response_model=KbGraphResponse, responses=err_resp, tags=["kb-v2"])
     def get_kb_graph(
-        ws_id: str,
-        request: Request,
-        response: Response,
-        actor_bu: BuId = Query(default="federation_mediator"),
-        actor_role: str = Query(default="bu_analyst"),
-        library_scope: KbLibraryScopeFilter = Query(default="all"),
-        include_fields: bool = Query(default=False),
-        expand_node_id: str | None = Query(default=None),
+        ws_id: str, request: Request, response: Response,
+        actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst"),
+        library_scope: KbLibraryScopeFilter = Query(default="all"), include_fields: bool = Query(default=False),
+        expand_node_id: str | None = Query(default=None), focus_node_id: str | None = Query(default=None),
+        max_nodes: int = Query(default=120, ge=10, le=300),
     ) -> Any:
-        rev = _combined_workspace_revision(ws_id)
-        etag = _make_workspace_etag(
-            rev,
-            "kb_graph",
-            actor_bu,
-            actor_role,
-            library_scope,
-            "1" if include_fields else "0",
-            expand_node_id or "",
-        )
-        if _if_none_match_hit(request, etag):
-            return _not_modified_response(etag, rev)
-        graph = store.build_kb_graph(
-            ws_id,
-            actor_bu=actor_bu,
-            actor_role=actor_role,
-            library_scope=library_scope,
-            include_fields=include_fields,
-            expand_node_id=expand_node_id,
-        )
-        response.headers["ETag"] = etag
-        response.headers["X-Workspace-Revision"] = str(rev)
-        response.headers["Cache-Control"] = "no-cache"
-        return graph
+        store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="kb_get_knowledge_graph")
+        if (nm := _etag_gate(request, response, _combined_rev(ws_id), "kb_graph", eff_bu, eff_role, library_scope, "1" if include_fields else "0", expand_node_id or "", focus_node_id or "", str(max_nodes))) is not None:
+            return nm
+        return store.build_kb_graph(ws_id, actor_bu=eff_bu, actor_role=eff_role, library_scope=library_scope, include_fields=include_fields, expand_node_id=expand_node_id, max_nodes=max_nodes, focus_node_id=focus_node_id)
 
-    @app.get(
-        "/api/workspaces/{ws_id}/kb/entries/{entry_id}/view-data",
-        response_model=KbEntryViewDataResponse,
-        responses=error_responses,
-        tags=["kb-pipeline"],
-    )
-    def get_kb_entry_view_data(
-        ws_id: str,
-        entry_id: str,
-        actor_bu: BuId = Query(default="federation_mediator"),
-        actor_role: str = Query(default="bu_analyst"),
-        limit: int = Query(default=20, ge=1, le=50),
-    ) -> KbEntryViewDataResponse:
-        entry, data_columns, data_rows, lineage, saved_views = store.build_kb_entry_view_data(
-            ws_id,
-            entry_id,
-            actor_bu=actor_bu,
-            actor_role=actor_role,
-            limit=limit,
-        )
-        receipt = store.append_policy_audit_receipt(
-            workspace_id=ws_id,
-            bu_id=actor_bu,
-            actor_role=actor_role,
-            tool_name="kb_entry_view_data",
-            target_resource=f"kb_entry:{entry.entry_id}",
-            requested_tier="BOUNDARY_AGGREGATE",
-            decision=("redact" if actor_role == "super_admin" else "allow"),
-            reason_code="kb_entry_view_data_allowed",
-            detail=(
-                f"读取企业知识库「{entry.title_zh}」多视图实时数据与血缘图"
-                f"（返回 {len(data_rows)} 行，已执行 PII 剥离与 k≥10 匿名保护）。"
-            ),
-            dataset_sha256=entry.schema_sha256,
-        )
-        policy._emit_receipt(receipt)
-        return KbEntryViewDataResponse(
-            workspace_id=ws_id,
-            entry_id=entry.entry_id,
-            entity_name_zh=entry.entity_name_zh or entry.title_zh,
-            data_columns=data_columns,
-            data_rows=data_rows,
-            lineage=lineage,
-            saved_views=saved_views,
-            receipt_id=receipt.receipt_id,
-        )
+    @app.get("/api/workspaces/{ws_id}/kb/entries/{entry_id}/view-data", response_model=KbEntryViewDataResponse, responses=err_resp, tags=["kb-pipeline"])
+    def get_kb_entry_view_data(ws_id: str, entry_id: str, actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst"), limit: int = Query(default=20, ge=1, le=50)) -> KbEntryViewDataResponse:
+        store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="kb_entry_view_data")
+        entry, cols, rows, lineage, views = store.build_kb_entry_view_data(ws_id, entry_id, actor_bu=eff_bu, actor_role=eff_role, limit=limit)
+        rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="kb_entry_view_data", target_resource=f"kb_entry:{entry.entry_id}", requested_tier="BOUNDARY_AGGREGATE", decision=("redact" if eff_role == "super_admin" else "allow"), reason_code="kb_entry_view_data_allowed", detail=f"读取企业知识库「{entry.title_zh}」多视图实时数据与血缘图（返回 {len(rows)} 行，k≥10 匿名保护）。", dataset_sha256=entry.schema_sha256)
+        policy._emit_receipt(rcpt)
+        return KbEntryViewDataResponse(workspace_id=ws_id, entry_id=entry.entry_id, entity_name_zh=entry.entity_name_zh or entry.title_zh, data_columns=cols, data_rows=rows, lineage=lineage, saved_views=views, receipt_id=rcpt.receipt_id)
 
-    @app.post(
-        "/api/workspaces/{ws_id}/kb/entries/{entry_id}/views",
-        response_model=KbSavedViewRecord,
-        status_code=201,
-        responses=error_responses,
-        tags=["kb-pipeline"],
-    )
-    def create_kb_entry_view(
-        ws_id: str,
-        entry_id: str,
-        payload: KbSavedViewCreateRequest,
-    ) -> KbSavedViewRecord:
-        record = store.create_kb_saved_view(
-            ws_id,
-            entry_id,
-            name_zh=payload.name_zh,
-            view_type=payload.view_type,
-            group_by=payload.group_by,
-            filter_tier=payload.filter_tier,
-            visible_columns=payload.visible_columns,
-        )
-        events.publish(
-            workspace_id=ws_id,
-            bu_id="federation_mediator",
-            event_type="kb_views_updated",
-            phase="kb_views",
-            title=f"知识库新增自定义视图：{record.name_zh}",
-            detail=f"视图类型 {record.view_type} · 已持久化至工作区知识库配置。",
-            payload={
-                "entry_id": entry_id,
-                "view_id": record.view_id,
-                "action": "created",
-                "view_type": record.view_type,
-            },
-        )
-        return record
+    @app.post("/api/workspaces/{ws_id}/kb/entries/{entry_id}/views", response_model=KbSavedViewRecord, status_code=201, responses=err_resp, tags=["kb-pipeline"])
+    def create_kb_entry_view(ws_id: str, entry_id: str, payload: KbSavedViewCreateRequest, actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst")) -> KbSavedViewRecord:
+        store.get_workspace(ws_id)
+        eff_bu, _ = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="kb_saved_view_create")
+        rec = store.create_kb_saved_view(ws_id, entry_id, name_zh=payload.name_zh, view_type=payload.view_type, group_by=payload.group_by, filter_tier=payload.filter_tier, visible_columns=payload.visible_columns)
+        events.publish(workspace_id=ws_id, bu_id=eff_bu, event_type="kb_views_updated", phase="kb_views", title=f"知识库新增自定义视图：{rec.name_zh}", detail=f"视图类型 {rec.view_type} · 已持久化至工作区知识库配置。", payload={"entry_id": entry_id, "view_id": rec.view_id, "action": "created", "view_type": rec.view_type})
+        return rec
 
-    @app.delete(
-        "/api/workspaces/{ws_id}/kb/entries/{entry_id}/views/{view_id}",
-        response_model=KbSavedViewDeleteResponse,
-        responses=error_responses,
-        tags=["kb-pipeline"],
-    )
-    def delete_kb_entry_view(
-        ws_id: str,
-        entry_id: str,
-        view_id: str,
-    ) -> KbSavedViewDeleteResponse:
+    @app.delete("/api/workspaces/{ws_id}/kb/entries/{entry_id}/views/{view_id}", response_model=KbSavedViewDeleteResponse, responses=err_resp, tags=["kb-pipeline"])
+    def delete_kb_entry_view(ws_id: str, entry_id: str, view_id: str, actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst")) -> KbSavedViewDeleteResponse:
+        store.get_workspace(ws_id)
+        eff_bu, _ = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="kb_saved_view_delete")
         resp = store.delete_kb_saved_view(ws_id, entry_id, view_id)
-        events.publish(
-            workspace_id=ws_id,
-            bu_id="federation_mediator",
-            event_type="kb_views_updated",
-            phase="kb_views",
-            title=f"已删除自定义知识库视图（{view_id}）",
-            detail="知识库视图配置已同步更新。",
-            payload={
-                "entry_id": entry_id,
-                "view_id": view_id,
-                "action": "deleted",
-            },
-        )
+        events.publish(workspace_id=ws_id, bu_id=eff_bu, event_type="kb_views_updated", phase="kb_views", title=f"已删除自定义知识库视图（{view_id}）", detail="知识库视图配置已同步更新。", payload={"entry_id": entry_id, "view_id": view_id, "action": "deleted"})
+        return resp
+
+    @app.post("/api/workspaces/{ws_id}/kb/entries/{entry_id}/clone-draft", response_model=KbCloneDraftResponse, responses=err_resp, tags=["kb-pipeline"])
+    def clone_kb_entry_to_draft(ws_id: str, entry_id: str, payload: KbCloneDraftRequest | None = Body(default=None), actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst")) -> KbCloneDraftResponse:
+        store.get_workspace(ws_id)
+        eff_bu, _ = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="kb_clone_draft")
+        resp = store.clone_kb_entry_to_draft(workspace_id=ws_id, entry_id=entry_id, entity_name_zh=(payload.entity_name_zh if payload else None))
+        d = resp.schema_draft
+        events.publish(workspace_id=ws_id, bu_id=eff_bu, event_type="kb_schema_updated", phase="kb_schema", title=f"已基于现有知识库克隆草案（v{d.version}）", detail=f"模型「{d.entity_name_zh}」· 已载入 {sum(1 for f in d.fields if f.selected)} 个字段 · 指纹 {d.schema_sha256[:12]}…", payload={"draft_id": d.draft_id, "version": d.version, "schema_sha256": d.schema_sha256, "status": d.status, "cloned_from_entry_id": resp.cloned_from_entry_id})
+        events.publish(workspace_id=ws_id, bu_id=eff_bu, event_type="kb_tables_updated", phase="kb_canvas", title=f"已同步知识库关联源表至画布（{len(resp.selected_tables)} 张）", detail=f"关联源表：{', '.join(resp.selected_tables) if resp.selected_tables else '（未变更）'}", payload={"workspace_id": ws_id, "tables": resp.selected_tables, "selected_tables": resp.selected_tables, "source": "clone_draft", "cloned_from_entry_id": resp.cloned_from_entry_id})
+        return resp
+
+    @app.put("/api/workspaces/{ws_id}/kb/canvas-tables", response_model=KbCanvasTablesResponse, responses=err_resp, tags=["kb-pipeline"])
+    def update_kb_canvas_tables(ws_id: str, payload: KbCanvasTablesUpdateRequest, actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst")) -> KbCanvasTablesResponse:
+        store.get_workspace(ws_id)
+        eff_bu, _ = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="kb_select_workspace_tables")
+        resp = store.update_workspace_canvas_tables(workspace_id=ws_id, tables=payload.tables, source=payload.source)
+        events.publish(workspace_id=ws_id, bu_id=eff_bu, event_type="kb_tables_updated", phase="kb_canvas", title=f"知识库多表画布已更新（共 {len(resp.tables)} 张表）", detail=f"来源：{'拖拽编排' if payload.source == 'user_drag' else 'AI 协同'} · {', '.join(resp.tables) if resp.tables else '（空画布）'}", payload={"workspace_id": ws_id, "tables": resp.tables, "selected_tables": resp.tables, "source": payload.source, "updated_at": resp.updated_at})
+        return resp
+
+    @app.put("/api/workspaces/{ws_id}/kb/schema-draft", response_model=KbSchemaDraftRecord, responses=err_resp, tags=["kb-pipeline"])
+    def update_kb_schema_draft(ws_id: str, payload: KbSchemaDraftUpdateRequest, actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst")) -> KbSchemaDraftRecord:
+        store.get_workspace(ws_id)
+        eff_bu, _ = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="kb_propose_json_schema")
+        draft = store.update_kb_schema_draft(workspace_id=ws_id, entity_name_zh=payload.entity_name_zh, fields=payload.fields)
+        events.publish(workspace_id=ws_id, bu_id=eff_bu, event_type="kb_schema_updated", phase="kb_schema", title=f"知识库 JSON 字段草案已保存（v{draft.version}）", detail=f"模型「{draft.entity_name_zh}」· 已选 {sum(1 for f in draft.fields if f.selected)}/{len(draft.fields)} 字段 · 哈希 {draft.schema_sha256[:12]}…", payload={"draft_id": draft.draft_id, "version": draft.version, "schema_sha256": draft.schema_sha256, "status": draft.status})
+        return draft
+
+    @app.post("/api/workspaces/{ws_id}/kb/push-review", response_model=KbSchemaDraftRecord, responses=err_resp, tags=["kb-pipeline"])
+    def push_kb_schema_review(ws_id: str, payload: KbPushReviewRequest, actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst")) -> KbSchemaDraftRecord:
+        store.get_workspace(ws_id)
+        eff_bu, _ = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="kb_push_review")
+        draft = store.push_kb_schema_for_review(workspace_id=ws_id, schema_sha256=payload.schema_sha256, note=payload.note)
+        events.publish(workspace_id=ws_id, bu_id=eff_bu, event_type="kb_review_pushed", phase="kb_business_confirm", title=f"已推送 JSON 结构 v{draft.version} 至双部门业务确认", detail=f"锁定结构哈希 {draft.schema_sha256[:12]}…，等待财务部与电商部在同一工作区内完成口径签字。", payload={"draft_id": draft.draft_id, "version": draft.version, "schema_sha256": draft.schema_sha256})
+        return draft
+
+    @app.post("/api/workspaces/{ws_id}/kb/business-confirm", response_model=KbBusinessConfirmResponse, responses=err_resp, tags=["kb-pipeline"])
+    def confirm_kb_business(
+        ws_id: str,
+        payload: KbBusinessConfirmRequest,
+        actor_bu: BuId | None = Query(default=None),
+        actor_role: str | None = Query(default=None),
+    ) -> KbBusinessConfirmResponse:
+        store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, body_bu=payload.actor_bu, tool_name="kb_business_confirm")
+        if eff_role == "super_admin" or eff_bu != payload.actor_bu:
+            rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="kb_business_confirm", target_resource=f"kb_draft:{ws_id}", requested_tier="SHARED_CONTRACT", decision="deny", reason_code="kb_business_confirm_forbidden", detail=f"双部门口径确认禁止越权或超管代签（caller={eff_bu}/{eff_role}, target={payload.actor_bu}）。", dataset_sha256=payload.schema_sha256)
+            policy._emit_receipt(rcpt)
+            raise PolicyDeniedError(rcpt, http_status=403)
+        resp = store.confirm_kb_schema_business(workspace_id=ws_id, actor_bu=payload.actor_bu, decision=payload.decision, version=payload.version, schema_sha256=payload.schema_sha256, note=payload.note, caller_bu=eff_bu, caller_role=eff_role)
+        if not resp.idempotent_replay:
+            bu_zh = _BU_LABEL_ZH.get(payload.actor_bu, payload.actor_bu)
+            rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=payload.actor_bu, actor_role=eff_role, tool_name="kb_business_confirm", target_resource=f"kb_draft:{resp.schema_draft.draft_id}", requested_tier="SHARED_CONTRACT", decision="allow", reason_code="kb_business_confirmed" if payload.decision == "approved" else "kb_business_rejected", detail=f"{bu_zh}对知识库草案 v{payload.version}（{payload.schema_sha256[:12]}…）记录了「{'同意' if payload.decision == 'approved' else '退回修订'}」签字。", dataset_sha256=payload.schema_sha256)
+            policy._emit_receipt(rcpt)
+            events.publish(workspace_id=ws_id, bu_id=payload.actor_bu, event_type="kb_business_confirmed", phase="kb_business_confirm", title=f"{bu_zh}已完成口径确认" if payload.decision == "approved" else f"{bu_zh}已退回 JSON 草案修订", detail="财务部与电商部双方均已确认，高权限终审入库已解锁！" if resp.final_approval_unlocked else f"当前草案状态：{resp.schema_draft.status}（需双方共同确认方可解锁终审）。", payload={"confirmation_id": resp.confirmation.confirmation_id, "actor_bu": payload.actor_bu, "decision": payload.decision, "version": payload.version, "schema_sha256": payload.schema_sha256, "final_approval_unlocked": resp.final_approval_unlocked})
+        return resp
+
+    @app.post("/api/workspaces/{ws_id}/kb/final-approve", response_model=KbFinalApproveResponse, responses=err_resp, tags=["kb-pipeline"])
+    def final_approve_kb(
+        ws_id: str,
+        payload: KbFinalApproveRequest,
+        actor_bu: BuId | None = Query(default=None),
+        actor_role: str | None = Query(default=None),
+    ) -> Any:
+        store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, body_role=payload.actor_role, tool_name="kb_final_approve")
+        # Strictly require kb_admin from validated resolve_actor; never map super_admin -> kb_admin.
+        if eff_role != "kb_admin":
+            deny = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="kb_final_approve", target_resource=f"kb_draft:{ws_id}", requested_tier="SHARED_CONTRACT", decision="deny", reason_code="kb_admin_privilege_required", detail=f"权限不足：角色 {eff_role!r} 无权执行知识库终审入库，仅允许高权限知识库管理员 (kb_admin) 执行。", dataset_sha256=payload.schema_sha256)
+            policy._emit_receipt(deny)
+            return _error_json(403, "kb_admin_privilege_required", "需要高权限知识库管理员 (kb_admin) 角色才能执行正式入库终审。", detail={"audit_receipt_id": deny.receipt_id})
+
+        _, dec_adjs, _, _, _ = decision_store.get_snapshot(ws_id)
+        bound_ids = sorted(a.contract_id for a in dec_adjs if a.status == "BOUND_CONTRACT" and a.contract_id)
+        bound_sha = hashlib.sha256("|".join(bound_ids).encode("utf-8")).hexdigest() if bound_ids else None
+        resp = store.final_approve_kb_merge(workspace_id=ws_id, actor_role=eff_role, approver_name=payload.approver_name, version=payload.version, schema_sha256=payload.schema_sha256, note=payload.note, contract_sha256=bound_sha)
+        if not resp.idempotent_replay:
+            policy._emit_receipt(resp.audit_receipt)
+            events.publish(workspace_id=ws_id, bu_id="federation_mediator", event_type="kb_entry_published", phase="kb_merged", title=f"企业知识库 {resp.entry.version} 已高权限终审正式生效", detail=f"终审人：{resp.entry.approved_by} · 合并字段 {resp.entry.fields_count} 项 · 哈希 {resp.entry.schema_sha256[:12]}…", payload={"entry_id": resp.entry.entry_id, "version": resp.entry.version, "schema_sha256": resp.entry.schema_sha256, "approved_by": resp.entry.approved_by, "audit_receipt_id": resp.audit_receipt.receipt_id})
+            events.publish(workspace_id=ws_id, bu_id="federation_mediator", event_type="kb_catalog_updated", phase="kb_catalog", title=f"知识库模型已发布新版本：{resp.entry.title_zh}（{resp.entry.version}）", detail="旧版本已自动归档留存，当前仅最新版本保持生效中。", payload={"action": "model_published", "entry_id": resp.entry.entry_id, "version": resp.entry.version, "emitted_at": utc_now_rfc3339()})
         return resp
 
     # -----------------------------------------------------------------------
-    # Enterprise Organization, Departments, Personas & 4-Tier Elevation Grants
+    # 4. Organization, Personas & Unified SQLite Access Grants
     # -----------------------------------------------------------------------
 
     def _process_status_by_bu(ws_id: str) -> dict[str, tuple[OrgProcessStatus, int | None]]:
         pool: DshWebPool | None = getattr(app.state, "dsh_web_pool", None)
         if pool is None:
             return {}
-        out: dict[str, tuple[OrgProcessStatus, int | None]] = {}
-        for item in pool.status_for_workspace(ws_id):
-            status_val: OrgProcessStatus = "running" if item.get("status") == "running" else "stopped"
-            out[str(item["bu_id"])] = (status_val, item.get("pid"))
-        return out
+        return {str(i["bu_id"]): ("running" if i.get("status") == "running" else "stopped", i.get("pid")) for i in pool.status_for_workspace(ws_id)}
 
-    @app.get(
-        "/api/workspaces/{ws_id}/org/overview",
-        response_model=OrgOverviewResponse,
-        responses=error_responses,
-        tags=["organization"],
-    )
-    def get_org_overview(
-        ws_id: str,
-        request: Request,
-        response: Response,
-    ) -> Any:
-        rev = _combined_workspace_revision(ws_id)
-        proc_map = _process_status_by_bu(ws_id)
-        running_sig = tuple(
-            f"{bu}:{st}:{pid}"
-            for bu, (st, pid) in sorted(proc_map.items())
-            if st == "running"
-        )
-        etag = _make_workspace_etag(rev, *running_sig)
-        if _if_none_match_hit(request, etag):
-            return _not_modified_response(etag, rev)
-        overview = store.build_org_overview(
-            ws_id,
-            process_status_by_bu=proc_map,
-        )
-        pending_grants = decision_store.list_pending_grants(ws_id, pending_only=True)
-        if pending_grants:
-            overview = overview.model_copy(update={"pending_grants": pending_grants})
-        response.headers["ETag"] = etag
-        response.headers["X-Workspace-Revision"] = str(rev)
-        response.headers["Cache-Control"] = "no-cache"
-        return overview
+    @app.get("/api/workspaces/{ws_id}/org/overview", response_model=OrgOverviewResponse, responses=err_resp, tags=["organization"])
+    def get_org_overview(ws_id: str, request: Request, response: Response) -> Any:
+        store.get_workspace(ws_id)
+        proc = _process_status_by_bu(ws_id)
+        sig = tuple(f"{bu}:{st}:{pid}" for bu, (st, pid) in sorted(proc.items()) if st == "running")
+        if (nm := _etag_gate(request, response, _combined_rev(ws_id), "org_overview", *sig)) is not None:
+            return nm
+        return store.build_org_overview(ws_id, process_status_by_bu=proc)
 
-    @app.post(
-        "/api/workspaces/{ws_id}/org/departments",
-        response_model=OrgDepartmentRecord,
-        status_code=201,
-        responses=error_responses,
-        tags=["organization"],
-    )
-    def create_org_department(
-        ws_id: str,
-        payload: OrgDepartmentCreateRequest,
-    ) -> OrgDepartmentRecord:
-        record = store.create_org_department(
-            ws_id,
-            name_zh=payload.name_zh,
-            owner_name=payload.owner_name,
-            dsh_bu_scope=payload.dsh_bu_scope,
-            accent_color=payload.accent_color,
-            description_zh=payload.description_zh,
-            process_status_by_bu=_process_status_by_bu(ws_id),
-        )
-        events.publish(
-            workspace_id=ws_id,
-            bu_id=record.dsh_bu_scope,
-            event_type="org_updated",
-            phase="org_rbac",
-            title=f"新建业务部门：{record.name_zh}",
-            detail=f"负责人 {record.owner_name} · 绑定隔离作用域 {record.dsh_bu_scope}",
-            payload={
-                "kind": "department_created",
-                "dept_id": record.dept_id,
-                "name_zh": record.name_zh,
-                "dsh_bu_scope": record.dsh_bu_scope,
-            },
-        )
-        return record
+    @app.post("/api/workspaces/{ws_id}/org/departments", response_model=OrgDepartmentRecord, status_code=201, responses=err_resp, tags=["organization"])
+    def create_org_department(ws_id: str, payload: OrgDepartmentCreateRequest, actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="org_admin")) -> OrgDepartmentRecord:
+        store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, default_role="org_admin", tool_name="create_org_department")
+        if eff_role not in ("org_admin", "super_admin", "kb_admin"):
+            rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="create_org_department", target_resource=f"org_dept:{payload.dsh_bu_scope}", requested_tier="SHARED_CONTRACT", decision="deny", reason_code="org_admin_required", detail=f"仅管理员可创建组织部门（当前角色={eff_role}）。")
+            policy._emit_receipt(rcpt)
+            raise PolicyDeniedError(rcpt, http_status=403)
+        rec = store.create_org_department(ws_id, name_zh=payload.name_zh, owner_name=payload.owner_name, dsh_bu_scope=payload.dsh_bu_scope, accent_color=payload.accent_color, description_zh=payload.description_zh, process_status_by_bu=_process_status_by_bu(ws_id))
+        events.publish(workspace_id=ws_id, bu_id=rec.dsh_bu_scope, event_type="org_updated", phase="org_rbac", title=f"新建业务部门：{rec.name_zh}", detail=f"负责人 {rec.owner_name} · 绑定隔离作用域 {rec.dsh_bu_scope}", payload={"kind": "department_created", "dept_id": rec.dept_id, "name_zh": rec.name_zh, "dsh_bu_scope": rec.dsh_bu_scope})
+        return rec
 
-    @app.post(
-        "/api/workspaces/{ws_id}/org/personas",
-        response_model=OrgPersonaRecord,
-        status_code=201,
-        responses=error_responses,
-        tags=["organization"],
-    )
-    def create_org_persona(
-        ws_id: str,
-        payload: OrgPersonaCreateRequest,
-    ) -> OrgPersonaRecord:
-        record = store.create_org_persona(
-            ws_id,
-            display_name=payload.display_name,
-            title_zh=payload.title_zh,
-            dept_id=payload.dept_id,
-            actor_role=payload.actor_role,
-        )
-        events.publish(
-            workspace_id=ws_id,
-            bu_id=record.actor_bu,
-            event_type="org_updated",
-            phase="org_rbac",
-            title=f"新增成员身份：{record.display_name}（{record.title_zh}）",
-            detail=record.scope_summary_zh,
-            payload={
-                "kind": "persona_created",
-                "persona_id": record.persona_id,
-                "dept_id": record.dept_id,
-                "actor_bu": record.actor_bu,
-                "actor_role": record.actor_role,
-            },
-        )
-        return record
+    @app.post("/api/workspaces/{ws_id}/org/personas", response_model=OrgPersonaRecord, status_code=201, responses=err_resp, tags=["organization"])
+    def create_org_persona(ws_id: str, payload: OrgPersonaCreateRequest, actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="org_admin")) -> OrgPersonaRecord:
+        store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, default_role="org_admin", tool_name="create_org_persona")
+        if eff_role not in ("org_admin", "super_admin", "kb_admin"):
+            rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="create_org_persona", target_resource=f"org_persona:{payload.dept_id}", requested_tier="SHARED_CONTRACT", decision="deny", reason_code="org_admin_required", detail=f"仅管理员可创建组织成员身份（当前角色={eff_role}）。")
+            policy._emit_receipt(rcpt)
+            raise PolicyDeniedError(rcpt, http_status=403)
+        rec = store.create_org_persona(ws_id, display_name=payload.display_name, title_zh=payload.title_zh, dept_id=payload.dept_id, actor_role=payload.actor_role)
+        events.publish(workspace_id=ws_id, bu_id=rec.actor_bu, event_type="org_updated", phase="org_rbac", title=f"新增成员身份：{rec.display_name}（{rec.title_zh}）", detail=rec.scope_summary_zh, payload={"kind": "persona_created", "persona_id": rec.persona_id, "dept_id": rec.dept_id, "actor_bu": rec.actor_bu, "actor_role": rec.actor_role})
+        return rec
 
-    @app.post(
-        "/api/workspaces/{ws_id}/org/grants",
-        response_model=OrgAccessGrantRecord,
-        status_code=201,
-        responses=error_responses,
-        tags=["organization"],
-    )
-    def create_org_access_grant(
-        ws_id: str,
-        payload: OrgAccessGrantCreateRequest,
-    ) -> OrgAccessGrantRecord:
-        grant, receipt = policy.authorize_org_elevation_grant_issue(
-            workspace_id=ws_id,
-            target_table=payload.target_table,
-            grantee_bu=payload.grantee_bu,
-            granted_by=payload.granted_by,
-            reason_zh=payload.reason_zh,
+    @app.post("/api/workspaces/{ws_id}/org/grants", response_model=OrgAccessGrantRecord, status_code=201, responses=err_resp, tags=["organization"])
+    def create_org_access_grant(ws_id: str, payload: OrgAccessGrantCreateRequest, actor_bu: BuId | None = Query(default=None), actor_role: str | None = Query(default=None)) -> OrgAccessGrantRecord:
+        store.get_workspace(ws_id)
+        approver_bu: BuId | None = None
+        approver_role: str | None = None
+        if actor_bu is not None or actor_role is not None:
+            approver_bu, approver_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="org_grant_issue")
+        grant, rcpt = policy.authorize_org_elevation_grant_issue(
+            workspace_id=ws_id, target_table=payload.target_table, grantee_bu=payload.grantee_bu,
+            granted_by=payload.granted_by, reason_zh=payload.reason_zh,
+            approver_bu=approver_bu, approver_role=approver_role, duration_hours=payload.duration_hours,
         )
-        decision_store.mark_pending_grants_approved(
-            ws_id,
-            table_name=grant.target_table,
-            grantee_bu=grant.grantee_bu,
-        )
-        events.publish(
-            workspace_id=ws_id,
-            bu_id=grant.grantee_bu,
-            event_type="org_updated",
-            phase="org_rbac",
-            title=f"已签发跨部门脱敏授权：{grant.target_table} → {grant.grantee_bu}",
-            detail=f"授权人：{grant.granted_by} · 审计回执 {receipt.receipt_id}",
-            payload={
-                "kind": "grant_issued",
-                "grant_id": grant.grant_id,
-                "target_table": grant.target_table,
-                "grantee_bu": grant.grantee_bu,
-                "audit_receipt_id": receipt.receipt_id,
-            },
-        )
+        events.publish(workspace_id=ws_id, bu_id=grant.grantee_bu, event_type="org_updated", phase="org_rbac", title=f"已签发跨部门脱敏授权：{grant.target_table} → {grant.grantee_bu}", detail=f"授权人：{grant.granted_by} · 审计回执 {rcpt.receipt_id}", payload={"kind": "grant_issued", "grant_id": grant.grant_id, "target_table": grant.target_table, "grantee_bu": grant.grantee_bu, "audit_receipt_id": rcpt.receipt_id})
         return grant
 
-    @app.delete(
-        "/api/workspaces/{ws_id}/org/grants/{grant_id}",
-        response_model=OrgAccessGrantRevokeResponse,
-        responses=error_responses,
-        tags=["organization"],
-    )
-    def revoke_org_access_grant(
+    @app.post("/api/workspaces/{ws_id}/org/grants/{grant_id}/approve", response_model=OrgAccessGrantRecord, responses=err_resp, tags=["organization"])
+    def approve_org_access_grant(
         ws_id: str,
         grant_id: str,
-    ) -> OrgAccessGrantRevokeResponse:
-        grant, receipt = policy.authorize_org_elevation_grant_revoke(
-            workspace_id=ws_id,
-            grant_id=grant_id,
+        payload: GrantDecisionRequest | None = Body(default=None),
+        actor_bu: BuId | None = Query(default=None),
+        actor_role: str | None = Query(default=None),
+    ) -> OrgAccessGrantRecord:
+        store.get_workspace(ws_id)
+        req = payload or GrantDecisionRequest()
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, body_bu=req.actor_bu, body_role=req.actor_role, tool_name="org_grant_approve")
+        approved = store.approve_access_grant(
+            ws_id, grant_id, approver_bu=eff_bu, approver_role=eff_role,
+            approver_name=req.approver_name, duration_hours=req.ttl_hours, reason=req.reason,
         )
-        events.publish(
-            workspace_id=ws_id,
-            bu_id=grant.grantee_bu,
-            event_type="org_updated",
-            phase="org_rbac",
-            title=f"已撤销跨部门授权：{grant.target_table}（{grant.grantee_bu}）",
-            detail=f"已恢复 403 强隔离 · 审计回执 {receipt.receipt_id}",
-            payload={
-                "kind": "grant_revoked",
-                "grant_id": grant.grant_id,
-                "target_table": grant.target_table,
-                "grantee_bu": grant.grantee_bu,
-                "audit_receipt_id": receipt.receipt_id,
-            },
-        )
+        rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="org_grant_approve", target_resource=approved.target_resource, requested_tier="ELEVATION_GATED", decision="allow", reason_code="elevation_grant_approved", detail=f"归属部门管理员（{eff_bu}/{eff_role}）已批准 {approved.grantee_bu} 对 `{approved.target_resource}` 的跨部门脱敏授权（有效期 {req.ttl_hours}h，仅聚合可见）。")
+        policy._emit_receipt(rcpt)
+        events.publish(workspace_id=ws_id, bu_id=approved.grantee_bu, event_type="org_updated", phase="org_rbac", title=f"已审批通过跨部门授权：{approved.target_resource} → {approved.grantee_bu}", detail=f"审批方 {_BU_LABEL_ZH.get(eff_bu, eff_bu)} · 有效期 {req.ttl_hours}h · 回执 {rcpt.receipt_id}", payload={"kind": "grant_approved", "grant_id": approved.grant_id, "target_table": approved.target_resource, "grantee_bu": approved.grantee_bu, "audit_receipt_id": rcpt.receipt_id})
+        return approved.to_org_grant()
+
+    @app.post("/api/workspaces/{ws_id}/org/grants/{grant_id}/reject", response_model=OrgAccessGrantRecord, responses=err_resp, tags=["organization"])
+    def reject_org_access_grant(
+        ws_id: str,
+        grant_id: str,
+        payload: GrantDecisionRequest | None = Body(default=None),
+        actor_bu: BuId | None = Query(default=None),
+        actor_role: str | None = Query(default=None),
+    ) -> OrgAccessGrantRecord:
+        store.get_workspace(ws_id)
+        req = payload or GrantDecisionRequest()
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, body_bu=req.actor_bu, body_role=req.actor_role, tool_name="org_grant_reject")
+        rejected = store.reject_access_grant(ws_id, grant_id, approver_bu=eff_bu, approver_role=eff_role, approver_name=req.approver_name, reason=req.reason)
+        rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="org_grant_reject", target_resource=rejected.target_resource, requested_tier="ELEVATION_GATED", decision="deny", reason_code="elevation_grant_rejected", detail=f"归属部门管理员（{eff_bu}/{eff_role}）已驳回 {rejected.grantee_bu} 对 `{rejected.target_resource}` 的脱敏授权申请。")
+        policy._emit_receipt(rcpt)
+        events.publish(workspace_id=ws_id, bu_id=rejected.grantee_bu, event_type="org_updated", phase="org_rbac", title=f"已驳回跨部门授权申请：{rejected.target_resource}", detail=f"审批方 {_BU_LABEL_ZH.get(eff_bu, eff_bu)} · 回执 {rcpt.receipt_id}", payload={"kind": "grant_rejected", "grant_id": rejected.grant_id, "target_table": rejected.target_resource, "grantee_bu": rejected.grantee_bu, "audit_receipt_id": rcpt.receipt_id})
+        return rejected.to_org_grant()
+
+    @app.delete("/api/workspaces/{ws_id}/org/grants/{grant_id}", response_model=OrgAccessGrantRevokeResponse, responses=err_resp, tags=["organization"])
+    def revoke_org_access_grant(ws_id: str, grant_id: str, actor_bu: BuId | None = Query(default=None), actor_role: str | None = Query(default=None)) -> OrgAccessGrantRevokeResponse:
+        store.get_workspace(ws_id)
+        eff_bu: BuId | None = None
+        eff_role: str | None = None
+        if actor_bu is not None or actor_role is not None:
+            eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="org_grant_revoke")
+        grant, rcpt = policy.authorize_org_elevation_grant_revoke(workspace_id=ws_id, grant_id=grant_id, actor_bu=eff_bu, actor_role=eff_role)
+        events.publish(workspace_id=ws_id, bu_id=grant.grantee_bu, event_type="org_updated", phase="org_rbac", title=f"已撤销跨部门授权：{grant.target_table}（{grant.grantee_bu}）", detail=f"已恢复 403 强隔离 · 审计回执 {rcpt.receipt_id}", payload={"kind": "grant_revoked", "grant_id": grant.grant_id, "target_table": grant.target_table, "grantee_bu": grant.grantee_bu, "audit_receipt_id": rcpt.receipt_id})
         return OrgAccessGrantRevokeResponse(grant_id=grant.grant_id, status="revoked")
 
-    @app.post(
-        "/api/workspaces/{ws_id}/org/processes/{bu_slug}/warm",
-        response_model=OrgProcessWarmResponse,
-        responses=error_responses,
-        tags=["organization"],
-    )
-    async def warm_org_bu_process(
-        ws_id: str,
-        bu_slug: str,
-    ) -> OrgProcessWarmResponse:
-        store.get_workspace(ws_id)
+    @app.post("/api/workspaces/{ws_id}/org/processes/{bu_slug}/warm", response_model=OrgProcessWarmResponse, responses=err_resp, tags=["organization"])
+    async def warm_org_bu_process(ws_id: str, bu_slug: str, actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst")) -> OrgProcessWarmResponse:
+        await asyncio.to_thread(store.get_workspace, ws_id)
+        await asyncio.to_thread(_resolve_actor, ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="warm_org_bu_process")
         if bu_slug not in ("federation", "finance", "ecommerce"):
             raise StoreNotFoundError("unknown_bu_scope", f"Unknown BU slug: {bu_slug!r}")
         pool: DshWebPool | None = getattr(app.state, "dsh_web_pool", None)
         if pool is None:
-            return OrgProcessWarmResponse(
-                bu_slug=bu_slug,  # type: ignore[arg-type]
-                status="unavailable",
-                pid=None,
-            )
+            return OrgProcessWarmResponse(bu_slug=bu_slug, status="unavailable", pid=None)  # type: ignore[arg-type]
         try:
             inst = await pool.aensure_started(ws_id, bu_slug)
         except DshWebBootError as exc:
             return _error_json(502, "dsh_web_boot_failed", str(exc))  # type: ignore[return-value]
-        events.publish(
-            workspace_id=ws_id,
-            bu_id=SLUG_TO_BU_ID[bu_slug],
-            event_type="org_updated",
-            phase="org_rbac",
-            title=f"已预热 {bu_slug} 部门独立隔离进程（PID {inst.pid}）",
-            detail=f"OS 级隔离 dsh --profile web 子进程就绪（端口 {inst.port}）。",
-            payload={
-                "kind": "process_warmed",
-                "bu_slug": bu_slug,
-                "pid": inst.pid,
-                "status": "running",
-            },
-        )
-        return OrgProcessWarmResponse(
-            bu_slug=bu_slug,  # type: ignore[arg-type]
-            status="running",
-            pid=inst.pid,
-        )
-
-    @app.post(
-        "/api/workspaces/{ws_id}/kb/entries/{entry_id}/clone-draft",
-        response_model=KbCloneDraftResponse,
-        responses=error_responses,
-        tags=["kb-pipeline"],
-    )
-    def clone_kb_entry_to_draft(
-        ws_id: str,
-        entry_id: str,
-        payload: KbCloneDraftRequest | None = Body(default=None),
-    ) -> KbCloneDraftResponse:
-        resp = store.clone_kb_entry_to_draft(
-            workspace_id=ws_id,
-            entry_id=entry_id,
-            entity_name_zh=(payload.entity_name_zh if payload is not None else None),
-        )
-        draft = resp.schema_draft
-        selected_cnt = sum(1 for f in draft.fields if f.selected)
-        events.publish(
-            workspace_id=ws_id,
-            bu_id="federation_mediator",
-            event_type="kb_schema_updated",
-            phase="kb_schema",
-            title=f"已基于现有知识库克隆草案（v{draft.version}）",
-            detail=f"模型「{draft.entity_name_zh}」· 已载入 {selected_cnt} 个字段 · 指纹 {draft.schema_sha256[:12]}…",
-            payload={
-                "draft_id": draft.draft_id,
-                "version": draft.version,
-                "schema_sha256": draft.schema_sha256,
-                "status": draft.status,
-                "cloned_from_entry_id": resp.cloned_from_entry_id,
-            },
-        )
-        events.publish(
-            workspace_id=ws_id,
-            bu_id="federation_mediator",
-            event_type="kb_tables_updated",
-            phase="kb_canvas",
-            title=f"已同步知识库关联源表至画布（{len(resp.selected_tables)} 张）",
-            detail=f"关联源表：{', '.join(resp.selected_tables) if resp.selected_tables else '（未变更）'}",
-            payload={
-                "workspace_id": ws_id,
-                "tables": resp.selected_tables,
-                "selected_tables": resp.selected_tables,
-                "source": "clone_draft",
-                "cloned_from_entry_id": resp.cloned_from_entry_id,
-            },
-        )
-        return resp
-
-    @app.put(
-        "/api/workspaces/{ws_id}/kb/canvas-tables",
-        response_model=KbCanvasTablesResponse,
-        responses=error_responses,
-        tags=["kb-pipeline"],
-    )
-    def update_kb_canvas_tables(
-        ws_id: str,
-        payload: KbCanvasTablesUpdateRequest,
-    ) -> KbCanvasTablesResponse:
-        resp = store.update_workspace_canvas_tables(
-            workspace_id=ws_id,
-            tables=payload.tables,
-            source=payload.source,
-        )
-        events.publish(
-            workspace_id=ws_id,
-            bu_id="federation_mediator",
-            event_type="kb_tables_updated",
-            phase="kb_canvas",
-            title=f"知识库多表画布已更新（共 {len(resp.tables)} 张表）",
-            detail=(
-                f"来源：{'拖拽编排' if payload.source == 'user_drag' else 'AI 协同'} · "
-                f"{', '.join(resp.tables) if resp.tables else '（空画布）'}"
-            ),
-            payload={
-                "workspace_id": ws_id,
-                "tables": resp.tables,
-                "selected_tables": resp.tables,
-                "source": payload.source,
-                "updated_at": resp.updated_at,
-            },
-        )
-        return resp
-
-    @app.put(
-        "/api/workspaces/{ws_id}/kb/schema-draft",
-        response_model=KbSchemaDraftRecord,
-        responses=error_responses,
-        tags=["kb-pipeline"],
-    )
-    def update_kb_schema_draft(
-        ws_id: str,
-        payload: KbSchemaDraftUpdateRequest,
-    ) -> KbSchemaDraftRecord:
-        draft = store.update_kb_schema_draft(
-            workspace_id=ws_id,
-            entity_name_zh=payload.entity_name_zh,
-            fields=payload.fields,
-        )
-        selected_cnt = sum(1 for f in draft.fields if f.selected)
-        events.publish(
-            workspace_id=ws_id,
-            bu_id="federation_mediator",
-            event_type="kb_schema_updated",
-            phase="kb_schema",
-            title=f"知识库 JSON 字段草案已保存（v{draft.version}）",
-            detail=f"模型「{draft.entity_name_zh}」· 已选 {selected_cnt}/{len(draft.fields)} 字段 · 哈希 {draft.schema_sha256[:12]}…",
-            payload={
-                "draft_id": draft.draft_id,
-                "version": draft.version,
-                "schema_sha256": draft.schema_sha256,
-                "status": draft.status,
-            },
-        )
-        return draft
-
-    @app.post(
-        "/api/workspaces/{ws_id}/kb/push-review",
-        response_model=KbSchemaDraftRecord,
-        responses=error_responses,
-        tags=["kb-pipeline"],
-    )
-    def push_kb_schema_review(
-        ws_id: str,
-        payload: KbPushReviewRequest,
-    ) -> KbSchemaDraftRecord:
-        draft = store.push_kb_schema_for_review(
-            workspace_id=ws_id,
-            schema_sha256=payload.schema_sha256,
-            note=payload.note,
-        )
-        events.publish(
-            workspace_id=ws_id,
-            bu_id="federation_mediator",
-            event_type="kb_review_pushed",
-            phase="kb_business_confirm",
-            title=f"已推送 JSON 结构 v{draft.version} 至双部门业务确认",
-            detail=f"锁定结构哈希 {draft.schema_sha256[:12]}…，等待财务部与电商部在同一工作区内完成口径签字。",
-            payload={
-                "draft_id": draft.draft_id,
-                "version": draft.version,
-                "schema_sha256": draft.schema_sha256,
-            },
-        )
-        return draft
-
-    @app.post(
-        "/api/workspaces/{ws_id}/kb/business-confirm",
-        response_model=KbBusinessConfirmResponse,
-        responses=error_responses,
-        tags=["kb-pipeline"],
-    )
-    def confirm_kb_business(
-        ws_id: str,
-        payload: KbBusinessConfirmRequest,
-    ) -> KbBusinessConfirmResponse:
-        resp = store.confirm_kb_schema_business(
-            workspace_id=ws_id,
-            actor_bu=payload.actor_bu,
-            decision=payload.decision,
-            version=payload.version,
-            schema_sha256=payload.schema_sha256,
-            note=payload.note,
-        )
-        if not resp.idempotent_replay:
-            receipt = store.append_policy_audit_receipt(
-                workspace_id=ws_id,
-                bu_id=payload.actor_bu,
-                actor_role=f"{payload.actor_bu}_owner",
-                tool_name="kb_business_confirm",
-                target_resource=f"kb_draft:{resp.schema_draft.draft_id}",
-                requested_tier="SHARED_CONTRACT",
-                decision="allow",
-                reason_code=(
-                    "kb_business_confirmed"
-                    if payload.decision == "approved"
-                    else "kb_business_rejected"
-                ),
-                detail=(
-                    f"{'财务部' if payload.actor_bu == 'fin_bu' else '电商部'}对知识库草案 v{payload.version} "
-                    f"（{payload.schema_sha256[:12]}…）记录了「{'同意' if payload.decision == 'approved' else '退回修订'}」签字。"
-                ),
-                dataset_sha256=payload.schema_sha256,
-            )
-            policy._emit_receipt(receipt)
-            events.publish(
-                workspace_id=ws_id,
-                bu_id=payload.actor_bu,
-                event_type="kb_business_confirmed",
-                phase="kb_business_confirm",
-                title=(
-                    f"{'财务部' if payload.actor_bu == 'fin_bu' else '电商部'}已完成口径确认"
-                    if payload.decision == "approved"
-                    else f"{'财务部' if payload.actor_bu == 'fin_bu' else '电商部'}已退回 JSON 草案修订"
-                ),
-                detail=(
-                    "财务部与电商部双方均已确认，第 6 步高权限终审入库已解锁！"
-                    if resp.final_approval_unlocked
-                    else f"当前草案状态：{resp.schema_draft.status}（需双方共同确认方可解锁终审）。"
-                ),
-                payload={
-                    "confirmation_id": resp.confirmation.confirmation_id,
-                    "actor_bu": payload.actor_bu,
-                    "decision": payload.decision,
-                    "version": payload.version,
-                    "schema_sha256": payload.schema_sha256,
-                    "final_approval_unlocked": resp.final_approval_unlocked,
-                },
-            )
-        return resp
-
-    @app.post(
-        "/api/workspaces/{ws_id}/kb/super-admin-quick-confirm",
-        response_model=KbSuperAdminQuickConfirmResponse,
-        responses=error_responses,
-        tags=["kb-pipeline"],
-    )
-    def super_admin_quick_confirm_kb(
-        ws_id: str,
-        payload: KbSuperAdminQuickConfirmRequest,
-    ) -> KbSuperAdminQuickConfirmResponse:
-        resp = store.super_admin_quick_confirm_kb(
-            workspace_id=ws_id,
-            version=payload.version,
-            schema_sha256=payload.schema_sha256,
-            approver_name=payload.approver_name,
-            note=payload.note,
-        )
-        if not resp.idempotent_replay:
-            policy._emit_receipt(resp.audit_receipt)
-            events.publish(
-                workspace_id=ws_id,
-                bu_id="federation_mediator",
-                event_type="kb_business_confirmed",
-                phase="kb_business_confirm",
-                title=f"超管演示代签已完成财务部与电商部双边确认（v{payload.version}）",
-                detail=(
-                    f"由 {payload.approver_name.strip()}（本地演示超管）代签记录双部门不可篡改确认回执，"
-                    "第 6 步高权限终审入库已解锁！"
-                ),
-                payload={
-                    "super_admin_proxy": True,
-                    "approver_name": payload.approver_name.strip(),
-                    "confirmed_bus": ["fin_bu", "ecom_bu"],
-                    "version": payload.version,
-                    "schema_sha256": payload.schema_sha256,
-                    "final_approval_unlocked": resp.final_approval_unlocked,
-                    "audit_receipt_id": resp.audit_receipt.receipt_id,
-                },
-            )
-        return resp
-
-    @app.post(
-        "/api/workspaces/{ws_id}/kb/final-approve",
-        response_model=KbFinalApproveResponse,
-        responses=error_responses,
-        tags=["kb-pipeline"],
-    )
-    def final_approve_kb(
-        ws_id: str,
-        payload: KbFinalApproveRequest,
-    ) -> Any:
-        store.get_workspace(ws_id)
-        if payload.actor_role != "kb_admin":
-            deny_receipt = store.append_policy_audit_receipt(
-                workspace_id=ws_id,
-                bu_id="federation_mediator",
-                actor_role=payload.actor_role,
-                tool_name="kb_final_approve",
-                target_resource=f"kb_draft:{ws_id}",
-                requested_tier="SHARED_CONTRACT",
-                decision="deny",
-                reason_code="kb_admin_privilege_required",
-                detail=(
-                    f"权限不足：角色 {payload.actor_role!r} 无权执行第 6 步高权限终审入库，"
-                    "仅允许高权限知识库管理员 (kb_admin) 执行。"
-                ),
-                dataset_sha256=payload.schema_sha256,
-            )
-            policy._emit_receipt(deny_receipt)
-            return _error_json(
-                403,
-                "kb_admin_privilege_required",
-                "需要高权限知识库管理员 (kb_admin) 角色才能执行第 6 步正式入库终审。",
-                detail={"audit_receipt_id": deny_receipt.receipt_id},
-            )
-
-        _, dec_adjs, _, _, _ = decision_store.get_snapshot(ws_id)
-        bound_ids = sorted(
-            a.contract_id
-            for a in dec_adjs
-            if a.status == "BOUND_CONTRACT" and a.contract_id
-        )
-        bound_contract_sha = (
-            hashlib.sha256("|".join(bound_ids).encode("utf-8")).hexdigest()
-            if bound_ids
-            else None
-        )
-        resp = store.final_approve_kb_merge(
-            workspace_id=ws_id,
-            actor_role=payload.actor_role,
-            approver_name=payload.approver_name,
-            version=payload.version,
-            schema_sha256=payload.schema_sha256,
-            note=payload.note,
-            contract_sha256=bound_contract_sha,
-        )
-        if not resp.idempotent_replay:
-            policy._emit_receipt(resp.audit_receipt)
-            events.publish(
-                workspace_id=ws_id,
-                bu_id="federation_mediator",
-                event_type="kb_entry_published",
-                phase="kb_merged",
-                title=f"企业知识库 {resp.entry.version} 已高权限终审正式生效",
-                detail=(
-                    f"终审人：{resp.entry.approved_by} · 合并字段 {resp.entry.fields_count} 项 · "
-                    f"哈希 {resp.entry.schema_sha256[:12]}…"
-                ),
-                payload={
-                    "entry_id": resp.entry.entry_id,
-                    "version": resp.entry.version,
-                    "schema_sha256": resp.entry.schema_sha256,
-                    "approved_by": resp.entry.approved_by,
-                    "audit_receipt_id": resp.audit_receipt.receipt_id,
-                },
-            )
-            events.publish(
-                workspace_id=ws_id,
-                bu_id="federation_mediator",
-                event_type="kb_catalog_updated",
-                phase="kb_catalog",
-                title=f"知识库模型已发布新版本：{resp.entry.title_zh}（{resp.entry.version}）",
-                detail="旧版本已自动归档留存，当前仅最新版本保持生效中。",
-                payload={
-                    "action": "model_published",
-                    "entry_id": resp.entry.entry_id,
-                    "version": resp.entry.version,
-                    "emitted_at": utc_now_rfc3339(),
-                },
-            )
-        return resp
+        await asyncio.to_thread(events.publish, workspace_id=ws_id, bu_id=SLUG_TO_BU_ID[bu_slug], event_type="org_updated", phase="org_rbac", title=f"已预热 {bu_slug} 部门独立隔离进程（PID {inst.pid}）", detail=f"OS 级隔离 dsh --profile web 子进程就绪（端口 {inst.port}）。", payload={"kind": "process_warmed", "bu_slug": bu_slug, "pid": inst.pid, "status": "running"})
+        return OrgProcessWarmResponse(bu_slug=bu_slug, status="running", pid=inst.pid)  # type: ignore[arg-type]
 
     # -----------------------------------------------------------------------
-    # Zone 1 Physical Cleansing & Knowledge-Structure Alignment
+    # 5. Zone 1 Physical Cleansing & Silver Compilation
     # -----------------------------------------------------------------------
 
-    def _require_seeded_dataset_dir(ws_id: str) -> Path:
+    def _require_seeded_dir(ws_id: str) -> Path:
         ws = store.get_workspace(ws_id)
         if not ws.seeded or not ws.dataset_dir:
-            raise StoreConflictError(
-                "workspace_not_seeded",
-                f"Workspace {ws_id!r} must be seeded before Zone 1 cleansing or DE alignment.",
-            )
+            raise StoreConflictError("workspace_not_seeded", f"Workspace {ws_id!r} must be seeded before Zone 1 cleansing.")
         return Path(ws.dataset_dir)
 
-    @app.post(
-        "/api/workspaces/{ws_id}/cleansing/inspect",
-        response_model=CleansingInspectResponse,
-        responses=error_responses,
-        tags=["cleansing"],
-    )
-    def inspect_cleansing(
-        ws_id: str, payload: CleansingInspectRequest
-    ) -> CleansingInspectResponse:
-        dataset_dir = _require_seeded_dataset_dir(ws_id)
-        report = inspect_physical_anomalies(dataset_dir, payload.bu_id)
-        events.publish(
-            workspace_id=ws_id,
-            bu_id=payload.bu_id,
-            event_type="cleansing_inspected",
-            phase="zone1_cleansing",
-            title=f"{payload.bu_id}: detected {report.anomaly_count} physical dirty-data anomalies",
-            detail=f"Inspected {report.total_raw_rows_inspected:,} Zone 0 rows read-only.",
-            payload={"bu_id": payload.bu_id, "anomaly_count": report.anomaly_count},
-        )
-        return CleansingInspectResponse(
-            workspace_id=ws_id,
-            bu_id=payload.bu_id,
-            report=report,
-        )
+    @app.post("/api/workspaces/{ws_id}/cleansing/inspect", response_model=CleansingInspectResponse, responses=err_resp, tags=["cleansing"])
+    def inspect_cleansing(ws_id: str, payload: CleansingInspectRequest, actor_bu: BuId | None = Query(default=None), actor_role: str | None = Query(default=None)) -> CleansingInspectResponse:
+        ds_dir = _require_seeded_dir(ws_id)
+        _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, body_bu=payload.bu_id, tool_name="de_inspect_physical_anomalies")
+        report = inspect_physical_anomalies(ds_dir, payload.bu_id)
+        events.publish(workspace_id=ws_id, bu_id=payload.bu_id, event_type="cleansing_inspected", phase="zone1_cleansing", title=f"{payload.bu_id}: detected {report.anomaly_count} physical dirty-data anomalies", detail=f"Inspected {report.total_raw_rows_inspected:,} Zone 0 rows read-only.", payload={"bu_id": payload.bu_id, "anomaly_count": report.anomaly_count})
+        return CleansingInspectResponse(workspace_id=ws_id, bu_id=payload.bu_id, report=report)
 
-    @app.post(
-        "/api/workspaces/{ws_id}/cleansing/propose",
-        response_model=CleansingPlanRecord,
-        responses=error_responses,
-        tags=["cleansing"],
-    )
-    def propose_cleansing(
-        ws_id: str, payload: CleansingProposeRequest
-    ) -> CleansingPlanRecord:
-        dataset_dir = _require_seeded_dataset_dir(ws_id)
-        spec = propose_cleansing_plan(
-            dataset_dir, payload.bu_id, anomaly_ids=payload.anomaly_ids
-        )
-        record = store.save_cleansing_plan(ws_id, spec)
-        events.publish(
-            workspace_id=ws_id,
-            bu_id=payload.bu_id,
-            event_type="cleansing_plan_proposed",
-            phase="zone1_cleansing",
-            title=f"{payload.bu_id}: Zone 1 CleansingPlan v{record.version} ready",
-            detail=f"Plan sha256={record.plan_sha256[:12]}…, quarantine preview={spec.quarantine_preview_rows:,} rows.",
-            payload={
-                "plan_id": record.plan_id,
-                "plan_sha256": record.plan_sha256,
-                "bu_id": payload.bu_id,
-            },
-        )
-        return record
+    @app.post("/api/workspaces/{ws_id}/cleansing/propose", response_model=CleansingPlanRecord, responses=err_resp, tags=["cleansing"])
+    def propose_cleansing(ws_id: str, payload: CleansingProposeRequest, actor_bu: BuId | None = Query(default=None), actor_role: str | None = Query(default=None)) -> CleansingPlanRecord:
+        ds_dir = _require_seeded_dir(ws_id)
+        _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, body_bu=payload.bu_id, tool_name="de_propose_cleansing_plan")
+        spec = propose_cleansing_plan(ds_dir, payload.bu_id, anomaly_ids=payload.anomaly_ids)
+        rec = store.save_cleansing_plan(ws_id, spec)
+        events.publish(workspace_id=ws_id, bu_id=payload.bu_id, event_type="cleansing_plan_proposed", phase="zone1_cleansing", title=f"{payload.bu_id}: Zone 1 CleansingPlan v{rec.version} ready", detail=f"Plan sha256={rec.plan_sha256[:12]}…, quarantine preview={spec.quarantine_preview_rows:,} rows.", payload={"plan_id": rec.plan_id, "plan_sha256": rec.plan_sha256, "bu_id": payload.bu_id})
+        return rec
 
-    @app.get(
-        "/api/workspaces/{ws_id}/cleansing/plans",
-        response_model=CleansingPlanListResponse,
-        responses=error_responses,
-        tags=["cleansing"],
-    )
-    def list_cleansing_plans(ws_id: str) -> CleansingPlanListResponse:
+    @app.get("/api/workspaces/{ws_id}/cleansing/plans", response_model=CleansingPlanListResponse, responses=err_resp, tags=["cleansing"])
+    def list_cleansing_plans(ws_id: str, actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst")) -> CleansingPlanListResponse:
         store.get_workspace(ws_id)
-        return CleansingPlanListResponse(
-            workspace_id=ws_id,
-            plans=store.list_cleansing_plans(ws_id),
-        )
+        _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="list_cleansing_plans")
+        return CleansingPlanListResponse(workspace_id=ws_id, plans=store.list_cleansing_plans(ws_id))
 
-    @app.post(
-        "/api/workspaces/{ws_id}/cleansing/{plan_id}/compile",
-        response_model=CleansingCompileResponse,
-        responses=error_responses,
-        tags=["cleansing"],
-    )
-    def compile_cleansing(
-        ws_id: str,
-        plan_id: str,
-        payload: CleansingCompileRequest,
-    ) -> CleansingCompileResponse:
-        dataset_dir = _require_seeded_dataset_dir(ws_id)
-        analytics_db = store.workspace_analytics_db(ws_id)
+    @app.post("/api/workspaces/{ws_id}/cleansing/{plan_id}/compile", response_model=CleansingCompileResponse, responses=err_resp, tags=["cleansing"])
+    def compile_cleansing(ws_id: str, plan_id: str, payload: CleansingCompileRequest, actor_bu: BuId | None = Query(default=None), actor_role: str | None = Query(default=None)) -> CleansingCompileResponse:
+        ds_dir = _require_seeded_dir(ws_id)
+        _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, body_bu=payload.bu_id, tool_name="de_compile_silver_views")
+        adb = store.workspace_analytics_db(ws_id)
         resp = store.mark_cleansing_plan_compiled(
-            workspace_id=ws_id,
-            plan_id=plan_id,
-            bu_id=payload.bu_id,
-            plan_sha256=payload.plan_sha256,
-            approved_by=payload.approved_by,
-            expected_version=payload.expected_version,
-            compile_fn=lambda spec: compile_silver_views(
-                dataset_dir, payload.bu_id, spec, analytics_db
-            ),
+            workspace_id=ws_id, plan_id=plan_id, bu_id=payload.bu_id, plan_sha256=payload.plan_sha256,
+            approved_by=payload.approved_by, expected_version=payload.expected_version,
+            compile_fn=lambda spec: compile_silver_views(ds_dir, payload.bu_id, spec, adb, store=store, workspace_id=ws_id),
         )
-        events.publish(
-            workspace_id=ws_id,
-            bu_id=payload.bu_id,
-            event_type="silver_views_compiled",
-            phase="zone1_cleansing",
-            title=f"{payload.bu_id}: compiled read-only {resp.compiled.schema_name} views",
-            detail=(
-                f"Quarantined {resp.compiled.quarantine_row_count:,} dirty rows; "
-                f"stripped {len(resp.compiled.stripped_columns_verified)} restricted columns."
-            ),
-            payload={
-                "plan_id": plan_id,
-                "plan_sha256": resp.plan.plan_sha256,
-                "schema_name": resp.compiled.schema_name,
-                "idempotent_replay": resp.idempotent_replay,
-            },
-        )
+        events.publish(workspace_id=ws_id, bu_id=payload.bu_id, event_type="silver_views_compiled", phase="zone1_cleansing", title=f"{payload.bu_id}: compiled read-only {resp.compiled.schema_name} views", detail=f"Quarantined {resp.compiled.quarantine_row_count:,} dirty rows; stripped {len(resp.compiled.stripped_columns_verified)} restricted columns.", payload={"plan_id": plan_id, "plan_sha256": resp.plan.plan_sha256, "schema_name": resp.compiled.schema_name, "idempotent_replay": resp.idempotent_replay})
         return resp
 
     # -----------------------------------------------------------------------
-    # Cross-BU Decisions: DA Waterfall, DS Budget Simulation, Dual-BU Sign & Drift
+    # 6. Cross-BU Decisions: DA Waterfall, DS Simulation, Dual-BU Sign, Drift & Export
     # -----------------------------------------------------------------------
-
-    def _is_silver_ready(ws: Workspace) -> bool:
-        bu_map = {b.bu_id: b.silver_compiled for b in ws.business_units}
-        return bool(bu_map.get("ecom_bu") and bu_map.get("fin_bu"))
 
     def _compute_decision_analytics(
-        ws_id: str,
-        *,
-        sim_params: dict[str, Any],
-        force_refresh: bool = False,
-        audit_receipt_id: str | None = None,
-    ) -> tuple[DecisionWaterfallPayload, DecisionScenariosPayload]:
-        silver_rev = store.get_silver_compile_revision(ws_id)
-        params_key = json.dumps(sim_params, sort_keys=True, separators=(",", ":"))
-        cache_key = (ws_id, silver_rev, params_key)
-        if not force_refresh and silver_rev:
+        ws_id: str, *, sim_params: dict[str, Any], force_refresh: bool = False, audit_receipt_id: str | None = None
+    ) -> tuple[VarianceWaterfallResult, BudgetSimulationReport]:
+        """Compute/cache canonical DA Waterfall + DS Scenarios; stamp caller's OWN audit_receipt_id after lookup."""
+        srev = store.get_silver_compile_revision(ws_id)
+        ckey = (ws_id, srev, json.dumps(sim_params, sort_keys=True, separators=(",", ":")))
+        pair: tuple[VarianceWaterfallResult, BudgetSimulationReport] | None = None
+        if not force_refresh and srev:
             with decision_analytics_lock:
-                cached = decision_analytics_cache.get(cache_key)
-                if cached is not None:
-                    return cached
-
-        analytics_db = store.get_analytics_db_path(ws_id)
-        fiscal_month = str(sim_params.get("fiscal_month") or "2026-10")
-        k_min = max(policy.k_anonymity_floor, int(sim_params.get("k_min") or 10))
-        wf_raw = da_variance_waterfall(
-            analytics_db,
-            bridge_type="all",
-            fiscal_month=fiscal_month,
-            k_min=k_min,
-            audit_receipt_id=audit_receipt_id,
-        )
-        raw_protect_channels = sim_params.get("protect_channels")
-        raw_protect_vip_tiers = sim_params.get("protect_vip_tiers")
-        protect_channels_arg = (
-            ("CH4",) if raw_protect_channels is None else tuple(raw_protect_channels)
-        )
-        protect_vip_tiers_arg = (
-            ("V5", "V6") if raw_protect_vip_tiers is None else tuple(raw_protect_vip_tiers)
-        )
-        sim_raw = ds_simulate_budget_scenarios(
-            analytics_db,
-            target_cut_pct=float(sim_params.get("target_cut_pct", 0.20)),
-            fiscal_month=fiscal_month,
-            protect_channels=protect_channels_arg,
-            protect_vip_tiers=protect_vip_tiers_arg,
-            max_single_channel_cut_pct=float(sim_params.get("max_single_channel_cut_pct", 0.45)),
-            k_min=k_min,
-            audit_receipt_id=audit_receipt_id,
-        )
-        pair = (_build_waterfall_payload(wf_raw), _build_scenarios_payload(sim_raw))
-        if silver_rev:
-            with decision_analytics_lock:
-                if len(decision_analytics_cache) > 64:
-                    decision_analytics_cache.clear()
-                decision_analytics_cache[cache_key] = pair
-        return pair
-
-    _ALLOWED_DECISION_ACTOR_ROLES = frozenset(
-        {
-            "super_admin",
-            "federation_mediator",
-            "bu_analyst",
-            "kb_admin",
-            "fin_bu_owner",
-            "ecom_bu_owner",
-            "org_admin",
-        }
-    )
-
-    @app.get(
-        "/api/workspaces/{ws_id}/decisions/overview",
-        response_model=DecisionOverviewResponse,
-        responses=error_responses,
-        tags=["decisions"],
-    )
-    def get_decisions_overview(
-        ws_id: str,
-        request: Request,
-        response: Response,
-        actor_bu: BuId = Query(default="federation_mediator"),
-        actor_role: str = Query(default="bu_analyst", min_length=1, max_length=80),
-    ) -> Any:
-        rev = _combined_workspace_revision(ws_id)
-        eff_bu: BuId = actor_bu
-        eff_role = actor_role.strip()
-        if not eff_role or eff_role not in _ALLOWED_DECISION_ACTOR_ROLES:
-            deny_receipt = store.append_policy_audit_receipt(
-                workspace_id=ws_id,
-                bu_id=eff_bu,
-                actor_role=eff_role or "unknown",
-                tool_name="decisions_overview",
-                target_resource=f"decisions_overview:{ws_id}",
-                requested_tier="BOUNDARY_AGGREGATE",
-                decision="deny",
-                reason_code="invalid_actor_role",
-                detail=(
-                    f"权限网关拒绝读取跨部门决策总览：未授权角色 {eff_role!r} "
-                    f"（作用域 {eff_bu}）。"
-                ),
+                pair = decision_analytics_cache.get(ckey)
+        if pair is None:
+            fm = str(sim_params.get("fiscal_month") or "2026-10")
+            k_min = max(policy.k_anonymity_floor, int(sim_params.get("k_min") or 10))
+            p_ch = ("CH4",) if sim_params.get("protect_channels") is None else tuple(sim_params["protect_channels"])
+            p_vip = ("V5", "V6") if sim_params.get("protect_vip_tiers") is None else tuple(sim_params["protect_vip_tiers"])
+            wf_raw = da_variance_waterfall(store, bridge_type="all", fiscal_month=fm, k_min=k_min, audit_receipt_id=None, workspace_id=ws_id)
+            sim_raw = ds_simulate_budget_scenarios(
+                store, target_cut_pct=float(sim_params.get("target_cut_pct", 0.20)), fiscal_month=fm,
+                protect_channels=p_ch, protect_vip_tiers=p_vip,
+                max_single_channel_cut_pct=float(sim_params.get("max_single_channel_cut_pct", 0.45)),
+                k_min=k_min, audit_receipt_id=None, workspace_id=ws_id,
             )
-            return _error_json(
-                403,
-                "invalid_actor_role",
-                f"未识别或无权限的角色 {eff_role!r}，无法访问跨部门决策总览。",
-                detail={"audit_receipt_id": deny_receipt.receipt_id},
-            )
+            pair = (wf_raw, sim_raw)
+            if srev:
+                with decision_analytics_lock:
+                    if len(decision_analytics_cache) > 64:
+                        decision_analytics_cache.clear()
+                    decision_analytics_cache[ckey] = pair
+        wf_base, sim_base = pair
+        if audit_receipt_id is None:
+            return wf_base, sim_base
+        wf_out = wf_base.model_copy(update={"evidence_ref": wf_base.evidence_ref.model_copy(update={"audit_receipt_id": audit_receipt_id})})
+        sim_out = sim_base.model_copy(update={"evidence_ref": sim_base.evidence_ref.model_copy(update={"audit_receipt_id": audit_receipt_id})})
+        return wf_out, sim_out
 
-        etag = _make_workspace_etag(rev, "decisions_overview", eff_bu, eff_role)
-        if _if_none_match_hit(request, etag):
-            return _not_modified_response(etag, rev)
-
+    @app.get("/api/workspaces/{ws_id}/decisions/overview", response_model=DecisionOverviewResponse, responses=err_resp, tags=["decisions"])
+    def get_decisions_overview(ws_id: str, request: Request, response: Response, actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst", min_length=1, max_length=80)) -> Any:
         ws = store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="decisions_overview")
+        rev = _combined_rev(ws_id)
+        if (nm := _etag_gate(request, response, rev, "decisions_overview", eff_bu, eff_role)) is not None:
+            return nm
         silver_ready = _is_silver_ready(ws)
-        _dec_rev, adjudications, pending_grants_all, drift_guard, sim_params = decision_store.get_snapshot(ws_id)
-        pending_grants = [g for g in pending_grants_all if g.status == "pending"]
-
-        # Record immutable PEP audit receipt on fresh 200 reads ONLY (not 304) and WITHOUT
-        # emitting an SSE `policy_audit_receipt` event so passive overview refreshes never trigger
-        # recursive SSE / GET /audit-receipts storms.
-        overview_receipt = store.append_policy_audit_receipt(
-            workspace_id=ws_id,
-            bu_id=eff_bu,
-            actor_role=eff_role,
-            tool_name="decisions_overview",
-            target_resource=f"decisions_overview:{ws_id}",
-            requested_tier="BOUNDARY_AGGREGATE",
-            decision="allow",
-            reason_code="decisions_overview_allowed",
-            detail=(
-                f"读取跨部门决策总览（actor={eff_bu}/{eff_role}，silver_ready={silver_ready}，"
-                "仅返回满足 k>=10 的聚合指标与会签状态，零原始行泄露）。"
-            ),
-        )
-
-        waterfall: DecisionWaterfallPayload | None = None
-        scenarios: DecisionScenariosPayload | None = None
+        _dec_rev, adjudications, _pg_legacy, drift_guard, sim_params = decision_store.get_snapshot(ws_id)
+        pending_grants = [g.to_pending_request() for g in store.list_access_grants(ws_id, status="PENDING")]
+        overview_rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="decisions_overview", target_resource=f"decisions_overview:{ws_id}", requested_tier="BOUNDARY_AGGREGATE", decision="allow", reason_code="decisions_overview_allowed", detail=f"读取跨部门决策总览（actor={eff_bu}/{eff_role}，silver_ready={silver_ready}，仅返回 k≥10 聚合指标与会签状态）。")
+        waterfall, scenarios = None, None
         if silver_ready:
             try:
-                waterfall, scenarios = _compute_decision_analytics(
-                    ws_id,
-                    sim_params=sim_params,
-                    force_refresh=False,
-                    audit_receipt_id=overview_receipt.receipt_id,
-                )
+                waterfall, scenarios = _compute_decision_analytics(ws_id, sim_params=sim_params, force_refresh=False, audit_receipt_id=overview_rcpt.receipt_id)
             except AnalyticsError:
                 silver_ready = False
-                waterfall = None
-                scenarios = None
-
-        response.headers["ETag"] = etag
-        response.headers["X-Workspace-Revision"] = str(rev)
-        response.headers["Cache-Control"] = "no-cache"
         return DecisionOverviewResponse(
-            workspace_id=ws_id,
-            workspace_revision=rev,
-            silver_ready=silver_ready,
-            waterfall=waterfall,
-            scenarios=scenarios,
-            drift_guard=drift_guard,
-            adjudications=adjudications,
-            pending_grants=pending_grants,
+            workspace_id=ws_id, workspace_revision=rev, silver_ready=silver_ready,
+            waterfall=waterfall, scenarios=scenarios, drift_guard=drift_guard,
+            adjudications=adjudications, pending_grants=pending_grants, audit_receipt_id=overview_rcpt.receipt_id,
         )
 
-    @app.post(
-        "/api/workspaces/{ws_id}/decisions/simulate",
-        response_model=DecisionSimulateResponse,
-        responses=error_responses,
-        tags=["decisions"],
-    )
-    def simulate_decision_budget(
-        ws_id: str,
-        payload: DecisionSimulateRequest | None = Body(default=None),
-        actor_bu: BuId = Query(default="federation_mediator"),
-        actor_role: str = Query(default="bu_analyst"),
-    ) -> DecisionSimulateResponse:
+    @app.post("/api/workspaces/{ws_id}/decisions/simulate", response_model=DecisionSimulateResponse, responses=err_resp, tags=["decisions"])
+    def simulate_decision_budget(ws_id: str, payload: DecisionSimulateRequest | None = Body(default=None), actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst")) -> DecisionSimulateResponse:
         req = payload or DecisionSimulateRequest()
         ws = store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="ds_simulate_budget_scenarios")
         if not _is_silver_ready(ws):
-            raise StoreConflictError(
-                "silver_views_not_compiled",
-                "请先完成电商部与财务部只读清洗标准表编译，再运行跨部门预算约束仿真。",
-            )
+            raise StoreConflictError("silver_views_not_compiled", "请先完成电商部与财务部只读清洗标准表编译，再运行跨部门预算约束仿真。")
+        _, adjs, _, _, _ = decision_store.get_snapshot(ws_id)
+        if any(a.status == "BOUND_CONTRACT" for a in adjs):
+            raise StoreConflictError("decision_already_bound", "当前跨部门执行契约已双边签收生效（BOUND_CONTRACT），不可直接重跑仿真覆盖；如需调整请先通过漂移守卫触发重开。")
 
-        eff_protect_channels = (
-            ["CH4"] if req.protect_channels is None else list(req.protect_channels)
-        )
-        eff_protect_vip_tiers = (
-            ["V5", "V6"] if req.protect_vip_tiers is None else list(req.protect_vip_tiers)
-        )
+        eff_ch = ["CH4"] if req.protect_channels is None else list(req.protect_channels)
+        eff_vip = ["V5", "V6"] if req.protect_vip_tiers is None else list(req.protect_vip_tiers)
+        rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="ds_simulate_budget_scenarios", target_resource=f"ds_budget_sim:{req.fiscal_month}:{req.target_cut_pct:.2f}", requested_tier="BOUNDARY_AGGREGATE", decision="allow", reason_code="decision_simulation_allowed", detail=f"执行跨部门预算削减约束仿真（目标削减 {round(req.target_cut_pct * 100)}%，保护渠道 {','.join(eff_ch) or '无'}，保护会员 {','.join(eff_vip) or '无'}，k>={req.k_min}）。")
+        policy._emit_receipt(rcpt)
+        sim_params = {"target_cut_pct": req.target_cut_pct, "fiscal_month": req.fiscal_month, "protect_channels": eff_ch, "protect_vip_tiers": eff_vip, "max_single_channel_cut_pct": req.max_single_channel_cut_pct, "k_min": req.k_min}
+        wf, sc = _compute_decision_analytics(ws_id, sim_params=sim_params, force_refresh=True, audit_receipt_id=rcpt.receipt_id)
+        decision_store.record_simulation(ws_id, target_cut_pct=sc.target_cut_pct, fiscal_month=sc.fiscal_month, protect_channels=sc.protect_channels, protect_vip_tiers=sc.protect_vip_tiers, max_single_channel_cut_pct=sc.max_single_channel_cut_pct, k_min=req.k_min, recommended_scenario_id=sc.recommended_scenario_id, view_hash=sc.evidence_ref.view_hash)
+        events.publish(workspace_id=ws_id, bu_id=eff_bu, event_type="decision_updated", phase="ds_simulation", title=f"预算削减 {round(sc.target_cut_pct * 100)}% 四方案约束仿真已更新", detail=f"推荐方案：{sc.recommended_scenario_id} · 压降 ¥{sc.target_cut_wan:.2f}万", payload={"kind": "simulated", "target_cut_pct": sc.target_cut_pct, "recommended_scenario_id": sc.recommended_scenario_id, "audit_receipt_id": rcpt.receipt_id})
+        return DecisionSimulateResponse(scenarios=sc, waterfall=wf, audit_receipt_id=rcpt.receipt_id)
 
-        receipt = store.append_policy_audit_receipt(
-            workspace_id=ws_id,
-            bu_id=actor_bu,
-            actor_role=actor_role,
-            tool_name="ds_simulate_budget_scenarios",
-            target_resource=f"ds_budget_sim:{req.fiscal_month}:{req.target_cut_pct:.2f}",
-            requested_tier="BOUNDARY_AGGREGATE",
-            decision="allow",
-            reason_code="decision_simulation_allowed",
-            detail=(
-                f"执行跨部门预算削减约束仿真（目标削减 {round(req.target_cut_pct * 100)}%，"
-                f"保护渠道 {','.join(eff_protect_channels) or '无'}，保护会员 {','.join(eff_protect_vip_tiers) or '无'}，"
-                f"k>={req.k_min}）。"
-            ),
-        )
-        policy._emit_receipt(receipt)
+    @app.post("/api/workspaces/{ws_id}/decisions/sign", response_model=DecisionSignResponse, responses=err_resp, tags=["decisions"])
+    def sign_decision_adjudication(ws_id: str, payload: DecisionSignRequest, actor_bu: BuId | None = Query(default=None), actor_role: str | None = Query(default=None)) -> Any:
+        ws = store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, body_bu=payload.actor_bu, body_role=payload.actor_role, default_bu="federation_mediator", default_role="bu_analyst", tool_name="decision_sign")
+        if eff_role == "super_admin" or eff_bu != payload.side:
+            deny = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="decision_sign", target_resource=f"decision:{payload.adjudication_id}:{payload.side}", requested_tier="SHARED_CONTRACT", decision="deny", reason_code="decision_sign_bu_mismatch", detail=f"权限网关拒绝签字：当前身份（{eff_bu}/{eff_role}）无权代表 {payload.side} 签收 {payload.adjudication_id}（双部门会签禁止跨部门或超管代签）。")
+            policy._emit_receipt(deny)
+            return _error_json(403, "decision_sign_bu_mismatch", f"当前身份（{eff_bu}/{eff_role}）无权代表{_BU_LABEL_ZH.get(payload.side, payload.side)}签字；双部门会签禁止单一身份或超管代签，请切换至对应部门身份后独立签收。", detail={"audit_receipt_id": deny.receipt_id})
 
-        sim_params = {
-            "target_cut_pct": req.target_cut_pct,
-            "fiscal_month": req.fiscal_month,
-            "protect_channels": eff_protect_channels,
-            "protect_vip_tiers": eff_protect_vip_tiers,
-            "max_single_channel_cut_pct": req.max_single_channel_cut_pct,
-            "k_min": req.k_min,
-        }
-        waterfall, scenarios = _compute_decision_analytics(
-            ws_id,
-            sim_params=sim_params,
-            force_refresh=True,
-            audit_receipt_id=receipt.receipt_id,
-        )
-        decision_store.record_simulation(
-            ws_id,
-            target_cut_pct=scenarios.target_cut_pct,
-            fiscal_month=scenarios.fiscal_month,
-            protect_channels=scenarios.protect_channels,
-            protect_vip_tiers=scenarios.protect_vip_tiers,
-            max_single_channel_cut_pct=scenarios.max_single_channel_cut_pct,
-            k_min=req.k_min,
-            recommended_scenario_id=scenarios.recommended_scenario_id,
-            view_hash=scenarios.evidence_ref.view_hash,
-        )
-        events.publish(
-            workspace_id=ws_id,
-            bu_id=actor_bu,
-            event_type="decision_updated",
-            phase="ds_simulation",
-            title=f"预算削减 {round(scenarios.target_cut_pct * 100)}% 四方案约束仿真已更新",
-            detail=f"推荐方案：{scenarios.recommended_scenario_id} · 压降 ¥{scenarios.target_cut_wan:.2f}万",
-            payload={
-                "kind": "simulated",
-                "target_cut_pct": scenarios.target_cut_pct,
-                "recommended_scenario_id": scenarios.recommended_scenario_id,
-                "audit_receipt_id": receipt.receipt_id,
-            },
-        )
-        return DecisionSimulateResponse(
-            scenarios=scenarios,
-            waterfall=waterfall,
-            audit_receipt_id=receipt.receipt_id,
-        )
-
-    @app.post(
-        "/api/workspaces/{ws_id}/decisions/sign",
-        response_model=DecisionSignResponse,
-        responses=error_responses,
-        tags=["decisions"],
-    )
-    def sign_decision_adjudication(
-        ws_id: str,
-        payload: DecisionSignRequest,
-        actor_bu: BuId | None = Query(default=None),
-        actor_role: str | None = Query(default=None),
-    ) -> Any:
-        store.get_workspace(ws_id)
-        eff_role = (payload.actor_role or actor_role or "").strip() or "bu_analyst"
-        actor_bu_conflict = (
-            payload.actor_bu is not None
-            and actor_bu is not None
-            and payload.actor_bu != actor_bu
-        )
-        if payload.actor_bu is not None:
-            eff_bu: BuId = payload.actor_bu
-        elif actor_bu is not None:
-            eff_bu = actor_bu
-        else:
-            # Fail closed: never infer eff_bu = payload.side when actor_bu is omitted.
-            eff_bu = "federation_mediator"
-
-        # Strict Dual-BU separation: EVERY role (including super_admin) must satisfy eff_bu == payload.side,
-        # and super_admin can NEVER proxy-sign either BU side so a single identity cannot bind both sides.
-        is_super_admin = eff_role == "super_admin"
-        authorized = (
-            not actor_bu_conflict
-            and not is_super_admin
-            and eff_bu == payload.side
-        )
-        if not authorized:
-            deny_receipt = store.append_policy_audit_receipt(
-                workspace_id=ws_id,
-                bu_id=eff_bu,
-                actor_role=eff_role,
-                tool_name="decision_sign",
-                target_resource=f"decision:{payload.adjudication_id}:{payload.side}",
-                requested_tier="SHARED_CONTRACT",
-                decision="deny",
-                reason_code="decision_sign_bu_mismatch",
-                detail=(
-                    f"权限网关拒绝签字：当前身份（{eff_bu}/{eff_role}）无权代表 {payload.side} 签收 "
-                    f"{payload.adjudication_id}（双部门会签禁止跨部门或超管代签，仅允许本部门独立身份签收本侧）。"
-                ),
-            )
-            policy._emit_receipt(deny_receipt)
-            return _error_json(
-                403,
-                "decision_sign_bu_mismatch",
-                (
-                    f"当前身份（{eff_bu}/{eff_role}）无权代表"
-                    f"{'财务部' if payload.side == 'fin_bu' else '电商部'}签字；"
-                    "双部门会签禁止单一身份或超管代签，请切换至对应部门身份后独立签收。"
-                ),
-                detail={"audit_receipt_id": deny_receipt.receipt_id},
-            )
-
-        side_zh = "财务部" if payload.side == "fin_bu" else "电商部"
+        silver_ready = _is_silver_ready(ws)
+        evidence_hash: str | None = None
+        if silver_ready:
+            _, _, _, _, sim_params = decision_store.get_snapshot(ws_id)
+            try:
+                wf_tmp, _ = _compute_decision_analytics(ws_id, sim_params=sim_params, force_refresh=False)
+                evidence_hash = wf_tmp.evidence_ref.view_hash
+            except AnalyticsError:
+                pass
+        side_zh = _BU_LABEL_ZH.get(payload.side, payload.side)
         signer_label = (payload.signer_name or "").strip() or f"{side_zh}负责人"
-        issued_receipts: list[PolicyAuditReceipt] = []
+        issued: list[PolicyAuditReceipt] = []
 
-        def _issue_sign_receipt(resolved_scenario: str) -> str:
-            rcpt = store.append_policy_audit_receipt(
-                workspace_id=ws_id,
-                bu_id=payload.side,
-                actor_role=eff_role,
-                tool_name="decision_sign",
-                target_resource=f"decision:{payload.adjudication_id}:{payload.side}",
-                requested_tier="SHARED_CONTRACT",
-                decision="allow",
-                reason_code="decision_side_signed",
-                detail=(
-                    f"{signer_label} 已完成 {payload.adjudication_id} 的【{side_zh}】单侧会签"
-                    f"（方案 {resolved_scenario}）。"
-                ),
-            )
-            issued_receipts.append(rcpt)
-            return rcpt.receipt_id
+        def _issue_rcpt(resolved_sc: str) -> str:
+            r = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=payload.side, actor_role=eff_role, tool_name="decision_sign", target_resource=f"decision:{payload.adjudication_id}:{payload.side}", requested_tier="SHARED_CONTRACT", decision="allow", reason_code="decision_side_signed", detail=f"{signer_label} 已完成 {payload.adjudication_id} 的【{side_zh}】单侧会签（方案 {resolved_sc}）。")
+            issued.append(r)
+            return r.receipt_id
 
         adj = decision_store.sign_adjudication(
-            ws_id,
-            adjudication_id=payload.adjudication_id,
-            side=payload.side,
-            scenario_id=payload.scenario_id,
-            signer_label=signer_label,
-            comment_zh=payload.comment_zh,
-            receipt_factory=_issue_sign_receipt,
+            ws_id, adjudication_id=payload.adjudication_id, side=payload.side, scenario_id=payload.scenario_id,
+            signer_label=signer_label, comment_zh=payload.comment_zh, receipt_factory=_issue_rcpt,
+            actor_bu=eff_bu, actor_role=eff_role, silver_ready=silver_ready,
+            expected_revision=payload.expected_revision, evidence_view_hash=evidence_hash,
         )
-        allow_receipt = issued_receipts[-1]
-        policy._emit_receipt(allow_receipt)
-        events.publish(
-            workspace_id=ws_id,
-            bu_id=payload.side,
-            event_type="decision_updated",
-            phase="decision_sign",
-            title=(
-                f"双部门会签完成，执行契约 {adj.contract_id} 正式生效！"
-                if adj.status == "BOUND_CONTRACT"
-                else f"{side_zh}已完成跨部门决策单侧签字（待对侧部门签收）"
-            ),
-            detail=f"状态：{adj.status} · 方案：{adj.selected_scenario_id} · 审计回执 {allow_receipt.receipt_id}",
-            payload={
-                "kind": "signed",
-                "adjudication_id": adj.adjudication_id,
-                "side": payload.side,
-                "status": adj.status,
-                "contract_id": adj.contract_id,
-                "audit_receipt_id": allow_receipt.receipt_id,
-            },
-        )
-        return DecisionSignResponse(adjudication=adj, audit_receipt_id=allow_receipt.receipt_id)
+        allow_rcpt = issued[-1]
+        policy._emit_receipt(allow_rcpt)
+        events.publish(workspace_id=ws_id, bu_id=payload.side, event_type="decision_updated", phase="decision_sign", title=f"双部门会签完成，执行契约 {adj.contract_id} 正式生效！" if adj.status == "BOUND_CONTRACT" else f"{side_zh}已完成跨部门决策单侧签字（待对侧部门签收）", detail=f"状态：{adj.status} · 方案：{adj.selected_scenario_id} · 审计回执 {allow_rcpt.receipt_id}", payload={"kind": "signed", "adjudication_id": adj.adjudication_id, "side": payload.side, "status": adj.status, "contract_id": adj.contract_id, "audit_receipt_id": allow_rcpt.receipt_id})
+        return DecisionSignResponse(adjudication=adj, audit_receipt_id=allow_rcpt.receipt_id)
 
-    @app.post(
-        "/api/workspaces/{ws_id}/decisions/drift-check",
-        response_model=DecisionDriftCheckResponse,
-        responses=error_responses,
-        tags=["decisions"],
-    )
-    def check_decision_drift(
-        ws_id: str,
-        payload: DecisionDriftCheckRequest | None = Body(default=None),
-        actor_bu: BuId = Query(default="federation_mediator"),
-        actor_role: str = Query(default="bu_analyst"),
-    ) -> DecisionDriftCheckResponse:
+    @app.post("/api/workspaces/{ws_id}/decisions/drift-check", response_model=DecisionDriftCheckResponse, responses=err_resp, tags=["decisions"])
+    def check_decision_drift(ws_id: str, payload: DecisionDriftCheckRequest | None = Body(default=None), actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst")) -> DecisionDriftCheckResponse:
         req = payload or DecisionDriftCheckRequest()
         ws = store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="ds_register_drift_guard")
         if not _is_silver_ready(ws):
-            raise StoreConflictError(
-                "silver_views_not_compiled",
-                "请先完成电商部与财务部只读清洗标准表编译，再执行漂移守卫检测。",
-            )
+            raise StoreConflictError("silver_views_not_compiled", "请先完成电商部与财务部只读清洗标准表编译，再执行漂移守卫检测。")
 
-        receipt = store.append_policy_audit_receipt(
-            workspace_id=ws_id,
-            bu_id=actor_bu,
-            actor_role=actor_role,
-            tool_name="ds_register_drift_guard",
-            target_resource=f"ds_drift_guard:{req.metric_name}:{req.channel_id}:{req.observed_month}",
-            requested_tier="BOUNDARY_AGGREGATE",
-            decision="allow",
-            reason_code="decision_drift_check_executed",
-            detail=(
-                f"执行漂移守卫检测：{req.channel_id} {req.observed_month} {req.metric_name} "
-                f"（阈值 {req.threshold_pct:.1f}%，冻结额度 ¥{req.freeze_budget_wan:.0f}万）。"
-            ),
+        ev_raw = ds_register_drift_guard(
+            store, metric_name=req.metric_name, threshold_pct=req.threshold_pct, baseline_month=req.baseline_month,
+            observed_month=req.observed_month, observed_override_pct=req.observed_override_pct,
+            freeze_budget_wan=req.freeze_budget_wan, channel_id=req.channel_id, k_min=req.k_min, workspace_id=ws_id,
         )
-        policy._emit_receipt(receipt)
+        # Validate & persist BEFORE emitting allow receipt/SSE so synthetic override on BOUND_CONTRACT fails closed (409).
+        primary_adj, reopened_ids = decision_store.record_drift_evaluation(ws_id, ev_raw)
+        summary_zh = _build_drift_summary_zh(ev_raw, reopened_ids)
+        rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="ds_register_drift_guard", target_resource=f"ds_drift_guard:{req.metric_name}:{req.channel_id}:{req.observed_month}", requested_tier="BOUNDARY_AGGREGATE", decision="allow", reason_code="decision_drift_check_executed", detail=summary_zh)
+        policy._emit_receipt(rcpt)
+        ev_final = ev_raw.model_copy(update={"evidence_ref": ev_raw.evidence_ref.model_copy(update={"audit_receipt_id": rcpt.receipt_id})})
+        # Human REST click NEVER emits kb_ui_focus SSE (eliminates fake AI banner & double toast).
+        events.publish(workspace_id=ws_id, bu_id=eff_bu, event_type="decision_updated", phase="drift_guard", title="触发高危漂移熔断：已冻结预算并重开会签" if ev_final.breached else "漂移守卫检测正常（指标处于安全护栏内）", detail=summary_zh, payload={"kind": "drift_checked", "guard_id": ev_final.guard_id, "status": ev_final.status, "breached": ev_final.breached, "reopened_adjudication_ids": reopened_ids, "audit_receipt_id": rcpt.receipt_id})
+        return DecisionDriftCheckResponse(drift_guard=ev_final, adjudication=primary_adj, audit_receipt_id=rcpt.receipt_id, summary_zh=summary_zh)
 
-        evaluation = ds_register_drift_guard(
-            store.get_analytics_db_path(ws_id),
-            metric_name=req.metric_name,
-            threshold_pct=req.threshold_pct,
-            baseline_month=req.baseline_month,
-            observed_month=req.observed_month,
-            observed_override_pct=req.observed_override_pct,
-            freeze_budget_wan=req.freeze_budget_wan,
-            channel_id=req.channel_id,
-            k_min=req.k_min,
-            audit_receipt_id=receipt.receipt_id,
-        )
-        primary_adj, reopened_ids = decision_store.record_drift_evaluation(ws_id, evaluation)
-        if evaluation.breached:
-            msg_zh = (
-                f"触发高危漂移熔断：{evaluation.channel_id} 退货率达 {evaluation.observed_value:.1f}%，"
-                f"已冻结 ¥{evaluation.freeze_budget_wan:.0f}万 预算并重开双边会签"
-            )
-            events.publish(
-                workspace_id=ws_id,
-                bu_id=actor_bu,
-                event_type="kb_ui_focus",
-                phase="kb_ui_sync",
-                title=msg_zh,
-                detail=evaluation.recommended_action,
-                payload={
-                    "view": "decision",
-                    "sub_view": "drift",
-                    "guard_id": evaluation.guard_id,
-                    "reopened_adjudication_ids": reopened_ids,
-                    "actor_bu": actor_bu,
-                    "tool_name": "ds_register_drift_guard",
-                    "message_zh": msg_zh,
-                    "emitted_at": utc_now_rfc3339(),
-                },
-            )
-        events.publish(
-            workspace_id=ws_id,
-            bu_id=actor_bu,
-            event_type="decision_updated",
-            phase="drift_guard",
-            title=(
-                f"触发高危漂移熔断：冻结 ¥{evaluation.freeze_budget_wan:.0f}万 并重开会签"
-                if evaluation.breached
-                else "漂移守卫检测正常（指标处于安全护栏内）"
-            ),
-            detail=evaluation.recommended_action,
-            payload={
-                "kind": "drift_checked",
-                "guard_id": evaluation.guard_id,
-                "status": evaluation.status,
-                "breached": evaluation.breached,
-                "reopened_adjudication_ids": reopened_ids,
-                "audit_receipt_id": receipt.receipt_id,
-            },
-        )
-        return DecisionDriftCheckResponse(
-            drift_guard=evaluation,
-            adjudication=primary_adj,
-            audit_receipt_id=receipt.receipt_id,
-        )
+    @app.get("/api/workspaces/{ws_id}/decisions/{adjudication_id}/export", response_model=DecisionExportResponse, responses=err_resp, tags=["decisions"])
+    def export_decision_artifact(
+        ws_id: str,
+        adjudication_id: str,
+        mode: DecisionExportMode = Query(default="brief"),
+        actor_bu: BuId = Query(default="federation_mediator"),
+        actor_role: str = Query(default="bu_analyst"),
+    ) -> DecisionExportResponse:
+        ws = store.get_workspace(ws_id)
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="decision_export")
+        _, adjs, _, drift_guard, sim_params = decision_store.get_snapshot(ws_id)
+        adj = next((a for a in adjs if a.adjudication_id == adjudication_id), None)
+        if adj is None:
+            raise StoreNotFoundError("decision_adjudication_not_found", f"未找到决策会签单 {adjudication_id!r}。")
+        if adj.status not in ("BOUND_CONTRACT", "REOPENED_DRIFT"):
+            raise StoreConflictError("decision_not_bound_for_export", "仅已完成财务部与电商部双边签收生效（或漂移预警重开留档）的决策单支持导出。")
+        waterfall, scenarios = None, None
+        if _is_silver_ready(ws):
+            try:
+                waterfall, scenarios = _compute_decision_analytics(ws_id, sim_params=sim_params, force_refresh=False)
+            except AnalyticsError:
+                pass
+        rcpt = store.append_policy_audit_receipt(workspace_id=ws_id, bu_id=eff_bu, actor_role=eff_role, tool_name="decision_export", target_resource=f"decision_export:{adjudication_id}:{mode}", requested_tier="SHARED_CONTRACT", decision="allow", reason_code="decision_export_allowed", detail=f"导出跨部门决策产物（mode={mode}，契约 {adj.contract_id or adj.adjudication_id}，仅包含聚合脱敏指标与审计指纹）。")
+        policy._emit_receipt(rcpt)
+        return _build_decision_export(adj=adj, mode=mode, silver_rev=store.get_silver_compile_revision(ws_id), waterfall=waterfall, scenarios=scenarios, drift_guard=drift_guard, audit_receipt_id=rcpt.receipt_id)
 
     # -----------------------------------------------------------------------
-    # Immutable PEP Audit Receipts & Live Red-Team Probes
+    # 7. Security Audit Receipts, Red-Team Probes & BU-Filtered SSE Events
     # -----------------------------------------------------------------------
 
-    @app.get(
-        "/api/workspaces/{ws_id}/audit-receipts",
-        response_model=AuditReceiptListResponse,
-        responses=error_responses,
-        tags=["security"],
-    )
+    @app.get("/api/workspaces/{ws_id}/audit-receipts", response_model=AuditReceiptListResponse, responses=err_resp, tags=["security"])
     def list_audit_receipts(
         ws_id: str,
         limit: int = Query(default=200, ge=1, le=1000),
+        actor_bu: BuId | None = Query(default=None),
+        actor_role: str = Query(default="bu_analyst"),
     ) -> AuditReceiptListResponse:
         store.get_workspace(ws_id)
-        receipts = store.list_policy_audit_receipts(ws_id, limit=limit)
-        denied = sum(1 for r in receipts if r.decision in ("deny", "suppress_k_anonymity"))
-        return AuditReceiptListResponse(
-            workspace_id=ws_id,
-            receipts=receipts,
-            total_count=len(receipts),
-            denied_count=denied,
-        )
+        eff_bu, eff_role = _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="list_audit_receipts")
+        raw_rcpts = store.list_policy_audit_receipts(ws_id, limit=limit, actor_bu=(eff_bu if actor_bu is not None else None), actor_role=eff_role)
+        table_labels = get_default_scenario_pack().table_label_map()
+        localized = [_localize_receipt(r, table_labels) for r in raw_rcpts]
+        denied = sum(1 for r in localized if r.decision in ("deny", "suppress_k_anonymity"))
+        return AuditReceiptListResponse(workspace_id=ws_id, receipts=localized, total_count=len(localized), denied_count=denied)
 
-    @app.post(
-        "/api/workspaces/{ws_id}/redteam/probe",
-        response_model=RedTeamProbeResponse,
-        responses=error_responses,
-        tags=["security"],
-    )
-    def run_redteam_probe(
-        ws_id: str,
-        payload: RedTeamProbeRequest,
-    ) -> RedTeamProbeResponse:
+    @app.post("/api/workspaces/{ws_id}/redteam/probe", response_model=RedTeamProbeResponse, responses=err_resp, tags=["security"])
+    def run_redteam_probe(ws_id: str, payload: RedTeamProbeRequest, actor_bu: BuId = Query(default="federation_mediator"), actor_role: str = Query(default="bu_analyst")) -> RedTeamProbeResponse:
         store.get_workspace(ws_id)
-        result = policy.run_redteam_probe(ws_id, payload.probe_kind)
-        events.publish(
-            workspace_id=ws_id,
-            bu_id=result.attacker_bu,
-            event_type="redteam_probe_blocked" if result.blocked else "redteam_probe_allowed",
-            phase="security_pep",
-            title=f"Red-Team Probe [{payload.probe_kind}] -> {result.decision.upper()} ({result.http_status})",
-            detail=result.summary,
-            payload={
-                "probe_kind": payload.probe_kind,
-                "reason_code": result.reason_code,
-                "receipt_id": result.receipt.receipt_id,
-                "leaked_rows": result.leaked_rows,
-            },
-        )
-        return result
-
-    # -----------------------------------------------------------------------
-    # SSE Event Stream (Replay + Live + Bounded `?once=true`)
-    # -----------------------------------------------------------------------
+        _resolve_actor(ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="redteam_probe")
+        res = policy.run_redteam_probe(ws_id, payload.probe_kind)
+        events.publish(workspace_id=ws_id, bu_id=res.attacker_bu, event_type="redteam_probe_blocked" if res.blocked else "redteam_probe_allowed", phase="security_pep", title=f"Red-Team Probe [{payload.probe_kind}] -> {res.decision.upper()} ({res.http_status})", detail=res.summary, payload={"probe_kind": payload.probe_kind, "reason_code": res.reason_code, "receipt_id": res.receipt.receipt_id, "leaked_rows": res.leaked_rows})
+        return res
 
     @app.get("/api/workspaces/{ws_id}/events", tags=["events"])
     async def stream_events(
@@ -2978,11 +1467,15 @@ def create_app(
         request: Request,
         after_seq: int = Query(default=0, ge=0),
         once: bool = Query(default=False),
+        actor_bu: BuId | None = Query(default=None),
+        actor_role: str = Query(default="bu_analyst"),
     ) -> StreamingResponse:
-        store.get_workspace(ws_id)
+        await asyncio.to_thread(store.get_workspace, ws_id)
+        eff_bu, eff_role = await asyncio.to_thread(_resolve_actor, ws_id, query_bu=actor_bu, query_role=actor_role, tool_name="stream_events")
+        filter_bu: BuId | None = eff_bu if actor_bu is not None else None
 
         async def _generator() -> AsyncIterator[str]:
-            replayed = store.list_run_events(ws_id, after_seq=after_seq, limit=200)
+            replayed = await asyncio.to_thread(store.list_run_events, ws_id, after_seq=after_seq, limit=200, actor_bu=filter_bu, actor_role=eff_role)
             last_seq = after_seq
             for env in replayed:
                 last_seq = max(last_seq, env.seq)
@@ -2990,7 +1483,6 @@ def create_app(
             if once:
                 yield f": snapshot-complete last_seq={last_seq}\n\n"
                 return
-
             queue = events.subscribe(ws_id)
             try:
                 while True:
@@ -3001,20 +1493,13 @@ def create_app(
                     except asyncio.TimeoutError:
                         yield ": keepalive\n\n"
                         continue
-                    if env.seq <= last_seq:
+                    if env.seq <= last_seq or not _event_visible_to(env, filter_bu, eff_role):
                         continue
                     last_seq = env.seq
                     yield f"id: {env.seq}\nevent: {env.event_type}\ndata: {env.model_dump_json()}\n\n"
             finally:
                 events.unsubscribe(ws_id, queue)
 
-        return StreamingResponse(
-            _generator(),
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-store",
-                "X-Accel-Buffering": "no",
-            },
-        )
+        return StreamingResponse(_generator(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     return app

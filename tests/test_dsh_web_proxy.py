@@ -386,7 +386,7 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                     self.assertEqual(status, 401)
                     self.assertEqual(json.loads(mcp_unauth.decode("utf-8"))["code"], "missing_bearer_token")
 
-                    # 12. POST /mcp/bu-finance WITH valid Finance HMAC Bearer token -> HTTP 200 (24 tools)
+                    # 12. POST /mcp/bu-finance WITH valid Finance HMAC Bearer token -> HTTP 200 (26 tools)
                     fin_token = stack.app.state.policy.mint_token(workspace_id=ws_id, bu_id="fin_bu")
                     status, _, _, mcp_ok = await asyncio.to_thread(
                         _http_call,
@@ -401,7 +401,42 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                     )
                     self.assertEqual(status, 200)
                     tools = {t["name"] for t in json.loads(mcp_ok.decode("utf-8"))["result"]["tools"]}
-                    self.assertEqual(len(tools), 24)
+                    self.assertEqual(len(tools), 26)
+                    self.assertIn("da_sku_cost_quantile_drilldown", tools)
+                    self.assertIn("kb_get_evidence_bundle", tools)
+
+                    # 12b. Proxy DNS-rebinding Host & cross-origin Origin MUST be rejected with 403 BEFORE redirects!
+                    def _raw_http_probe(raw_req: bytes) -> str:
+                        with socket.create_connection(("127.0.0.1", front_port), timeout=5.0) as sock:
+                            sock.sendall(raw_req)
+                            return sock.recv(4096).decode("latin-1", errors="replace")
+
+                    bad_host_resp = await asyncio.to_thread(
+                        _raw_http_probe,
+                        b"GET /bu/federation/ HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n",
+                    )
+                    self.assertTrue(bad_host_resp.startswith("HTTP/1.1 403"), msg=bad_host_resp[:200])
+                    self.assertIn("untrusted_host", bad_host_resp)
+                    self.assertNotIn("?token=", bad_host_resp)
+
+                    bad_port_resp = await asyncio.to_thread(
+                        _raw_http_probe,
+                        b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:9999\r\nConnection: close\r\n\r\n",
+                    )
+                    self.assertTrue(bad_port_resp.startswith("HTTP/1.1 403"), msg=bad_port_resp[:200])
+
+                    bad_origin_resp = await asyncio.to_thread(
+                        _raw_http_probe,
+                        (
+                            f"GET /bu/federation/ HTTP/1.1\r\n"
+                            f"Host: 127.0.0.1:{front_port}\r\n"
+                            f"Origin: https://evil.example\r\n"
+                            f"Connection: close\r\n\r\n"
+                        ).encode("latin-1"),
+                    )
+                    self.assertTrue(bad_origin_resp.startswith("HTTP/1.1 403"), msg=bad_origin_resp[:200])
+                    self.assertIn("untrusted_origin", bad_origin_resp)
+                    self.assertNotIn("?token=", bad_origin_resp)
                     self.assertIn("de_detect_cross_bu_conflicts", tools)
                     self.assertIn("kb_get_pipeline_status", tools)
                     self.assertIn("kb_preview_source_sample", tools)
@@ -450,6 +485,76 @@ class DshWebLockdownAndProxyTests(unittest.TestCase):
                 self.assertFalse(alive, msg=f"dsh subprocess pid={fed_pid} should be terminated after stop()")
 
         asyncio.run(_run_e2e())
+
+    def test_04_dsh_web_pool_lru_and_idle_ttl_eviction(self) -> None:
+        import threading
+        from contextox.policy import PolicyEngine
+        from contextox.runtime import DshWebInstance, DshWebPool, _ManagedWebProc
+        from contextox.store import GovernanceStore
+
+        class _FakeProc:
+            def __init__(self, pid: int) -> None:
+                self.pid = pid
+                self._rc: int | None = None
+                self.terminated = False
+
+            def poll(self) -> int | None:
+                return self._rc
+
+            def terminate(self) -> None:
+                self.terminated = True
+                self._rc = 0
+
+            def wait(self, timeout: float | None = None) -> int:
+                self._rc = 0
+                return 0
+
+            def kill(self) -> None:
+                self._rc = -9
+
+        with tempfile.TemporaryDirectory(prefix="cantir_pool_lru_") as td:
+            st = GovernanceStore(td)
+            pol = PolicyEngine(st)
+            pool = DshWebPool(
+                data_dir=Path(td),
+                store=st,
+                policy=pol,
+                max_active_processes=2,
+                idle_ttl_sec=60.0,
+            )
+            try:
+                procs: dict[str, _FakeProc] = {}
+                for idx, (slug, bu, ts) in enumerate(
+                    (("finance", "fin_bu", 100.0), ("ecommerce", "ecom_bu", 120.0), ("federation", "federation_mediator", 140.0)),
+                    start=1,
+                ):
+                    fp = _FakeProc(9000 + idx)
+                    procs[slug] = fp
+                    inst = DshWebInstance(
+                        workspace_id="ws_lru", bu_id=bu, bu_slug=slug, mcp_scope=f"bu-{slug}",  # type: ignore[arg-type]
+                        port=19000 + idx, auth_token="tok", pid=fp.pid, rss_mb=10.0, status="running",
+                        dsh_home=td, public_url=f"http://127.0.0.1:8765/bu/{slug}/", started_at=ts,
+                    )
+                    t = threading.Thread(target=lambda: None)
+                    t.start()
+                    t.join()
+                    pool._procs[("ws_lru", slug)] = _ManagedWebProc(  # type: ignore[index,arg-type]
+                        instance=inst, process=fp, drain_thread=t, lockdown_path=Path(td) / f"{slug}.yml", last_used_at=ts
+                    )
+                # LRU eviction trims oldest (`finance`, ts=100.0) to respect max_active_processes=2
+                evicted_lru = pool.evict_idle(now=150.0)
+                self.assertEqual(evicted_lru, 1)
+                self.assertTrue(procs["finance"].terminated)
+                self.assertFalse(procs["ecommerce"].terminated)
+                self.assertFalse(procs["federation"].terminated)
+                # Idle TTL eviction reaps remaining once now - last_used_at >= 60.0
+                evicted_ttl = pool.evict_idle(now=250.0)
+                self.assertEqual(evicted_ttl, 2)
+                self.assertTrue(procs["ecommerce"].terminated)
+                self.assertTrue(procs["federation"].terminated)
+            finally:
+                pool.shutdown_all()
+                st.close()
 
 
 if __name__ == "__main__":

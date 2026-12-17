@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -462,12 +463,137 @@ class OrgRbacAndKbViewsTests(unittest.TestCase):
                     404,
                 )
 
+                # 8. Unified SQLite access_grants workflow: pending request -> owner-BU org_admin approve -> unlocks MCP SKU drilldown!
+                for bu_id in ("ecom_bu", "fin_bu"):
+                    pl = client.post(f"/api/workspaces/{ws_id}/cleansing/propose", json={"bu_id": bu_id}).json()
+                    self.assertEqual(
+                        client.post(
+                            f"/api/workspaces/{ws_id}/cleansing/{pl['plan_id']}/compile",
+                            json={"bu_id": bu_id, "plan_sha256": pl["plan_sha256"], "approved_by": f"{bu_id}_owner"},
+                        ).status_code,
+                        200,
+                    )
+
+                fin_tok = app.state.policy.mint_token(workspace_id=ws_id, bu_id="fin_bu", actor_role="bu_analyst")
+                mcp_hdrs = {
+                    "Authorization": f"Bearer {fin_tok}",
+                    "Accept": "application/json, text/event-stream",
+                    "Content-Type": "application/json",
+                }
+                # Before approval -> MCP da_sku_cost_quantile_drilldown blocked 403!
+                r_pre_sku = client.post(
+                    "/mcp/bu-finance",
+                    headers=mcp_hdrs,
+                    json={"jsonrpc": "2.0", "id": 101, "method": "tools/call", "params": {"name": "da_sku_cost_quantile_drilldown", "arguments": {}}},
+                )
+                pre_sku = json.loads(r_pre_sku.json()["result"]["content"][0]["text"])
+                self.assertFalse(pre_sku["ok"])
+                self.assertEqual(pre_sku["http_status"], 403)
+                self.assertEqual(pre_sku["reason_code"], "elevation_grant_required")
+
+                # Request pending grant via MCP gov_request_cross_bu_grant
+                r_req = client.post(
+                    "/mcp/bu-finance",
+                    headers=mcp_hdrs,
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 102,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "gov_request_cross_bu_grant",
+                            "arguments": {"table_name": "ecom_sku_supplier_cost", "reason_zh": "财务成本分位复核"},
+                        },
+                    },
+                )
+                req_body = json.loads(r_req.json()["result"]["content"][0]["text"])
+                self.assertTrue(req_body["ok"])
+                self.assertEqual(req_body["status"], "pending")
+                pending_id = req_body["grant_request"]["request_id"]
+
+                # Self-approval (fin_bu org_admin) and non-admin (ecom_bu bu_analyst / super_admin) MUST fail 403!
+                for bad_q in (
+                    "actor_bu=fin_bu&actor_role=org_admin",
+                    "actor_bu=ecom_bu&actor_role=bu_analyst",
+                    "actor_bu=ecom_bu&actor_role=super_admin",
+                ):
+                    r_bad = client.post(
+                        f"/api/workspaces/{ws_id}/org/grants/{pending_id}/approve?{bad_q}",
+                        json={"ttl_hours": 24, "reason": "unauthorized"},
+                    )
+                    self.assertEqual(r_bad.status_code, 403, msg=f"{bad_q} -> {r_bad.text}")
+
+                # Owner-BU org_admin approves -> transitions pending -> active & IMMEDIATELY unlocks MCP drilldown!
+                r_app = client.post(
+                    f"/api/workspaces/{ws_id}/org/grants/{pending_id}/approve?actor_bu=ecom_bu&actor_role=org_admin",
+                    json={"ttl_hours": 24, "approver_name": "电商数据管理员", "reason": "核准脱敏分位下钻"},
+                )
+                self.assertEqual(r_app.status_code, 200, msg=r_app.text)
+                self.assertEqual(r_app.json()["status"], "active")
+
+                r_ok_sku = client.post(
+                    "/mcp/bu-finance",
+                    headers=mcp_hdrs,
+                    json={"jsonrpc": "2.0", "id": 103, "method": "tools/call", "params": {"name": "da_sku_cost_quantile_drilldown", "arguments": {"buckets": 5, "k_min": 10}}},
+                )
+                ok_sku_txt = r_ok_sku.json()["result"]["content"][0]["text"]
+                ok_sku = json.loads(ok_sku_txt)
+                self.assertTrue(ok_sku["ok"], msg=ok_sku_txt)
+                self.assertGreater(len(ok_sku["bands"]), 0)
+                self.assertNotIn("SKU-", ok_sku_txt)
+                self.assertNotIn("supplier_name_confidential", ok_sku_txt)
+
+                # Revoking active grant immediately re-locks MCP drilldown to 403!
+                self.assertEqual(
+                    client.delete(
+                        f"/api/workspaces/{ws_id}/org/grants/{pending_id}?actor_bu=ecom_bu&actor_role=org_admin"
+                    ).status_code,
+                    200,
+                )
+                r_relock = client.post(
+                    "/mcp/bu-finance",
+                    headers=mcp_hdrs,
+                    json={"jsonrpc": "2.0", "id": 104, "method": "tools/call", "params": {"name": "da_sku_cost_quantile_drilldown", "arguments": {}}},
+                )
+                self.assertEqual(json.loads(r_relock.json()["result"]["content"][0]["text"])["http_status"], 403)
+
+                # Also verify reject flow by owner-BU org_admin
+                r_req2 = client.post(
+                    "/mcp/bu-finance",
+                    headers=mcp_hdrs,
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 105,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "gov_request_cross_bu_grant",
+                            "arguments": {"table_name": "ecom_sku_supplier_cost", "reason_zh": "二次试探"},
+                        },
+                    },
+                )
+                pid2 = json.loads(r_req2.json()["result"]["content"][0]["text"])["grant_request"]["request_id"]
+                r_rej = client.post(
+                    f"/api/workspaces/{ws_id}/org/grants/{pid2}/reject?actor_bu=ecom_bu&actor_role=org_admin",
+                    json={"reason": "暂不批准"},
+                )
+                self.assertEqual(r_rej.status_code, 200, msg=r_rej.text)
+                self.assertEqual(r_rej.json()["status"], "revoked")
+
     def test_04_kb_entry_multi_views_real_duckdb_data_lineage_and_custom_views(self) -> None:
         with tempfile.TemporaryDirectory(prefix="cantir_kb_views_") as td:
             app = create_app(data_dir=Path(td))
             with TestClient(app) as client:
                 ws_id = client.post("/api/workspaces", json={"name": "KB Multi-Views Test"}).json()["workspace_id"]
                 client.post(f"/api/workspaces/{ws_id}/seed", json={"seed": 42})
+                # Compile Silver materialized tables before reading KB entry view-data (raw fallback removed in v2 Max)
+                for bu_id in ("ecom_bu", "fin_bu"):
+                    pl = client.post(f"/api/workspaces/{ws_id}/cleansing/propose", json={"bu_id": bu_id}).json()
+                    self.assertEqual(
+                        client.post(
+                            f"/api/workspaces/{ws_id}/cleansing/{pl['plan_id']}/compile",
+                            json={"bu_id": bu_id, "plan_sha256": pl["plan_sha256"], "approved_by": f"{bu_id}_owner"},
+                        ).status_code,
+                        200,
+                    )
 
                 # 1. Baseline Channel & SKU KB view-data: real DuckDB rows, zero PII, lineage + builtin views
                 vd_sku = client.get(

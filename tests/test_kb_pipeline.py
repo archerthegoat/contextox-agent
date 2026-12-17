@@ -509,18 +509,44 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                 self.assertEqual(c_ecom.json()["schema_draft"]["status"], "business_confirmed")
                 self.assertTrue(c_ecom.json()["final_approval_unlocked"])
 
-                # Step 6 non-admin role -> fail-closed HTTP 403 + immutable deny audit receipt!
-                non_admin = client.post(
-                    f"/api/workspaces/{ws_id}/kb/final-approve",
+                # Step 6 non-admin role (bu_analyst & super_admin) -> fail-closed HTTP 403 kb_admin_privilege_required!
+                for bad_role in ("bu_analyst", "super_admin"):
+                    non_admin = client.post(
+                        f"/api/workspaces/{ws_id}/kb/final-approve",
+                        json={
+                            "actor_role": bad_role,
+                            "approver_name": "非终审角色",
+                            "version": draft3["version"],
+                            "schema_sha256": draft3["schema_sha256"],
+                        },
+                    )
+                    self.assertEqual(non_admin.status_code, 403)
+                    self.assertEqual(non_admin.json()["code"], "kb_admin_privilege_required")
+
+                # Query vs body role conflict -> 400 actor_role_conflict; unknown role -> 403 invalid_actor_role
+                role_conflict = client.post(
+                    f"/api/workspaces/{ws_id}/kb/final-approve?actor_role=bu_analyst",
                     json={
-                        "actor_role": "ecom_bu_analyst",
-                        "approver_name": "普通分析员",
+                        "actor_role": "kb_admin",
+                        "approver_name": "冲突试探",
                         "version": draft3["version"],
                         "schema_sha256": draft3["schema_sha256"],
                     },
                 )
-                self.assertEqual(non_admin.status_code, 403)
-                self.assertEqual(non_admin.json()["code"], "kb_admin_privilege_required")
+                self.assertEqual(role_conflict.status_code, 400)
+                self.assertEqual(role_conflict.json()["code"], "actor_role_conflict")
+
+                unknown_role = client.post(
+                    f"/api/workspaces/{ws_id}/kb/final-approve",
+                    json={
+                        "actor_role": "ecom_bu_analyst",
+                        "approver_name": "未知角色",
+                        "version": draft3["version"],
+                        "schema_sha256": draft3["schema_sha256"],
+                    },
+                )
+                self.assertEqual(unknown_role.status_code, 403)
+                self.assertEqual(unknown_role.json()["code"], "invalid_actor_role")
 
                 # Step 6 wrong hash as kb_admin -> fail-closed HTTP 409!
                 bad_hash_final = client.post(
@@ -949,10 +975,47 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                 self.assertEqual(mcp_body["http_status"], 403)
                 self.assertNotIn("rows", mcp_body)
 
-                # 5. POST /kb/super-admin-quick-confirm CAS & Dual-BU proxy confirmations
+                # 4b. CRITICAL W1 FIX: stage="silver" preview on ANY uploaded raw file MUST return 403 on REST & MCP!
+                for rest_q in (
+                    "actor_bu=fin_bu&stage=silver&limit=5",
+                    "actor_bu=ecom_bu&stage=silver&limit=5",
+                    "actor_bu=fin_bu&stage=silver&limit=5&actor_role=super_admin",
+                ):
+                    r_sil_up = client.get(f"/api/workspaces/{ws_id}/sources/{upload_tbl}/preview?{rest_q}")
+                    self.assertEqual(r_sil_up.status_code, 403, msg=f"{rest_q} -> {r_sil_up.text}")
+                    self.assertEqual(r_sil_up.json()["code"], "silver_upload_preview_forbidden")
+                    self.assertNotIn("rows", r_sil_up.json())
+
+                mcp_sil_up = client.post(
+                    "/mcp/bu-finance",
+                    headers=_mcp_headers(sa_mcp_token),
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 100,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "kb_preview_source_sample",
+                            "arguments": {"table_name": upload_tbl, "stage": "silver", "limit": 3},
+                        },
+                    },
+                )
+                self.assertEqual(mcp_sil_up.status_code, 200)
+                mcp_sil_body = json.loads(mcp_sil_up.json()["result"]["content"][0]["text"])
+                self.assertFalse(mcp_sil_body["ok"])
+                self.assertTrue(mcp_sil_body["blocked"])
+                self.assertEqual(mcp_sil_body["http_status"], 403)
+                self.assertEqual(mcp_sil_body["code"], "silver_upload_preview_forbidden")
+
+                # Shared canvas MUST reject PRIVATE_NEVER_CROSS tables (403)!
+                priv_canvas = client.put(
+                    f"/api/workspaces/{ws_id}/kb/canvas-tables",
+                    json={"tables": ["fin_company_pnl"], "source": "user_drag"},
+                )
+                self.assertEqual(priv_canvas.status_code, 403)
+
+                # 5. Deleted /kb/super-admin-quick-confirm MUST return 404; business-confirm blocks super_admin & BU mismatch!
                 draft = client.get(f"/api/workspaces/{ws_id}/kb/pipeline").json()["schema_draft"]
-                # Fails closed (409) before push-review (status == "draft")
-                pre_qc = client.post(
+                deleted_qc = client.post(
                     f"/api/workspaces/{ws_id}/kb/super-admin-quick-confirm",
                     json={
                         "version": draft["version"],
@@ -960,8 +1023,7 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                         "approver_name": "陈明（企业超管）",
                     },
                 )
-                self.assertEqual(pre_qc.status_code, 409)
-                self.assertEqual(pre_qc.json()["code"], "kb_draft_not_in_review")
+                self.assertEqual(deleted_qc.status_code, 404)
 
                 # Push review -> in_review
                 self.assertEqual(
@@ -972,81 +1034,65 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                     200,
                 )
 
-                # Wrong sha256 -> 409; wrong version -> 409; extra field -> 422
-                bad_sha = client.post(
-                    f"/api/workspaces/{ws_id}/kb/super-admin-quick-confirm",
+                # super_admin proxy confirm -> 403; query vs body actor_bu mismatch -> 400!
+                sa_bc = client.post(
+                    f"/api/workspaces/{ws_id}/kb/business-confirm?actor_bu=fin_bu&actor_role=super_admin",
                     json={
-                        "version": draft["version"],
-                        "schema_sha256": "a" * 64,
-                        "approver_name": "陈明（企业超管）",
-                    },
-                )
-                self.assertEqual(bad_sha.status_code, 409)
-
-                bad_ver = client.post(
-                    f"/api/workspaces/{ws_id}/kb/super-admin-quick-confirm",
-                    json={
-                        "version": draft["version"] + 9,
-                        "schema_sha256": draft["schema_sha256"],
-                        "approver_name": "陈明（企业超管）",
-                    },
-                )
-                self.assertEqual(bad_ver.status_code, 409)
-
-                bad_extra = client.post(
-                    f"/api/workspaces/{ws_id}/kb/super-admin-quick-confirm",
-                    json={
+                        "actor_bu": "fin_bu",
+                        "decision": "approved",
                         "version": draft["version"],
                         "schema_sha256": draft["schema_sha256"],
-                        "approver_name": "陈明（企业超管）",
-                        "unexpected_key": True,
                     },
                 )
-                self.assertEqual(bad_extra.status_code, 422)
+                self.assertEqual(sa_bc.status_code, 403)
 
-                # Valid quick-confirm -> advances to business_confirmed + unlocks Step 6 + emits SSE kb_business_confirmed
-                qc_ok = client.post(
-                    f"/api/workspaces/{ws_id}/kb/super-admin-quick-confirm",
+                cross_bc = client.post(
+                    f"/api/workspaces/{ws_id}/kb/business-confirm?actor_bu=ecom_bu&actor_role=bu_analyst",
                     json={
+                        "actor_bu": "fin_bu",
+                        "decision": "approved",
                         "version": draft["version"],
                         "schema_sha256": draft["schema_sha256"],
-                        "approver_name": "陈明（企业超管）",
-                        "note": "现场演示快速双边代签",
                     },
                 )
-                self.assertEqual(qc_ok.status_code, 200, msg=qc_ok.text)
-                qc_body = qc_ok.json()
-                self.assertFalse(qc_body["idempotent_replay"])
-                self.assertEqual(qc_body["schema_draft"]["status"], "business_confirmed")
-                self.assertTrue(qc_body["final_approval_unlocked"])
-                self.assertTrue(qc_body["business_review"]["fin_confirmed"])
-                self.assertTrue(qc_body["business_review"]["ecom_confirmed"])
-                self.assertEqual({c["actor_bu"] for c in qc_body["confirmations"]}, {"fin_bu", "ecom_bu"})
-                for c in qc_body["confirmations"]:
-                    self.assertIn("超管演示代签", c["note"])
-                self.assertEqual(qc_body["audit_receipt"]["reason_code"], "super_admin_demo_dual_confirm_proxy")
+                self.assertEqual(cross_bc.status_code, 400)
+                self.assertEqual(cross_bc.json()["code"], "actor_bu_conflict")
 
-                # Idempotent replay works cleanly
-                qc_replay = client.post(
-                    f"/api/workspaces/{ws_id}/kb/super-admin-quick-confirm",
-                    json={
-                        "version": draft["version"],
-                        "schema_sha256": draft["schema_sha256"],
-                        "approver_name": "陈明（企业超管）",
-                    },
-                )
-                self.assertEqual(qc_replay.status_code, 200)
-                self.assertTrue(qc_replay.json()["idempotent_replay"])
+                # Independent Dual-BU confirmations unlock final-approve!
+                for c_bu in ("fin_bu", "ecom_bu"):
+                    r_bc = client.post(
+                        f"/api/workspaces/{ws_id}/kb/business-confirm?actor_bu={c_bu}&actor_role=bu_analyst",
+                        json={
+                            "actor_bu": c_bu,
+                            "decision": "approved",
+                            "version": draft["version"],
+                            "schema_sha256": draft["schema_sha256"],
+                            "note": f"{c_bu} 独立确认",
+                        },
+                    )
+                    self.assertEqual(r_bc.status_code, 200, msg=r_bc.text)
 
                 sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true").text
                 self.assertIn("event: kb_business_confirmed", sse_text)
 
-                # Now Step 6 high-privilege final-approve succeeds!
+                # Final-approve MUST reject super_admin (never maps super_admin -> kb_admin)
+                sa_final = client.post(
+                    f"/api/workspaces/{ws_id}/kb/final-approve?actor_role=super_admin",
+                    json={
+                        "actor_role": "super_admin",
+                        "approver_name": "超管试探",
+                        "version": draft["version"],
+                        "schema_sha256": draft["schema_sha256"],
+                    },
+                )
+                self.assertEqual(sa_final.status_code, 403)
+
+                # Now high-privilege kb_admin final-approve succeeds!
                 final_ok = client.post(
                     f"/api/workspaces/{ws_id}/kb/final-approve",
                     json={
                         "actor_role": "kb_admin",
-                        "approver_name": "陈明（企业超管）",
+                        "approver_name": "陈明（知识库管理员）",
                         "version": draft["version"],
                         "schema_sha256": draft["schema_sha256"],
                     },
@@ -1474,12 +1520,17 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                 draft = store.push_kb_schema_for_review(
                     workspace_id=ws_id, schema_sha256=draft.schema_sha256, note="alias check"
                 )
-                store.super_admin_quick_confirm_kb(
-                    workspace_id=ws_id,
-                    version=draft.version,
-                    schema_sha256=draft.schema_sha256,
-                    approver_name="陈明",
-                )
+                for c_bu in ("fin_bu", "ecom_bu"):
+                    store.confirm_kb_schema_business(
+                        workspace_id=ws_id,
+                        actor_bu=c_bu,
+                        decision="approved",
+                        version=draft.version,
+                        schema_sha256=draft.schema_sha256,
+                        note=f"{c_bu} confirmed",
+                        caller_bu=c_bu,
+                        caller_role="bu_analyst",
+                    )
                 merged = store.final_approve_kb_merge(
                     workspace_id=ws_id,
                     actor_role="kb_admin",
@@ -1488,19 +1539,6 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                     schema_sha256=draft.schema_sha256,
                 )
                 expected_keys = {f.key for f in alias_fields}
-
-                # Check BEFORE Silver compile (fast explicit-CSV fallback path)
-                _, cols_pre, rows_pre, _, _ = store.build_kb_entry_view_data(
-                    ws_id, merged.entry.entry_id, actor_bu="federation_mediator", limit=20
-                )
-                self.assertEqual({c.key for c in cols_pre}, expected_keys)
-                oct_pre = [r for r in rows_pre if r["fiscal_month"] == "2026-10"]
-                self.assertEqual(len(oct_pre), 4)
-                self.assertAlmostEqual(sum(r["ecom_gmv_wan"] for r in oct_pre), 3200.0, delta=0.05)
-                self.assertAlmostEqual(sum(r["fin_net_recognized_rev_wan"] for r in oct_pre), 2190.0, delta=0.05)
-                self.assertAlmostEqual(sum(r["direct_ad_spend_wan"] for r in oct_pre), 1000.0, delta=0.05)
-                self.assertAlmostEqual(sum(r["fin_total_accrued_mktg_wan"] for r in oct_pre), 1140.0, delta=0.05)
-                self.assertAlmostEqual(sum(r["accrued_mktg_wan"] for r in oct_pre), 1140.0, delta=0.05)
 
                 # 3. Compile Silver views, verify pooled RO DuckDB conn, revision fail-closed, & post-Silver alias match!
                 db_path = store.get_analytics_db_path(ws_id)
@@ -1514,7 +1552,7 @@ class KnowledgeBasePipelineTests(unittest.TestCase):
                         plan_sha256=rec.plan_sha256,
                         approved_by="test",
                         expected_version=rec.version,
-                        compile_fn=lambda s, _b=bu: compile_silver_views(ds_dir, _b, s, db_path),
+                        compile_fn=lambda s, _b=bu: compile_silver_views(ds_dir, _b, s, db_path, store=store, workspace_id=ws_id),
                     )
 
                 with self.assertRaises(StoreConflictError):

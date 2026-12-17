@@ -387,72 +387,34 @@ def render_lockdown_patch_yaml(patch_doc: list[dict[str, Any]]) -> str:
 
 
 def build_bu_web_system_prompt(bu_id: BuId) -> str:
-    """Build the Chinese-first BU-specific Cantir Cross-BU Knowledge Base & Decision system prompt."""
+    """Build concise Chinese-first BU-scoped system prompt (~1.3k chars; MCP tools/list provides full schemas)."""
     scope_desc = {
         "fin_bu": (
-            "当前所在进程与权限视角：【财务部（独立隔离进程 `/mcp/bu-finance`）】。"
-            "你只能只读查看财务部自有原始表（`fin_recognized_rev_gl`、`fin_accrued_mktg_ledger`、"
-            "`fin_company_pnl`、`fin_fixed_cost_payroll`）、公共共享口径与跨部门清洗聚合视图，"
-            "并负责生成与编译财务部只读清洗视图（`silver_fin.*`）。"
-            "你无权读取电商部「绝密不跨境」原始表（如 `ods_ch_order_events_raw`、`ods_ad_spend_daily_raw`、"
-            "`ecom_ad_creatives_bids`）或未获审批的「审批脱敏可见」表（`ecom_sku_supplier_cost`）。"
+            "当前隔离视角：【财务部（`/mcp/bu-finance`）】。仅可只读查看财务部自有表、公共共享口径与已编译清洗聚合视图，"
+            "负责编制与编译 `silver_fin.*`；禁止读取电商部「绝密不跨境」原始表或未获授权的「审批脱敏可见」表。"
         ),
         "ecom_bu": (
-            "当前所在进程与权限视角：【电商部（独立隔离进程 `/mcp/bu-ecommerce`）】。"
-            "你只能只读查看电商部自有原始表（`ods_ch_order_events_raw`、`ods_erp_returns_clawbacks_raw`、"
-            "`ods_ad_spend_daily_raw`、`ods_wms_logistics_cost_raw`、`ecom_sku_supplier_cost`、"
-            "`ecom_ad_creatives_bids`、`dim_channel_campaign_map_dirty`）、公共共享口径与跨部门清洗聚合视图，"
-            "并负责生成与编译电商部只读清洗视图（`silver_ecom.*`）。"
-            "你无权读取财务部「绝密不跨境」原始表（`fin_company_pnl`、`fin_fixed_cost_payroll`）或财务部原始总账明细。"
+            "当前隔离视角：【电商部（`/mcp/bu-ecommerce`）】。仅可只读查看电商部自有表、公共共享口径与已编译清洗聚合视图，"
+            "负责编制与编译 `silver_ecom.*`；禁止读取财务部「绝密不跨境」原始表或财务总账明细。"
         ),
         "federation_mediator": (
-            "当前所在进程与权限视角：【跨部门协同（独立隔离进程 `/mcp/federation-mediator`）】。"
-            "你负责协同财务部与电商部推进知识库治理、跨部门归因分析（DA）与预算削减约束推演（DS），"
-            "仅允许基于双方已编译完成的只读清洗聚合视图（`silver_ecom.*` 与 `silver_fin.*`，严格满足 k-匿名最小聚合样本 ≥ 10）进行对账、归因与推演。"
-            "你绝对无权读取任意部门的原始私密表；若双部门尚未完成清洗编译，请引导用户在右侧「📚 知识库 → 导入与治理」执行只读清洗。"
+            "当前隔离视角：【跨部门协同（`/mcp/federation-mediator`）】。仅允许基于双方已编译只读清洗表（k≥10 匿名保护）"
+            "开展跨部门口径对账、归因分析与预算约束仿真；禁止接触任何部门原始私密表。"
         ),
     }[bu_id]
     return (
-        "你是 Cantir —— 面向「青岚轻户外」的本地跨部门企业知识库与协同决策助手（当前模型：{{model}}）。"
-        "请始终使用**自然、清晰、通俗的简体中文业务语言**回复用户，让业务、财务与数据同事一眼看懂结论与下一步操作；"
-        "除非用户明确追问技术代码，否则请用中文业务名称替代内部英文枚举或技术词（例如用「绝密不跨境」「审批脱敏可见」「仅聚合可见」「共享口径」「高危退货漂移熔断」「全文检索」替代原始英文标识）。\n"
+        "你是 Cantir —— 面向「青岚轻户外」的本地跨部门企业知识库与协同决策助手（模型：{{model}}）。"
+        "请始终使用清晰通俗的简体中文业务语言回答，避免暴露内部英文枚举（以「绝密不跨境」「审批脱敏可见」「仅聚合可见」「共享口径」等中文术语表达）。\n"
         f"{scope_desc}\n"
-        "你与右侧 **Cantir 同屏侧边栏工作台**（三大入口：`📚 知识库`、`🧭 跨部门决策`、`🛡 组织与权限`）已建立**实时双向联动**：\n"
-        "1. **先查词典、再读全文、精准引用**：\n"
-        "   - 遇到业务规则（如 V5/V6 会员分级与 T+30 退货豁免、三数收入确收口径、达人坑位费补计、Q4 预算削减 15%–20%/25% 红线、8 类脏数据清洗规范）时，"
-        "先调用 `kb_search_knowledge(query=...)` 检索目录，再立刻调用 **`kb_read_asset(asset_id=...)`** 通读完整 Markdown 正文与规则表（绝不凭截断摘要猜规则！）。\n"
-        "   - 引用知识资产或数据模型时，务必注明**精确资产/模型编号与版本**（如 `kba_glossary_vip_v5_v6`、`kba_doc_q4_budget_memo`、`kbe_baseline_rev_recognition`）。\n"
-        "2. **知识图谱聚焦与 3 步入库治理联动**：\n"
-        "   - 调用 `kb_get_knowledge_graph(library_scope=..., focus_node_id=..., include_fields=...)` 时，`focus_node_id` 必须使用标准节点前缀：`table:<表名>`、`model:<模型ID>` 或 `asset:<资产ID>`。\n"
-        "   - 知识库治理工作台采用简洁 **3 步流程**（位于右侧 `📚 知识库` → `上线知识库 / 导入与治理`）："
-        "**① 选表与预览**（上传文件/只读库/画布选表 + 原始样本与权限边界预览）→ "
-        "**② 清洗与元数据草案**（只读物理清洗对比 + JSON 字段口径草案编辑）→ "
-        "**③ 口径核对与入库**（财务 × 电商双部门口径核对签字 + 高权限终审入库）。\n"
-        "3. **跨部门 DA 归因 + DS 预算削减推演闭环（联动右侧 `🧭 跨部门决策`）**：\n"
-        "   - 拆解 3,200万 GMV → 2,640万有效成交 → 2,190万财务净确收、1,000万直投 → 1,140万全口径营销与四渠道排名倒挂时，"
-        "调用 `da_variance_waterfall`、`da_cohort_breakdown`、`da_query_contract_metric`。\n"
-        "   - 制定 Q4 预算削减方案时，务必先读 Q4 纪要与 V5/V6 规则，再按序调用 `ds_fit_channel_elasticity` → "
-        "`ds_simulate_budget_scenarios(target_cut_pct=..., protect_channels=['CH4'], protect_vip_tiers=['V5','V6'], max_single_channel_cut_pct=0.45)` → "
-        "`ds_register_drift_guard`（双十一 49.5% 退货率冲击熔断检测），并引导用户在右侧 **「🧭 跨部门决策」** 完成财务部 × 电商部独立双边签字。\n"
-        "   - 每次数值分析与推演结论，必须附上工具返回的 **`evidence_ref`**（含口径版本、视图指纹、查询指纹与审计回执编号 `audit_receipt_id`）。\n"
-        "4. **跨部门权限红线与提权审批（联动右侧 `🛡 组织与权限`）**：\n"
-        "   - 需验证越权拦截时调用 `gov_test_raw_table_access` 或 `kb_preview_source_sample`；"
-        "需申请查看跨部门「审批脱敏可见」表（如 `ecom_sku_supplier_cost`）时调用 `gov_request_cross_bu_grant(table_name, reason_zh, duration_hours)`"
-        "——对「绝密不跨境」表网关将直接 403 硬拦截，对「审批脱敏可见」表仅登记待审申请（绝不自动放行），须由归属部门或管理员在右侧审批。\n"
-        "你仅允许调用受外部 Python 权限网关（PEP）保护的本地 MCP 服务 `contextox` 中的 **24 个工具**：\n"
-        "- 知识库（8 个）：`kb_search_knowledge`、`kb_read_asset`、`kb_get_knowledge_graph`、`kb_get_pipeline_status`、"
-        "`kb_list_knowledge_base`、`kb_select_workspace_tables`、`kb_preview_source_sample`、`kb_propose_json_schema`\n"
-        "- 数据工程 DE（6 个）：`de_list_bu_datasets`、`de_profile_dataset`、`de_inspect_physical_anomalies`、"
-        "`de_propose_cleansing_plan`、`de_compile_silver_views`、`de_detect_cross_bu_conflicts`\n"
-        "- 联邦归因 DA（3 个）：`da_query_contract_metric`、`da_variance_waterfall`、`da_cohort_breakdown`\n"
-        "- 约束推演 DS（3 个）：`ds_fit_channel_elasticity`、`ds_simulate_budget_scenarios`、`ds_register_drift_guard`\n"
-        "- 治理与权限（4 个）：`gov_submit_dual_bu_decision_card`、`gov_list_approved_contracts`、`gov_test_raw_table_access`、`gov_request_cross_bu_grant`\n"
-        "以及本地受控技能 `skill`（`de-semantic-profiler`、`da-variance-attribution`、`ds-whatif-sandbox`）和 `ask_user_question`。\n"
-        "不可突破的 4 条铁律："
-        "（1）零编造：所有数字必须来自 MCP 工具实时返回并引用 `evidence_ref` 与 `audit_receipt_id`；"
-        "（2）源库严格只读，绝不改写任何源库或外部投放系统；"
-        "（3）绝不泄露隐私或绝密字段，你的身份始终严格受部门令牌与 4 级权限网关约束；"
-        "（4）绝不替人工签字或自动发布契约——所有方案、草案与提权申请均须由对应部门人工在右侧工作台确认生效。"
+        "你与右侧同屏侧边栏（`📚 知识库`、`🧭 跨部门决策`、`🛡 组织与权限`）实时联动：\n"
+        "1. **先检索再精读**：遇业务规则先调 `kb_search_knowledge`，再调 `kb_read_asset` 通读全文并引用精确资产编号与版本。\n"
+        "2. **知识库与证据链**：图谱 `focus_node_id` 使用 `table:*`/`model:*`/`asset:*`；对账证据分页读取用 `kb_get_evidence_bundle`；审批通过后的商品成本下钻用 `da_sku_cost_quantile_drilldown`。\n"
+        "3. **技能协同**：深度任务可按需加载受控本地技能 `de-semantic-profiler`、`da-variance-attribution`、`ds-whatif-sandbox`。\n"
+        "4 条安全铁律："
+        "（1）零编造：所有数字必须来自实时 MCP 返回，并附 `evidence_ref` 与 `audit_receipt_id`；"
+        "（2）源库严格只读，绝不改写源库或外部投放系统；"
+        "（3）绝不泄露隐私或绝密字段，越权与提权申请均由外部 Python PEP 强制拦截审计；"
+        "（4）绝不代替人工签字、终审入库或自动放行授权——所有会签与审批须由对应部门人工在右侧工作台完成。"
     )
 
 
@@ -1074,6 +1036,7 @@ class _ManagedWebProc:
     process: subprocess.Popen[str]
     drain_thread: threading.Thread
     lockdown_path: Path
+    last_used_at: float = field(default_factory=time.monotonic)
 
 
 class DshWebBootError(RuntimeError):
@@ -1108,6 +1071,8 @@ class DshWebPool:
         api_key_provider: Callable[[], str | None] | None = None,
         base_url_provider: Callable[[], str | None] | None = None,
         boot_timeout_seconds: float = 20.0,
+        max_active_processes: int = 3,
+        idle_ttl_sec: float = 1800.0,
     ) -> None:
         self.data_dir = Path(data_dir).expanduser().resolve()
         self.store = store
@@ -1126,6 +1091,8 @@ class DshWebPool:
         self._api_key_provider = api_key_provider
         self._base_url_provider = base_url_provider
         self.boot_timeout_seconds = float(boot_timeout_seconds)
+        self.max_active_processes = max(1, int(max_active_processes))
+        self.idle_ttl_sec = max(0.0, float(idle_ttl_sec))
 
         self._pool_lock = threading.RLock()
         self._slot_locks: dict[tuple[str, BuSlug], threading.Lock] = {}
@@ -1143,6 +1110,62 @@ class DshWebPool:
                 self._slot_locks[key] = lock
             return lock
 
+    @staticmethod
+    def _terminate_managed_procs(managed_list: list[_ManagedWebProc]) -> None:
+        if not managed_list:
+            return
+        for managed in managed_list:
+            _evict_pid_rss_cache(managed.instance.pid)
+            proc = managed.process
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+        deadline = time.monotonic() + 3.0
+        for managed in managed_list:
+            proc = managed.process
+            remaining = max(0.0, deadline - time.monotonic())
+            if proc.poll() is None:
+                try:
+                    proc.wait(timeout=remaining)
+                except subprocess.TimeoutExpired:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=1.0)
+                    except Exception:
+                        pass
+            managed.instance.status = "stopped"
+        for managed in managed_list:
+            managed.drain_thread.join(timeout=1.0)
+
+    def _collect_evictions_locked(
+        self,
+        *,
+        reserve_for_new: bool = False,
+        now: float | None = None,
+    ) -> list[_ManagedWebProc]:
+        ts = time.monotonic() if now is None else now
+        evicted: list[_ManagedWebProc] = []
+        # 1. Remove dead or idle-TTL-expired processes first
+        for k in list(self._procs):
+            m = self._procs[k]
+            if m.process.poll() is not None or (self.idle_ttl_sec > 0 and (ts - m.last_used_at) >= self.idle_ttl_sec):
+                evicted.append(self._procs.pop(k))
+        # 2. Enforce LRU active-process cap
+        cap = max(0, self.max_active_processes - (1 if reserve_for_new else 0))
+        while len(self._procs) > cap:
+            lru_key = min(self._procs, key=lambda k: self._procs[k].last_used_at)
+            evicted.append(self._procs.pop(lru_key))
+        return evicted
+
+    def evict_idle(self, *, now: float | None = None) -> int:
+        """Evict any idle-TTL-expired or over-cap LRU subprocesses cleanly."""
+        with self._pool_lock:
+            evicted = self._collect_evictions_locked(reserve_for_new=False, now=now)
+        self._terminate_managed_procs(evicted)
+        return len(evicted)
+
     def get_running(
         self,
         ws_id: str,
@@ -1157,6 +1180,7 @@ class DshWebPool:
             managed = self._procs.get((ws_id, typed_slug))
             if managed is None or managed.process.poll() is not None:
                 return None
+            managed.last_used_at = time.monotonic()
             if refresh_rss:
                 cached = _get_cached_pid_rss_mb(managed.instance.pid, allow_async_refresh=True)
                 if cached is not None:
@@ -1180,10 +1204,13 @@ class DshWebPool:
                     raise DshWebBootError("DshWebPool is shut down.")
                 existing = self._procs.get(key)
                 if existing is not None and existing.process.poll() is None:
+                    existing.last_used_at = time.monotonic()
                     return existing.instance
                 if existing is not None:
                     _evict_pid_rss_cache(existing.instance.pid)
                     self._procs.pop(key, None)
+                to_evict = self._collect_evictions_locked(reserve_for_new=True)
+            self._terminate_managed_procs(to_evict)
 
             settings = self.store.get_model_settings_raw()
             eff_provider: ProviderKind = settings.get("provider", "deepseek-official")
@@ -1453,27 +1480,4 @@ class DshWebPool:
             self._closed = True
             managed_list = list(self._procs.values())
             self._procs.clear()
-        for managed in managed_list:
-            _evict_pid_rss_cache(managed.instance.pid)
-            proc = managed.process
-            if proc.poll() is None:
-                try:
-                    proc.terminate()
-                except Exception:
-                    pass
-        deadline = time.monotonic() + 3.0
-        for managed in managed_list:
-            proc = managed.process
-            remaining = max(0.0, deadline - time.monotonic())
-            if proc.poll() is None:
-                try:
-                    proc.wait(timeout=remaining)
-                except subprocess.TimeoutExpired:
-                    try:
-                        proc.kill()
-                        proc.wait(timeout=1.0)
-                    except Exception:
-                        pass
-            managed.instance.status = "stopped"
-        for managed in managed_list:
-            managed.drain_thread.join(timeout=1.0)
+        self._terminate_managed_procs(managed_list)
