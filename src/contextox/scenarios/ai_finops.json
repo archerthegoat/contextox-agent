@@ -1,0 +1,302 @@
+{
+  "pack_id": "ai_finops_v04",
+  "version": "0.4.0",
+  "enterprise_name": "Nebula AI Labs (星云智能 FinOps)",
+  "default_kb_entity_name_zh": "星云智能 · 跨部门算力与大模型 Token 成本统一治理模型",
+  "default_seeded_canvas_tables": [
+    "infra_token_usage_daily",
+    "fin_cloud_gpu_ledger",
+    "dim_model_service_catalog"
+  ],
+  "departments": [
+    {
+      "dept_id": "federation_mediator",
+      "slug": "federation",
+      "name_zh": "FinOps 跨部门协同",
+      "owner_name": "林岚",
+      "dsh_bu_scope": "federation_mediator",
+      "accent_color": "#818CF8",
+      "description_zh": "统筹研发算力使用与财务云账单口径对齐、预算分配与漂移熔断"
+    },
+    {
+      "dept_id": "fin_bu",
+      "slug": "finance",
+      "name_zh": "财务与云成本部",
+      "owner_name": "周远",
+      "dsh_bu_scope": "fin_bu",
+      "accent_color": "#F59E0B",
+      "description_zh": "预留实例摊销、云厂商账单总账、毛利率与现金流管控"
+    },
+    {
+      "dept_id": "ecom_bu",
+      "slug": "ecommerce",
+      "name_zh": "AI 平台研发部",
+      "owner_name": "苏禾",
+      "dsh_bu_scope": "ecom_bu",
+      "accent_color": "#22D3EE",
+      "description_zh": "推理网关 Token 计量、GPU 集群调度与模型路由策略"
+    }
+  ],
+  "personas": [
+    {
+      "persona_id": "persona_super_admin",
+      "display_name": "陈明",
+      "title_zh": "企业治理管理员",
+      "dept_id": "federation_mediator",
+      "actor_bu": "federation_mediator",
+      "actor_role": "super_admin",
+      "scope_summary_zh": "全部门脱敏预览 · 组织权限管理",
+      "is_default": true
+    },
+    {
+      "persona_id": "persona_fed_officer",
+      "display_name": "林岚",
+      "title_zh": "FinOps 治理官",
+      "dept_id": "federation_mediator",
+      "actor_bu": "federation_mediator",
+      "actor_role": "federation_mediator",
+      "scope_summary_zh": "共享口径与聚合视图 · 原始密级表 403",
+      "is_default": false
+    },
+    {
+      "persona_id": "persona_fin_bp",
+      "display_name": "周远",
+      "title_zh": "FinOps 财务 BP",
+      "dept_id": "fin_bu",
+      "actor_bu": "fin_bu",
+      "actor_role": "bu_analyst",
+      "scope_summary_zh": "财务账单只读 + 财务会签 · 研发原始拓扑 403",
+      "is_default": false
+    },
+    {
+      "persona_id": "persona_infra_lead",
+      "display_name": "苏禾",
+      "title_zh": "推理平台架构师",
+      "dept_id": "ecom_bu",
+      "actor_bu": "ecom_bu",
+      "actor_role": "bu_analyst",
+      "scope_summary_zh": "研发集群只读 + 研发会签 · 财务现金流 403",
+      "is_default": false
+    }
+  ],
+  "tables": [
+    {
+      "table_name": "infra_gpu_cluster_raw",
+      "bu_id": "ecom_bu",
+      "access_tier": "PRIVATE_NEVER_CROSS",
+      "post_silver_tier": "BOUNDARY_AGGREGATE",
+      "label_zh": "GPU 集群节点原始调度与拓扑日志",
+      "pii_columns": ["internal_cluster_ip", "ssh_key_fingerprint"],
+      "aliases": [],
+      "safe_fields": [
+        {"key": "service_id", "label_zh": "推理服务编码", "access_tier": "SHARED_CONTRACT"},
+        {"key": "fiscal_month", "label_zh": "账期月份", "access_tier": "SHARED_CONTRACT"},
+        {"key": "gpu_hours", "label_zh": "有效 GPU 时长", "access_tier": "BOUNDARY_AGGREGATE"}
+      ]
+    },
+    {
+      "table_name": "infra_token_usage_daily",
+      "bu_id": "ecom_bu",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "post_silver_tier": "BOUNDARY_AGGREGATE",
+      "label_zh": "多模型推理网关日 Token 计量汇总",
+      "pii_columns": [],
+      "aliases": [],
+      "safe_fields": [
+        {"key": "service_id", "label_zh": "推理服务编码", "access_tier": "SHARED_CONTRACT"},
+        {"key": "model_tier", "label_zh": "模型档位", "access_tier": "SHARED_CONTRACT"},
+        {"key": "billable_tokens_m", "label_zh": "计费百万 Token", "access_tier": "BOUNDARY_AGGREGATE"}
+      ]
+    },
+    {
+      "table_name": "infra_vendor_gpu_discount",
+      "bu_id": "ecom_bu",
+      "access_tier": "ELEVATION_GATED",
+      "post_silver_tier": "ELEVATION_GATED",
+      "label_zh": "云厂商 GPU 协议折扣单价表",
+      "pii_columns": ["negotiated_unit_price_usd", "vendor_contract_secret"],
+      "aliases": [],
+      "safe_fields": [
+        {"key": "gpu_family", "label_zh": "GPU 型号族", "access_tier": "SHARED_CONTRACT"},
+        {"key": "discount_band", "label_zh": "折扣分位区间", "access_tier": "ELEVATION_GATED"}
+      ]
+    },
+    {
+      "table_name": "dim_model_service_catalog",
+      "bu_id": "ecom_bu",
+      "access_tier": "SHARED_CONTRACT",
+      "post_silver_tier": "SHARED_CONTRACT",
+      "label_zh": "模型服务与业务线映射目录",
+      "pii_columns": [],
+      "aliases": [],
+      "safe_fields": [
+        {"key": "service_id", "label_zh": "推理服务编码", "access_tier": "SHARED_CONTRACT"},
+        {"key": "service_name_zh", "label_zh": "业务线名称", "access_tier": "SHARED_CONTRACT"},
+        {"key": "sla_tier", "label_zh": "SLA 等级", "access_tier": "SHARED_CONTRACT"}
+      ]
+    },
+    {
+      "table_name": "fin_cloud_gpu_ledger",
+      "bu_id": "fin_bu",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "post_silver_tier": "BOUNDARY_AGGREGATE",
+      "label_zh": "财务权责发生制云算力总账",
+      "pii_columns": [],
+      "aliases": [],
+      "safe_fields": [
+        {"key": "fiscal_month", "label_zh": "财报月份", "access_tier": "SHARED_CONTRACT"},
+        {"key": "service_id", "label_zh": "推理服务编码", "access_tier": "SHARED_CONTRACT"},
+        {"key": "amortized_cost_wan", "label_zh": "摊销后算力总成本(万元)", "access_tier": "BOUNDARY_AGGREGATE"}
+      ]
+    },
+    {
+      "table_name": "fin_cash_runway_pnl",
+      "bu_id": "fin_bu",
+      "access_tier": "PRIVATE_NEVER_CROSS",
+      "post_silver_tier": "PRIVATE_NEVER_CROSS",
+      "label_zh": "公司级现金流与毛利率绝密损益表",
+      "pii_columns": ["cash_runway_months", "company_net_income_wan"],
+      "aliases": [],
+      "safe_fields": [
+        {"key": "fiscal_month", "label_zh": "财报月份", "access_tier": "PRIVATE_NEVER_CROSS"}
+      ]
+    }
+  ],
+  "join_edges": [
+    {"left_table": "infra_token_usage_daily", "right_table": "fin_cloud_gpu_ledger", "label_zh": "按 服务/月份 关联"},
+    {"left_table": "infra_token_usage_daily", "right_table": "dim_model_service_catalog", "label_zh": "按 服务编码 关联"},
+    {"left_table": "infra_gpu_cluster_raw", "right_table": "infra_vendor_gpu_discount", "label_zh": "按 GPU 型号族 关联"}
+  ],
+  "cleansing_ops": [
+    {"op_id": "op_finops_trim_svc", "table_name": "dim_model_service_catalog", "op": "trim", "column": "service_id", "params": {"upper": true}, "description_zh": "统一服务编码大小写与空格"},
+    {"op_id": "op_finops_quarantine_canary", "table_name": "infra_gpu_cluster_raw", "op": "quarantine_if", "column": "env_tag", "params": {"equals": "LOAD_TEST", "reason": "LOAD_TEST_ISOLATED"}, "description_zh": "隔离压测算力噪音"},
+    {"op_id": "op_finops_tz_utc8", "table_name": "infra_token_usage_daily", "op": "tz_convert", "column": "usage_ts_utc", "params": {"to_tz": "Asia/Shanghai", "target": "usage_ts_shanghai"}, "description_zh": "统一北京时间账期边界"}
+  ],
+  "dimensions": {
+    "service_id": {"SVC1": "核心对话助手", "SVC2": "代码生成引擎", "SVC3": "批量文档抽取", "SVC4": "企业私有微调"},
+    "sla_tier": {"P0": "核心在线", "P1": "标准交互", "P2": "离线批处理"}
+  },
+  "channel_sku_columns": [],
+  "rev_metrics": [],
+  "metric_aliases": {},
+  "rev_default_keys": [],
+  "baseline_kb_entries": [
+    {
+      "entry_id": "kbe_finops_token_unit_econ",
+      "title_zh": "《星云智能 · 单位 Token 摊销成本与 SLA 口径规范》",
+      "summary_zh": "统一研发推理网关计量与财务预留实例摊销账单口径，消除闲置 GPU 成本归属分歧。",
+      "source_tables": ["infra_token_usage_daily", "fin_cloud_gpu_ledger", "dim_model_service_catalog"],
+      "merged_at": "2026-11-01T08:00:00Z",
+      "fields": [
+        {
+          "key": "fiscal_month",
+          "label_zh": "财报账期",
+          "json_type": "string",
+          "source_mapping": "fin_cloud_gpu_ledger.fiscal_month",
+          "formula_zh": "统一按北京时间自然月归集",
+          "access_tier": "SHARED_CONTRACT",
+          "selected": true,
+          "description_zh": "研发与财务共享账期维度。"
+        },
+        {
+          "key": "service_id",
+          "label_zh": "推理服务编码",
+          "json_type": "string",
+          "source_mapping": "dim_model_service_catalog.service_id",
+          "formula_zh": "TRIM + UPPER 标准化服务编码",
+          "access_tier": "SHARED_CONTRACT",
+          "selected": true,
+          "description_zh": "业务线算力归因主键。"
+        },
+        {
+          "key": "amortized_cost_wan",
+          "label_zh": "摊销后算力总成本 (万元)",
+          "json_type": "number",
+          "source_mapping": "fin_cloud_gpu_ledger.amortized_cost_wan",
+          "formula_zh": "按需实例费 + 预留实例月度摊销 + 闲置缓冲分摊",
+          "access_tier": "BOUNDARY_AGGREGATE",
+          "selected": true,
+          "description_zh": "k>=10 聚合可见的财务权威算力成本。"
+        }
+      ]
+    }
+  ],
+  "default_kb_schema_fields": [
+    {
+      "key": "service_id",
+      "label_zh": "推理服务编码",
+      "json_type": "string",
+      "source_mapping": "dim_model_service_catalog.service_id",
+      "formula_zh": "标准服务编码",
+      "access_tier": "SHARED_CONTRACT",
+      "selected": true,
+      "description_zh": "跨部门共享服务主键。"
+    },
+    {
+      "key": "amortized_cost_wan",
+      "label_zh": "摊销后算力总成本 (万元)",
+      "json_type": "number",
+      "source_mapping": "fin_cloud_gpu_ledger.amortized_cost_wan",
+      "formula_zh": "权责发生制摊销成本",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "selected": true,
+      "description_zh": "财务全口径算力支出。"
+    }
+  ],
+  "baseline_kb_assets": [
+    {
+      "asset_id": "kba_finops_ri_amortization",
+      "asset_kind": "glossary",
+      "library_scope": "shared",
+      "access_tier": "SHARED_CONTRACT",
+      "owner_bu": "federation_mediator",
+      "title_zh": "预留实例摊销与 GPU 闲置率分摊口径",
+      "summary_zh": "定义按需 GPU 与包年预留实例的月度摊销口径，以及超过 25% 闲置率时的自动预算重平衡护栏。",
+      "content_md": "# 预留实例摊销与 GPU 闲置率分摊口径\n\n- 研发部与财务部统一采用权责发生制按月摊销预留 GPU 合约成本。\n- P0 核心在线服务受 SLA 保护，预算压缩优先治理 P2 离线批处理低效队列。",
+      "mime_type": "text/markdown",
+      "media_svg": "",
+      "bound_tables": ["infra_token_usage_daily", "fin_cloud_gpu_ledger"],
+      "bound_fields": ["service_id", "amortized_cost_wan"],
+      "keywords": ["FinOps", "GPU", "Token", "预留实例", "摊销", "闲置率"],
+      "domain_zh": "AI FinOps 算力治理",
+      "version": "v0.4.0",
+      "created_at": "2026-11-01T09:00:00Z"
+    }
+  ],
+  "starter_prompts": {
+    "federation_mediator": [
+      "对账研发推理网关 Token 成本与财务预留实例摊销总账的月度差异",
+      "在不降低 P0 核心在线 SLA 的约束下仿真 Q4 算力预算压降 20% 方案"
+    ],
+    "fin_bu": [
+      "核对预留 GPU 摊销与闲置算力成本分摊口径"
+    ],
+    "ecom_bu": [
+      "分析各模型服务档位的单位 Token 吞吐效率与离线队列优化空间"
+    ]
+  },
+  "default_decision": {
+    "adjudication_id": "adj_q4_gpu_finops_2026",
+    "title_zh": "星云智能 2026 Q4 云算力预算优化 20% 跨部门执行方案",
+    "title_template_zh": "星云智能 2026 Q4 云算力预算优化 {pct_int}% 跨部门执行方案",
+    "selected_scenario_id": "option_a_roi_protect",
+    "target_cut_pct": 0.20,
+    "simulation_params": {
+      "target_cut_pct": 0.20,
+      "fiscal_month": "2026-11",
+      "protect_channels": ["SVC1"],
+      "protect_vip_tiers": ["P0"],
+      "max_single_channel_cut_pct": 0.40,
+      "k_min": 10
+    },
+    "drift_metric_name": "gpu_idle_waste_pct",
+    "drift_channel_id": "SVC3",
+    "drift_threshold_pct": 25.0,
+    "drift_freeze_budget_wan": 40.0
+  },
+  "golden_assertions": {
+    "pack_kind": "demo_v04_ai_finops",
+    "drift_threshold_pct": 25.0,
+    "k_min": 10
+  }
+}

@@ -1,0 +1,1217 @@
+{
+  "pack_id": "qinglan_outdoor_v1",
+  "version": "1.0.0",
+  "enterprise_name": "Qinglan Outdoor (青岚轻户外)",
+  "default_kb_entity_name_zh": "青岚轻户外 · 跨部门经营与营销统一知识模型",
+  "default_seeded_canvas_tables": [
+    "ods_ch_order_events_raw",
+    "fin_recognized_rev_gl",
+    "fin_accrued_mktg_ledger",
+    "ods_erp_returns_clawbacks_raw"
+  ],
+  "departments": [
+    {
+      "dept_id": "federation_mediator",
+      "slug": "federation",
+      "name_zh": "跨部门协同",
+      "owner_name": "林岚",
+      "dsh_bu_scope": "federation_mediator",
+      "accent_color": "#818CF8",
+      "description_zh": "统筹跨部门共享口径、对账治理与知识库终审"
+    },
+    {
+      "dept_id": "fin_bu",
+      "slug": "finance",
+      "name_zh": "财务部",
+      "owner_name": "周远",
+      "dsh_bu_scope": "fin_bu",
+      "accent_color": "#F59E0B",
+      "description_zh": "财务收入确认、营销补计、预算控制与利润表治理"
+    },
+    {
+      "dept_id": "ecom_bu",
+      "slug": "ecommerce",
+      "name_zh": "电商部",
+      "owner_name": "苏禾",
+      "dsh_bu_scope": "ecom_bu",
+      "accent_color": "#22D3EE",
+      "description_zh": "多渠道订单流水、售后退货、投放消耗与SKU主数据"
+    }
+  ],
+  "personas": [
+    {
+      "persona_id": "persona_super_admin",
+      "display_name": "陈明",
+      "title_zh": "超级管理员",
+      "dept_id": "federation_mediator",
+      "actor_bu": "federation_mediator",
+      "actor_role": "super_admin",
+      "scope_summary_zh": "全部门脱敏预览 · 组织权限管理 · 终审入库",
+      "is_default": true
+    },
+    {
+      "persona_id": "persona_fed_officer",
+      "display_name": "林岚",
+      "title_zh": "跨部门数据治理官",
+      "dept_id": "federation_mediator",
+      "actor_bu": "federation_mediator",
+      "actor_role": "federation_mediator",
+      "scope_summary_zh": "共享口径与聚合视图 · 原表严格 403 隔离",
+      "is_default": false
+    },
+    {
+      "persona_id": "persona_fin_bp",
+      "display_name": "周远",
+      "title_zh": "财务分析 BP",
+      "dept_id": "fin_bu",
+      "actor_bu": "fin_bu",
+      "actor_role": "bu_analyst",
+      "scope_summary_zh": "财务 4 表只读 + 财务签字 · 电商原表 403",
+      "is_default": false
+    },
+    {
+      "persona_id": "persona_ecom_ops",
+      "display_name": "苏禾",
+      "title_zh": "电商数据运营",
+      "dept_id": "ecom_bu",
+      "actor_bu": "ecom_bu",
+      "actor_role": "bu_analyst",
+      "scope_summary_zh": "电商 7 表只读 + 电商签字 · 财务原表 403",
+      "is_default": false
+    }
+  ],
+  "tables": [
+    {
+      "table_name": "ods_ch_order_events_raw",
+      "bu_id": "ecom_bu",
+      "access_tier": "PRIVATE_NEVER_CROSS",
+      "post_silver_tier": "BOUNDARY_AGGREGATE",
+      "label_zh": "电商订单原始流水表",
+      "pii_columns": [
+        "user_phone",
+        "user_address"
+      ],
+      "aliases": [
+        "ecom_orders_raw"
+      ],
+      "safe_fields": [
+        {
+          "key": "channel_id",
+          "label_zh": "渠道编码",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "campaign_id",
+          "label_zh": "投放活动ID",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "sku_key",
+          "label_zh": "商品标准SKU",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "event_ts_shanghai",
+          "label_zh": "北京时间事件戳",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "net_amount_cny",
+          "label_zh": "清洗后订单净额",
+          "access_tier": "BOUNDARY_AGGREGATE"
+        },
+        {
+          "key": "gmv_paid_wan",
+          "label_zh": "支付GMV(万元)",
+          "access_tier": "BOUNDARY_AGGREGATE"
+        }
+      ]
+    },
+    {
+      "table_name": "ods_erp_returns_clawbacks_raw",
+      "bu_id": "ecom_bu",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "post_silver_tier": "BOUNDARY_AGGREGATE",
+      "label_zh": "ERP 售后退货与跨期冲回表",
+      "pii_columns": [],
+      "aliases": [],
+      "safe_fields": [
+        {
+          "key": "order_key",
+          "label_zh": "关联订单主键",
+          "access_tier": "BOUNDARY_AGGREGATE"
+        },
+        {
+          "key": "channel_id",
+          "label_zh": "渠道编码",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "t21_return_wan",
+          "label_zh": "T+21退货冲减(万元)",
+          "access_tier": "BOUNDARY_AGGREGATE"
+        },
+        {
+          "key": "fiscal_month",
+          "label_zh": "原订单归属月份",
+          "access_tier": "SHARED_CONTRACT"
+        }
+      ]
+    },
+    {
+      "table_name": "ods_ad_spend_daily_raw",
+      "bu_id": "ecom_bu",
+      "access_tier": "PRIVATE_NEVER_CROSS",
+      "post_silver_tier": "BOUNDARY_AGGREGATE",
+      "label_zh": "广告投放日消耗原表",
+      "pii_columns": [
+        "ad_account_secret_token",
+        "internal_bid_strategy_note"
+      ],
+      "aliases": [],
+      "safe_fields": [
+        {
+          "key": "channel_id",
+          "label_zh": "渠道编码",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "campaign_id",
+          "label_zh": "投放活动ID",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "fiscal_month",
+          "label_zh": "投放月份",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "ecom_direct_ad_spend_wan",
+          "label_zh": "电商直投消耗(万元)",
+          "access_tier": "BOUNDARY_AGGREGATE"
+        }
+      ]
+    },
+    {
+      "table_name": "ods_wms_logistics_cost_raw",
+      "bu_id": "ecom_bu",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "post_silver_tier": "BOUNDARY_AGGREGATE",
+      "label_zh": "WMS 仓储履约物流费用表",
+      "pii_columns": [],
+      "aliases": [],
+      "safe_fields": [
+        {
+          "key": "order_key",
+          "label_zh": "履约订单键",
+          "access_tier": "BOUNDARY_AGGREGATE"
+        },
+        {
+          "key": "sku_key",
+          "label_zh": "商品标准SKU",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "channel_id",
+          "label_zh": "渠道编码",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "cm2_wan",
+          "label_zh": "履约后二级毛利CM2",
+          "access_tier": "BOUNDARY_AGGREGATE"
+        }
+      ]
+    },
+    {
+      "table_name": "ecom_sku_supplier_cost",
+      "bu_id": "ecom_bu",
+      "access_tier": "ELEVATION_GATED",
+      "post_silver_tier": "ELEVATION_GATED",
+      "label_zh": "SKU 供应商采购单价表",
+      "pii_columns": [
+        "supplier_unit_cost_cny",
+        "supplier_name_confidential"
+      ],
+      "aliases": [],
+      "safe_fields": [
+        {
+          "key": "sku_key",
+          "label_zh": "商品标准SKU",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "sku_category",
+          "label_zh": "商品核心品类",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "cm2_wan",
+          "label_zh": "毛利核算关联",
+          "access_tier": "ELEVATION_GATED"
+        }
+      ]
+    },
+    {
+      "table_name": "ecom_ad_creatives_bids",
+      "bu_id": "ecom_bu",
+      "access_tier": "PRIVATE_NEVER_CROSS",
+      "post_silver_tier": "PRIVATE_NEVER_CROSS",
+      "label_zh": "广告出价底线与达人合约机密表",
+      "pii_columns": [
+        "bid_floor_cny",
+        "creative_script",
+        "kol_base_fee_contract",
+        "agency_rebate_secret_pct"
+      ],
+      "aliases": [],
+      "safe_fields": [
+        {
+          "key": "campaign_id",
+          "label_zh": "投放活动ID",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "channel_id",
+          "label_zh": "渠道编码",
+          "access_tier": "SHARED_CONTRACT"
+        }
+      ]
+    },
+    {
+      "table_name": "dim_channel_campaign_map_dirty",
+      "bu_id": "ecom_bu",
+      "access_tier": "SHARED_CONTRACT",
+      "post_silver_tier": "SHARED_CONTRACT",
+      "label_zh": "全渠道与活动归属维度表",
+      "pii_columns": [],
+      "aliases": [],
+      "safe_fields": [
+        {
+          "key": "channel_id",
+          "label_zh": "标准渠道编码",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "channel_name_zh",
+          "label_zh": "渠道中文名",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "campaign_id",
+          "label_zh": "标准投放活动ID",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "sku_category",
+          "label_zh": "商品核心品类",
+          "access_tier": "SHARED_CONTRACT"
+        }
+      ]
+    },
+    {
+      "table_name": "fin_accrued_mktg_ledger",
+      "bu_id": "fin_bu",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "post_silver_tier": "BOUNDARY_AGGREGATE",
+      "label_zh": "财务权责营销补计明细账",
+      "pii_columns": [],
+      "aliases": [],
+      "safe_fields": [
+        {
+          "key": "channel_id",
+          "label_zh": "渠道编码",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "fiscal_month",
+          "label_zh": "财报归属月份",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "fin_total_mktg_wan",
+          "label_zh": "财务全口径营销费(万元)",
+          "access_tier": "BOUNDARY_AGGREGATE"
+        },
+        {
+          "key": "net_roi_ratio",
+          "label_zh": "财务净口径ROI",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "cm2_wan",
+          "label_zh": "渠道二级贡献毛利CM2",
+          "access_tier": "BOUNDARY_AGGREGATE"
+        }
+      ]
+    },
+    {
+      "table_name": "fin_recognized_rev_gl",
+      "bu_id": "fin_bu",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "post_silver_tier": "BOUNDARY_AGGREGATE",
+      "label_zh": "财务收入确认总账 (ASC 606)",
+      "pii_columns": [],
+      "aliases": [],
+      "safe_fields": [
+        {
+          "key": "channel_id",
+          "label_zh": "渠道编码",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "fiscal_month",
+          "label_zh": "财报归属月份",
+          "access_tier": "SHARED_CONTRACT"
+        },
+        {
+          "key": "valid_order_wan",
+          "label_zh": "有效成交额(万元)",
+          "access_tier": "BOUNDARY_AGGREGATE"
+        },
+        {
+          "key": "fin_net_revenue_wan",
+          "label_zh": "财务净确收收入(万元)",
+          "access_tier": "BOUNDARY_AGGREGATE"
+        }
+      ]
+    },
+    {
+      "table_name": "fin_company_pnl",
+      "bu_id": "fin_bu",
+      "access_tier": "PRIVATE_NEVER_CROSS",
+      "post_silver_tier": "PRIVATE_NEVER_CROSS",
+      "label_zh": "集团现金流与管理层损益绝密表",
+      "pii_columns": [
+        "cash_runway_months",
+        "cfo_ebitda_floor_wan",
+        "board_margin_mandate_note",
+        "company_net_income_wan"
+      ],
+      "aliases": [],
+      "safe_fields": [
+        {
+          "key": "fiscal_month",
+          "label_zh": "财报月份",
+          "access_tier": "PRIVATE_NEVER_CROSS"
+        }
+      ]
+    },
+    {
+      "table_name": "fin_fixed_cost_payroll",
+      "bu_id": "fin_bu",
+      "access_tier": "PRIVATE_NEVER_CROSS",
+      "post_silver_tier": "PRIVATE_NEVER_CROSS",
+      "label_zh": "总部固定成本与高管薪酬表",
+      "pii_columns": [
+        "hq_fixed_overhead_cny",
+        "exec_payroll",
+        "vendor_rebate_cny",
+        "cost_center_secret_code"
+      ],
+      "aliases": [],
+      "safe_fields": [
+        {
+          "key": "fiscal_month",
+          "label_zh": "财报月份",
+          "access_tier": "PRIVATE_NEVER_CROSS"
+        }
+      ]
+    }
+  ],
+  "join_edges": [
+    {
+      "left_table": "ods_ch_order_events_raw",
+      "right_table": "fin_recognized_rev_gl",
+      "label_zh": "按 渠道/月份 关联"
+    },
+    {
+      "left_table": "ods_ch_order_events_raw",
+      "right_table": "ods_erp_returns_clawbacks_raw",
+      "label_zh": "按 订单号 关联"
+    },
+    {
+      "left_table": "ods_ch_order_events_raw",
+      "right_table": "dim_channel_campaign_map_dirty",
+      "label_zh": "按 投放活动 关联"
+    },
+    {
+      "left_table": "ods_ad_spend_daily_raw",
+      "right_table": "fin_accrued_mktg_ledger",
+      "label_zh": "按 渠道/月份 关联"
+    },
+    {
+      "left_table": "ods_ch_order_events_raw",
+      "right_table": "ods_wms_logistics_cost_raw",
+      "label_zh": "按 订单号/SKU 关联"
+    },
+    {
+      "left_table": "ods_ch_order_events_raw",
+      "right_table": "ecom_sku_supplier_cost",
+      "label_zh": "按 SKU 关联"
+    }
+  ],
+  "cleansing_ops": [
+    {
+      "op_id": "op_ecom_dedupe_orders",
+      "table_name": "ods_ch_order_events_raw",
+      "op": "dedupe_by",
+      "column": "order_id",
+      "params": {
+        "order_by": "updated_version",
+        "direction": "desc"
+      },
+      "description_zh": "按 order_id 最新版本去重"
+    },
+    {
+      "op_id": "op_ecom_fen_to_yuan",
+      "table_name": "ods_ch_order_events_raw",
+      "op": "scale_div",
+      "column": "pay_amt_fen",
+      "params": {
+        "divisor": 100,
+        "target": "net_amount_cny"
+      },
+      "description_zh": "金额分转元"
+    },
+    {
+      "op_id": "op_ecom_tz_shanghai",
+      "table_name": "ods_ch_order_events_raw",
+      "op": "tz_convert",
+      "column": "event_ts_utc",
+      "params": {
+        "to_tz": "Asia/Shanghai",
+        "target": "event_ts_shanghai"
+      },
+      "description_zh": "UTC 转北京时间"
+    },
+    {
+      "op_id": "op_ecom_quarantine_qa",
+      "table_name": "ods_ch_order_events_raw",
+      "op": "quarantine_if",
+      "column": "raw_status",
+      "params": {
+        "equals": "QA_STRESS",
+        "reason": "QA_STRESS_TEST"
+      },
+      "description_zh": "隔离内部压测脏单"
+    },
+    {
+      "op_id": "op_ecom_strip_ord_prefix",
+      "table_name": "ods_erp_returns_clawbacks_raw",
+      "op": "strip_prefix",
+      "column": "erp_order_ref",
+      "params": {
+        "prefix": "ORD-"
+      },
+      "description_zh": "剥离 ERP 订单号 ORD- 前缀"
+    },
+    {
+      "op_id": "op_ecom_dedupe_webhook",
+      "table_name": "ods_erp_returns_clawbacks_raw",
+      "op": "dedupe_by",
+      "column": "return_id",
+      "params": {
+        "filter_col": "webhook_retry_seq",
+        "equals": 1
+      },
+      "description_zh": "退货 Webhook 重试去重"
+    },
+    {
+      "op_id": "op_dim_trim_campaign",
+      "table_name": "dim_channel_campaign_map_dirty",
+      "op": "trim",
+      "column": "raw_campaign_id",
+      "params": {
+        "upper": true
+      },
+      "description_zh": "活动编码去空格并转大写"
+    },
+    {
+      "op_id": "op_fin_parse_currency",
+      "table_name": "fin_accrued_mktg_ledger",
+      "op": "regex_currency",
+      "column": "raw_amount_text",
+      "params": {
+        "unit_wan": 10000
+      },
+      "description_zh": "解析混含货币符号与万单位的金额文本"
+    }
+  ],
+  "dimensions": {
+    "channel_id": {
+      "CH1": "抖音直播",
+      "CH2": "小红书",
+      "CH3": "天猫旗舰",
+      "CH4": "私域小程序"
+    },
+    "vip_tier": {
+      "V1": "轻徒步新手",
+      "V2": "城市探索者",
+      "V3": "山野常客",
+      "V4": "户外进阶玩家",
+      "V5": "资深露营家",
+      "V6": "黑金装备官"
+    },
+    "sku_category": {
+      "0": "轻量冲锋衣",
+      "1": "露营装备",
+      "2": "徒步背包"
+    }
+  },
+  "channel_sku_columns": [
+    {
+      "key": "channel_id",
+      "label_zh": "标准渠道编码",
+      "dtype": "string",
+      "access_tier": "SHARED_CONTRACT",
+      "column_index": 0
+    },
+    {
+      "key": "channel_name_zh",
+      "label_zh": "渠道中文名称",
+      "dtype": "string",
+      "access_tier": "SHARED_CONTRACT",
+      "column_index": 1
+    },
+    {
+      "key": "campaign_id",
+      "label_zh": "标准投放活动ID",
+      "dtype": "string",
+      "access_tier": "SHARED_CONTRACT",
+      "column_index": 2
+    },
+    {
+      "key": "sku_key",
+      "label_zh": "商品标准 SKU 编码",
+      "dtype": "string",
+      "access_tier": "SHARED_CONTRACT",
+      "column_index": 3
+    },
+    {
+      "key": "sku_category",
+      "label_zh": "商品核心品类",
+      "dtype": "string",
+      "access_tier": "SHARED_CONTRACT",
+      "column_index": 4
+    },
+    {
+      "key": "is_active_channel",
+      "label_zh": "是否活跃在投渠道",
+      "dtype": "boolean",
+      "access_tier": "SHARED_CONTRACT",
+      "column_index": 5
+    },
+    {
+      "key": "order_count",
+      "label_zh": "聚合有效订单数 (k≥10)",
+      "dtype": "integer",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "column_index": 6
+    }
+  ],
+  "rev_metrics": [
+    {
+      "key": "fiscal_month",
+      "label_zh": "财报归属月份",
+      "dtype": "string",
+      "access_tier": "SHARED_CONTRACT",
+      "column_index": 0
+    },
+    {
+      "key": "channel_id",
+      "label_zh": "标准渠道编码",
+      "dtype": "string",
+      "access_tier": "SHARED_CONTRACT",
+      "column_index": 1
+    },
+    {
+      "key": "gmv_paid_wan",
+      "label_zh": "电商支付 GMV (万元)",
+      "dtype": "number",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "column_index": 2
+    },
+    {
+      "key": "valid_order_wan",
+      "label_zh": "电商有效成交额 (万元)",
+      "dtype": "number",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "column_index": 3
+    },
+    {
+      "key": "t21_return_wan",
+      "label_zh": "T+21 跨期退货扣减 (万元)",
+      "dtype": "number",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "column_index": 4
+    },
+    {
+      "key": "fin_net_revenue_wan",
+      "label_zh": "财务净确收收入 (万元)",
+      "dtype": "number",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "column_index": 5
+    },
+    {
+      "key": "ecom_ad_spend_wan",
+      "label_zh": "电商直投广告费 (万元)",
+      "dtype": "number",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "column_index": 6
+    },
+    {
+      "key": "fin_accrued_mktg_wan",
+      "label_zh": "财务权责营销总计 (万元)",
+      "dtype": "number",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "column_index": 7
+    },
+    {
+      "key": "accrued_roi",
+      "label_zh": "财务口径综合 ROI",
+      "dtype": "number",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "column_index": 8
+    },
+    {
+      "key": "cm2_margin_wan",
+      "label_zh": "渠道贡献毛利 CM2 (万元)",
+      "dtype": "number",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "column_index": 9
+    }
+  ],
+  "metric_aliases": {
+    "ecom_gmv_wan": "gmv_paid_wan",
+    "ecom_valid_sales_wan": "valid_order_wan",
+    "total_returns_t21_wan": "t21_return_wan",
+    "fin_net_recognized_rev_wan": "fin_net_revenue_wan",
+    "ecom_direct_ad_spend_wan": "ecom_ad_spend_wan",
+    "direct_ad_spend_wan": "ecom_ad_spend_wan",
+    "fin_total_accrued_mktg_wan": "fin_accrued_mktg_wan",
+    "fin_total_mktg_wan": "fin_accrued_mktg_wan",
+    "accrued_mktg_wan": "fin_accrued_mktg_wan",
+    "net_roi_ratio": "accrued_roi",
+    "fin_net_roi": "accrued_roi",
+    "cm2_wan": "cm2_margin_wan"
+  },
+  "rev_default_keys": [
+    "fiscal_month",
+    "channel_id",
+    "gmv_paid_wan",
+    "valid_order_wan",
+    "t21_return_wan",
+    "fin_net_revenue_wan"
+  ],
+  "baseline_kb_entries": [
+    {
+      "entry_id": "kbe_baseline_channel_sku",
+      "title_zh": "《青岚轻户外 · 渠道与商品主数据标准库》",
+      "summary_zh": "统一全渠道编码、活动归属与商品主数据标准，消除抖音/天猫/京东旧活动ID孤儿映射。",
+      "source_tables": [
+        "dim_channel_campaign_map_dirty",
+        "ods_ch_order_events_raw"
+      ],
+      "merged_at": "2026-10-01T08:00:00Z",
+      "fields": [
+        {
+          "key": "channel_id",
+          "label_zh": "标准渠道编码",
+          "json_type": "string",
+          "source_mapping": "dim_channel_campaign_map_dirty.channel_id",
+          "formula_zh": "统一映射 CH1 抖音 / CH2 小红书 / CH3 天猫 / CH4 私域小程序",
+          "access_tier": "SHARED_CONTRACT",
+          "selected": true,
+          "description_zh": "全公司主渠道唯一编码，消除首尾空格与渠道别名漂移。"
+        },
+        {
+          "key": "channel_name_zh",
+          "label_zh": "渠道中文名称",
+          "json_type": "string",
+          "source_mapping": "dim_channel_campaign_map_dirty.channel_name_zh",
+          "formula_zh": "按标准 channel_id 唯一关联官方中文名称",
+          "access_tier": "SHARED_CONTRACT",
+          "selected": true,
+          "description_zh": "财务报表与电商看板统一展示的中文渠道名。"
+        },
+        {
+          "key": "campaign_id",
+          "label_zh": "标准投放活动ID",
+          "json_type": "string",
+          "source_mapping": "dim_channel_campaign_map_dirty.raw_campaign_id",
+          "formula_zh": "TRIM + UPPER 规范化，旧孤儿活动 ID 统一映射至对应主渠道归因池",
+          "access_tier": "SHARED_CONTRACT",
+          "selected": true,
+          "description_zh": "消除抖音/天猫/京东历史孤儿活动 ID 导致的归因丢失。"
+        },
+        {
+          "key": "sku_key",
+          "label_zh": "商品标准 SKU 编码",
+          "json_type": "string",
+          "source_mapping": "ods_ch_order_events_raw.raw_sku_num",
+          "formula_zh": "将纯数字 SKU 左补零统一规范为 SKU-XXXXX 标准主键",
+          "access_tier": "SHARED_CONTRACT",
+          "selected": true,
+          "description_zh": "打通订单、退货与仓储履约三套系统的商品主数据键。"
+        },
+        {
+          "key": "sku_category",
+          "label_zh": "商品核心品类",
+          "json_type": "string",
+          "source_mapping": "silver_ecom.entity.sku_category",
+          "formula_zh": "按轻量冲锋衣 / 露营装备 / 徒步背包三大主品类归集",
+          "access_tier": "SHARED_CONTRACT",
+          "selected": true,
+          "description_zh": "用于跨部门品类毛利与退货率结构对比。"
+        },
+        {
+          "key": "is_active_channel",
+          "label_zh": "是否活跃在投渠道",
+          "json_type": "boolean",
+          "source_mapping": "dim_channel_campaign_map_dirty.is_active",
+          "formula_zh": "当月有效订单数 >= 10 且未停投时为 true",
+          "access_tier": "SHARED_CONTRACT",
+          "selected": true,
+          "description_zh": "过滤历史测试与下线渠道，保证看板口径纯净。"
+        }
+      ]
+    },
+    {
+      "entry_id": "kbe_baseline_rev_recognition",
+      "title_zh": "《青岚轻户外 · 财务收入确认与退货口径规范》",
+      "summary_zh": "明确 2026-10 电商 GMV（3,200万）→ 有效成交（2,640万）→ 财务净确收（2,190万）的三数对账规则与 T+21 退货扣减口径。",
+      "source_tables": [
+        "fin_recognized_rev_gl",
+        "ods_erp_returns_clawbacks_raw",
+        "ods_ch_order_events_raw"
+      ],
+      "merged_at": "2026-10-01T08:05:00Z",
+      "fields": [
+        {
+          "key": "fiscal_month",
+          "label_zh": "财报归属月份",
+          "json_type": "string",
+          "source_mapping": "fin_recognized_rev_gl.fiscal_month / ods_ch_order_events_raw.event_ts_utc",
+          "formula_zh": "统一将 UTC 时间戳转换为北京时间 (Asia/Shanghai, UTC+8) 后按 YYYY-MM 归集",
+          "access_tier": "SHARED_CONTRACT",
+          "selected": true,
+          "description_zh": "消除月末晚间 UTC 跨月漂移，确保电商与财务按同一自然月对账。"
+        },
+        {
+          "key": "gmv_paid_wan",
+          "label_zh": "电商支付 GMV (万元)",
+          "json_type": "number",
+          "source_mapping": "ods_ch_order_events_raw.pay_amt_fen",
+          "formula_zh": "按 order_id 最新版本去重并剔除压测脏单后汇总支付额（分 ÷ 100 ÷ 10,000）",
+          "access_tier": "BOUNDARY_AGGREGATE",
+          "selected": true,
+          "description_zh": "2026-10 电商支付口径基准：¥3,200 万（仅以 k>=10 聚合值跨部门可见）。"
+        },
+        {
+          "key": "valid_order_wan",
+          "label_zh": "电商有效成交额 (万元)",
+          "json_type": "number",
+          "source_mapping": "silver_ecom.ledger_entry[ECOM_VALID_SALES]",
+          "formula_zh": "gmv_paid_wan − 发货前 7 天取消及秒退金额 (PRE_SHIP_7D)",
+          "access_tier": "BOUNDARY_AGGREGATE",
+          "selected": true,
+          "description_zh": "2026-10 三数桥中段：¥2,640 万，剔除发货前无效取消单。"
+        },
+        {
+          "key": "t21_return_wan",
+          "label_zh": "T+21 跨期退货扣减 (万元)",
+          "json_type": "number",
+          "source_mapping": "ods_erp_returns_clawbacks_raw.refund_amt_cny",
+          "formula_zh": "按 webhook_retry_seq 去重后，回溯原订单归属月扣减 8–21 天退货冲减额",
+          "access_tier": "BOUNDARY_AGGREGATE",
+          "selected": true,
+          "description_zh": "解决直播电商跨月退货错配问题，避免单月收入与 ROI 虚高。"
+        },
+        {
+          "key": "fin_net_revenue_wan",
+          "label_zh": "财务净确收收入 (万元)",
+          "json_type": "number",
+          "source_mapping": "fin_recognized_rev_gl.recognized_rev_cny",
+          "formula_zh": "valid_order_wan − 平台补贴冲减 − t21_return_wan − 月末在途递延（ASC 606 净额法）",
+          "access_tier": "BOUNDARY_AGGREGATE",
+          "selected": true,
+          "description_zh": "2026-10 财务总账权威净确收：¥2,190 万，作为跨部门考核统一收入基数。"
+        }
+      ]
+    }
+  ],
+  "default_kb_schema_fields": [
+    {
+      "key": "channel_id",
+      "label_zh": "渠道编码",
+      "json_type": "string",
+      "source_mapping": "silver_ecom.entity.channel_id",
+      "formula_zh": "统一映射 CH1 抖音直播 / CH2 小红书 / CH3 天猫 / CH4 私域小程序",
+      "access_tier": "SHARED_CONTRACT",
+      "selected": true,
+      "description_zh": "跨部门唯一主渠道维度键，已去除首尾空格与大小写漂移。"
+    },
+    {
+      "key": "fiscal_month",
+      "label_zh": "财报归属月份",
+      "json_type": "string",
+      "source_mapping": "silver_ecom.event_fact.fiscal_month / silver_fin.ledger_entry.fiscal_month",
+      "formula_zh": "统一由 UTC 转换为北京时间 (Asia/Shanghai, UTC+8) 后按 YYYY-MM 归集",
+      "access_tier": "SHARED_CONTRACT",
+      "selected": true,
+      "description_zh": "彻底消除月末晚间订单跨月飘移问题。"
+    },
+    {
+      "key": "ecom_gmv_wan",
+      "label_zh": "电商毛成交额 GMV (万元)",
+      "json_type": "number",
+      "source_mapping": "silver_ecom.ledger_entry[ECOM_GMV]",
+      "formula_zh": "按 order_id 最新版本去重并剔除压测脏单后的支付总额 (pay_amt_fen ÷ 100 ÷ 10,000)",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "selected": true,
+      "description_zh": "电商前端披露口径，仅以 k>=10 聚合值跨部门可见。"
+    },
+    {
+      "key": "ecom_valid_sales_wan",
+      "label_zh": "电商有效成交额 (万元)",
+      "json_type": "number",
+      "source_mapping": "silver_ecom.ledger_entry[ECOM_VALID_SALES]",
+      "formula_zh": "GMV − 发货前 7 天取消与退款 (PRE_SHIP_7D)",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "selected": true,
+      "description_zh": "三数桥中段：剔除发货前秒退后的有效发货成交额。"
+    },
+    {
+      "key": "total_returns_t21_wan",
+      "label_zh": "T+21 跨期退货冲减额 (万元)",
+      "json_type": "number",
+      "source_mapping": "silver_ecom.ledger_entry[RETURNS_T21]",
+      "formula_zh": "去重 Webhook 重试后，按原订单归属月回溯的 8–21 天退货冲减总额",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "selected": true,
+      "description_zh": "解决电商签收月与退货月错配导致的高退货率盲区。"
+    },
+    {
+      "key": "fin_net_recognized_rev_wan",
+      "label_zh": "财务净确收收入 (万元)",
+      "json_type": "number",
+      "source_mapping": "silver_fin.ledger_entry[NET_RECOGNIZED_REV]",
+      "formula_zh": "有效成交 − 平台补贴冲减 − T+21 退货 − 月末在途递延（ASC 606 净额法）",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "selected": true,
+      "description_zh": "财务总账权威确收口径，作为经营与 ROI 核算统一分子。"
+    },
+    {
+      "key": "ecom_direct_ad_spend_wan",
+      "label_zh": "电商直接广告投放 (万元)",
+      "json_type": "number",
+      "source_mapping": "silver_ecom.ledger_entry[DIRECT_AD_SPEND]",
+      "formula_zh": "广告平台日消耗（含孤儿投放计划归集，spend_fen ÷ 100 ÷ 10,000）",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "selected": true,
+      "description_zh": "仅包含广告后台直投账单，不含达人坑位费与代理返点。"
+    },
+    {
+      "key": "fin_total_accrued_mktg_wan",
+      "label_zh": "财务全口径权责营销费 (万元)",
+      "json_type": "number",
+      "source_mapping": "silver_fin.ledger_entry[TOTAL_ACCRUED_MKTG]",
+      "formula_zh": "直接投放 + KOL 固定坑位费 + 达人佣金计提 + 代理返点冲回（权责发生制）",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "selected": true,
+      "description_zh": "财务部权责发生制全量营销成本，消除渠道投放 ROI 虚高。"
+    },
+    {
+      "key": "cm2_margin_wan",
+      "label_zh": "渠道二级贡献毛利 CM2 (万元)",
+      "json_type": "number",
+      "source_mapping": "silver_cross_bu_bridge.cm2_wan",
+      "formula_zh": "财务净确收 − 商品成本 COGS − 仓储履约与逆向运费 − 财务全口径营销费",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "selected": true,
+      "description_zh": "跨部门统一经营考核指标，真实反映各渠道赚钱能力。"
+    },
+    {
+      "key": "net_roi_ratio",
+      "label_zh": "财务净口径营销 ROI",
+      "json_type": "number",
+      "source_mapping": "silver_cross_bu_bridge.fin_net_roi",
+      "formula_zh": "财务净确收收入 ÷ 财务全口径权责营销费",
+      "access_tier": "SHARED_CONTRACT",
+      "selected": true,
+      "description_zh": "跨部门共享预算分配口径，替代 GMV ÷ 直投消耗的虚高比值。"
+    }
+  ],
+  "baseline_kb_assets": [
+    {
+      "asset_id": "kba_glossary_vip_v5_v6",
+      "asset_kind": "glossary",
+      "library_scope": "ecom_bu",
+      "access_tier": "SHARED_CONTRACT",
+      "owner_bu": "ecom_bu",
+      "title_zh": "青岚会员 VIP 分级定义（V5 / V6 高价值客群口径）",
+      "summary_zh": "定义青岚轻户外 V1–V6 会员等级门槛与核心权益：V5 资深露营家（年有效消费 ≥ ¥5,000 且近 12 个月复购 ≥ 3 次，92 折专属券）与 V6 黑金装备官（年有效消费 ≥ ¥15,000 且复购 ≥ 6 次，免费顺丰逆向换货 + 新品内测 + T+30 退货豁免）。",
+      "content_md": "# 青岚轻户外会员 VIP 分级定义（2026-Q4 生效口径）\n\n跨部门预算分配与留存复盘统一遵循以下 V1–V6 会员分级标准（按去重且剔除 T+21 退货后的年度有效成交金额核算）：\n\n| 等级 | 称号 | 年度有效消费门槛 | 近 12 个月复购次数 | 核心权益与治理口径 |\n|---|---|---|---|---|\n| **V1** | 轻徒步新手 | ¥0 – ¥499 | ≥ 1 次 | 新客满减券 + 常规 T+7 无理由退换 |\n| **V2** | 城市探索者 | ¥500 – ¥1,499 | ≥ 1 次 | 98 折会员价 + 积分 1.0x |\n| **V3** | 山野常客 | ¥1,500 – ¥2,999 | ≥ 2 次 | 96 折会员价 + 生日装备礼券 |\n| **V4** | 户外进阶玩家 | ¥3,000 – ¥4,999 | ≥ 2 次 | 95 折专属券 + 优先发货 |\n| **V5** | **资深露营家** | **年有效消费 ≥ ¥5,000** | **近 12 个月复购 ≥ 3 次** | **92 折专属券 + 露营地联名活动优先名额 + 专属客服** |\n| **V6** | **黑金装备官** | **年有效消费 ≥ ¥15,000** | **近 12 个月复购 ≥ 6 次** | **免费顺丰逆向换货 + 新品内测资格 + T+30 退货豁免** |\n\n## 关联分析与风控注意\n- **高价值客群留存红线**：V5 与 V6 客群贡献全渠道 41% 的复购净确收且平均退货率低于 6%，Q4 营销预算削减时严禁削减 V5/V6 私域留存与售后权益。\n- **隐私合规**：订单流水 `ods_ch_order_events_raw` 中的会员手机号/地址属「绝密不跨境」，跨部门仅允许按 `channel_id` 与会员等级做 `k ≥ 10` 聚合分析。\n",
+      "mime_type": "text/markdown",
+      "media_svg": "",
+      "bound_tables": [
+        "ods_ch_order_events_raw"
+      ],
+      "bound_fields": [
+        "sku_key",
+        "channel_id",
+        "gmv_paid_wan"
+      ],
+      "keywords": [
+        "V5",
+        "V6",
+        "VIP",
+        "会员分级",
+        "资深露营家",
+        "黑金装备官",
+        "高价值客群",
+        "复购",
+        "92折专属券",
+        "T+30退货豁免",
+        "顺丰逆向换货"
+      ],
+      "domain_zh": "会员分级与高价值客群运营",
+      "version": "v1.0.0",
+      "created_at": "2026-10-02T09:00:00Z"
+    },
+    {
+      "asset_id": "kba_glossary_rev_bridge",
+      "asset_kind": "glossary",
+      "library_scope": "shared",
+      "access_tier": "SHARED_CONTRACT",
+      "owner_bu": "federation_mediator",
+      "title_zh": "电商 GMV → 有效成交 → 财务净确收三数口径（含 T+21 退货）",
+      "summary_zh": "权威定义 2026-10 青岚三数收入桥：电商支付 GMV（¥3,200万）→ 剔除发货前取消后有效成交（¥2,640万）→ 扣减平台补贴、T+21 跨期退货与在途递延后的财务 ASC 606 净确收（¥2,190万）。",
+      "content_md": "# 电商 GMV → 有效成交 → 财务净确收三数口径规范\n\n为彻底消除电商部与财务部月度经营复盘「三套数打架」现象，双边确认 2026-10 基准三数桥：\n\n1. **电商支付 GMV (`gmv_paid_wan` = ¥3,200 万)**：按 `order_id` 最新版本去重，剔除压测脏单，将 `pay_amt_fen` 分转元后按北京时间 `Asia/Shanghai` 归集。\n2. **电商有效成交 (`valid_order_wan` = ¥2,640 万)**：`GMV − 发货前 7 天取消及秒退金额 (PRE_SHIP_7D)`。\n3. **财务净确收 (`fin_net_revenue_wan` = ¥2,190 万)**：`有效成交 − 平台补贴冲减 − T+21 跨期退货冲回 − 月末在途递延（ASC 606 净额法）`。\n\n## T+21 跨期退货回溯规则\n- 直播电商 8–21 天退货高峰常跨越自然月边界；清洗视图对 `ods_erp_returns_clawbacks_raw` 去重 Webhook 重试后，一律按原订单签收归属月冲减收入。\n",
+      "mime_type": "text/markdown",
+      "media_svg": "",
+      "bound_tables": [
+        "ods_ch_order_events_raw",
+        "ods_erp_returns_clawbacks_raw",
+        "fin_recognized_rev_gl"
+      ],
+      "bound_fields": [
+        "gmv_paid_wan",
+        "valid_order_wan",
+        "fin_net_revenue_wan"
+      ],
+      "keywords": [
+        "GMV",
+        "有效成交",
+        "财务净确收",
+        "三数口径",
+        "T+21",
+        "退货",
+        "确收",
+        "ASC 606",
+        "3200万",
+        "2640万",
+        "2190万"
+      ],
+      "domain_zh": "跨部门收入确认与退货口径",
+      "version": "v1.0.0",
+      "created_at": "2026-10-02T09:05:00Z"
+    },
+    {
+      "asset_id": "kba_glossary_mktg_accrual",
+      "asset_kind": "glossary",
+      "library_scope": "fin_bu",
+      "access_tier": "BOUNDARY_AGGREGATE",
+      "owner_bu": "fin_bu",
+      "title_zh": "财务全口径营销费与达人坑位补计口径（¥1,000万 vs ¥1,140万）",
+      "summary_zh": "界定电商直投消耗（¥1,000万）与财务权责发生制全口径营销费（¥1,140万）的 ¥140 万差异构成，涵盖 KOL 固定坑位费、达人佣金补计与代理返点冲回，统一净口径 ROI 核算分母。",
+      "content_md": "# 财务全口径营销费与达人坑位补计口径\n\n电商部广告后台直投账单仅统计竞价投放消耗（2026-10 为 **¥1,000 万**），财务部按权责发生制补计后全口径营销费用为 **¥1,140 万**（差异 **+¥140 万**）：\n\n- **直投广告消耗**：`ods_ad_spend_daily_raw` 清洗归集（含孤儿投放计划归属渠道），合计 **¥1,000 万**。\n- **达人固定坑位费补计**：头部户外/露营 KOL 直播坑位费按开播排期归属当月，计入 `fin_accrued_mktg_ledger`。\n- **达人佣金计提与代理返点冲回**：按确认收货口径预提佣金并按季度框架协议冲回代理返点。\n\n## 净口径 ROI 约束\n- 跨部门渠道投放评估一律使用 `net_roi_ratio = fin_net_revenue_wan / fin_total_mktg_wan`，严禁以「GMV ÷ 直投消耗」替代真实赚钱能力。\n",
+      "mime_type": "text/markdown",
+      "media_svg": "",
+      "bound_tables": [
+        "ods_ad_spend_daily_raw",
+        "fin_accrued_mktg_ledger"
+      ],
+      "bound_fields": [
+        "fin_total_mktg_wan",
+        "net_roi_ratio"
+      ],
+      "keywords": [
+        "营销",
+        "补计",
+        "权责发生制",
+        "达人坑位费",
+        "KOL",
+        "代理返点",
+        "1000万",
+        "1140万",
+        "全口径营销费",
+        "ROI"
+      ],
+      "domain_zh": "财务权责营销核算与 ROI 口径",
+      "version": "v1.0.0",
+      "created_at": "2026-10-02T09:10:00Z"
+    },
+    {
+      "asset_id": "kba_glossary_dirty_rules",
+      "asset_kind": "glossary",
+      "library_scope": "shared",
+      "access_tier": "SHARED_CONTRACT",
+      "owner_bu": "federation_mediator",
+      "title_zh": "青岚 8 类物理脏数据清洗口径规范",
+      "summary_zh": "沉淀青岚多源异构库的 8 类物理脏数据确定性只读清洗规则：分转元、UTC 转北京时间、压测脏单隔离、多版本去重、软删除过滤、主键前缀规范化、Webhook 重试去重与孤儿投放归集。",
+      "content_md": "# 青岚 8 类物理脏数据只读清洗口径规范\n\n所有清洗均在 DuckDB 隔离视图（`silver_ecom.*` / `silver_fin.*`）中确定性编译，**严禁修改任何原始源库**：\n\n1. **金额分转元规范化**：`pay_amt_fen / 100.0` 统一换算为标准人民币元 `net_amount_cny`，财务文本金额（含 `¥`/千分位/`万`）正则归一化。\n2. **UTC 跨月时区修正**：所有 `event_ts_utc` / `refund_ts_utc` 统一转换为北京时间 `event_ts_shanghai (Asia/Shanghai, UTC+8)`。\n3. **压测脏单隔离**：`raw_status = 'QA_STRESS'` 全部隔离至 `quarantine_events`，禁止进入 GMV 汇总。\n4. **订单多版本去重**：按 `(order_id, updated_version DESC)` 保留最新终态，消除双写重复计收。\n5. **软删除残留剔除**：过滤 `is_deleted = true` 历史残留行。\n6. **主键漂移与空格治理**：`dim_channel_campaign_map_dirty` 执行 `TRIM + UPPER`，退货表剥离 `ORD-` 前缀，纯数字 SKU 补零为 `SKU-XXXXX`。\n7. **Webhook 重试去重**：退货回调按 `webhook_retry_seq` 去重，防止重复扣减收入。\n8. **孤儿投放计划归集**：未登记的历史 `ORPHAN_*` 活动按渠道前缀归入对应主渠道费用池。\n",
+      "mime_type": "text/markdown",
+      "media_svg": "",
+      "bound_tables": [
+        "ods_ch_order_events_raw",
+        "dim_channel_campaign_map_dirty"
+      ],
+      "bound_fields": [
+        "event_ts_shanghai",
+        "net_amount_cny"
+      ],
+      "keywords": [
+        "脏数据",
+        "分转元",
+        "UTC",
+        "北京时间",
+        "压测脏单",
+        "去重",
+        "软删除",
+        "主键漂移",
+        "Webhook重试",
+        "孤儿投放",
+        "只读清洗"
+      ],
+      "domain_zh": "物理数据清洗与数据工程治理",
+      "version": "v1.0.0",
+      "created_at": "2026-10-02T09:15:00Z"
+    },
+    {
+      "asset_id": "kba_doc_q4_budget_memo",
+      "asset_kind": "doc_multimodal",
+      "library_scope": "shared",
+      "access_tier": "SHARED_CONTRACT",
+      "owner_bu": "federation_mediator",
+      "title_zh": "青岚轻户外 2026-Q4 预算削减联席会纪要.md",
+      "summary_zh": "财务部与电商部 2026-Q4 预算削减联席会决议：压降高退货、低净 ROI 与负 CM2 渠道投放，优先保护 V5 资深露营家 / V6 黑金装备官高价值客群复购留存预算。",
+      "content_md": "# 青岚轻户外 2026-Q4 营销预算削减联席会纪要\n\n- **会议时间**：2026-10-28 · **参会部门**：财务部（周远）、电商部（苏禾）、跨部门协同（林岚）\n- **背景**：10 月权责全口径营销费达 ¥1,140 万，叠加 11 月退货漂移预警，集团决定在 Q4 整体压降 **15%–20%** 低效投放预算，以守住渠道二级贡献毛利 `cm2_wan` 正向增长。\n\n## 三项核心联席决议\n1. **严保 V5 / V6 高价值会员留存**：优先保障 **V5 资深露营家**（92 折券与私域营地运营）与 **V6 黑金装备官**（免费顺丰逆向换货、新品内测、T+30 退货豁免）预算不削减，确保高毛利复购基本盘。\n2. **精准削减低净 ROI 直播间投放**：依据财务全口径营销费（含达人坑位补计）重新排序四渠道 CM2，对 T+21 退货率偏高且 `net_roi_ratio < 1.8` 的达人直播间压降 25% 坑位与竞价预算。\n3. **向私域与内容种草倾斜**：保留并适度倾斜 CH4 私域小程序（V5/V6 复购主阵地）与 CH2 小红书高转化露营内容种草预算，所有渠道调整必须基于双边签字的统一口径模型复盘。\n",
+      "mime_type": "text/markdown",
+      "media_svg": "",
+      "bound_tables": [
+        "fin_accrued_mktg_ledger",
+        "ods_ad_spend_daily_raw"
+      ],
+      "bound_fields": [
+        "cm2_wan",
+        "net_roi_ratio"
+      ],
+      "keywords": [
+        "预算",
+        "削减",
+        "2026-Q4",
+        "联席会纪要",
+        "V5",
+        "V6",
+        "VIP",
+        "留存",
+        "低ROI渠道",
+        "CM2",
+        "投放收缩"
+      ],
+      "domain_zh": "经营决策纪要与预算管控",
+      "version": "v1.0.0",
+      "created_at": "2026-10-28T10:30:00Z"
+    },
+    {
+      "asset_id": "kba_multimodal_channel_arch",
+      "asset_kind": "doc_multimodal",
+      "library_scope": "shared",
+      "access_tier": "SHARED_CONTRACT",
+      "owner_bu": "federation_mediator",
+      "title_zh": "青岚多渠道履约与数据流转架构示意图（多模态样例）.svg",
+      "summary_zh": "SVG 矢量架构图：直观展示 Zone 0 电商订单/WMS 履约/财务总账如何经 Zone 1 只读清洗与 Python PEP 4 级权限隔离墙流转至 Enterprise KB v2 与 3 进程隔离智能体。",
+      "content_md": "# 青岚多渠道履约与数据流转架构示意图\n\n本多模态矢量架构图完整描绘青岚轻户外跨部门联邦治理链路：\n- **左侧 Zone 0 源库（严格只读）**：`ods_ch_order_events_raw`（电商订单流水）、`ods_wms_logistics_cost_raw`（WMS 仓储履约成本）、`fin_recognized_rev_gl`（财务 ASC 606 净确收总账）。\n- **中段 Zone 1 物理清洗 + PEP 隔离墙**：执行 8 类物理脏数据确定性清洗，并在 Python 权限网关层剥离绝密列、强制 `k ≥ 10` 匿名聚合。\n- **右侧 Enterprise KB v2**：沉淀统一数据模型、SQLite FTS5 BM25 业务词典与 Obsidian 双向知识图谱，供财务/电商/总控 3 个进程隔离智能体通过 16 个受控 MCP 工具安全调用。\n",
+      "mime_type": "image/svg+xml",
+      "media_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 880 340\" width=\"880\" height=\"340\"><rect width=\"880\" height=\"340\" rx=\"14\" fill=\"#0F172A\"/><text x=\"28\" y=\"34\" fill=\"#E2E8F0\" font-family=\"sans-serif\" font-size=\"16\" font-weight=\"700\">青岚轻户外 · 多渠道履约与数据流转架构示意图（源库只读 · 4级权限隔离）</text><rect x=\"24\" y=\"56\" width=\"220\" height=\"256\" rx=\"10\" fill=\"#1E293B\" stroke=\"#334155\" stroke-width=\"1.5\"/><text x=\"40\" y=\"80\" fill=\"#38BDF8\" font-family=\"sans-serif\" font-size=\"13\" font-weight=\"700\">Zone 0 只读业务源库</text><rect x=\"38\" y=\"96\" width=\"192\" height=\"54\" rx=\"8\" fill=\"#0F172A\" stroke=\"#22D3EE\" stroke-width=\"1.2\"/><text x=\"50\" y=\"118\" fill=\"#F8FAFC\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"600\">ods_ch_order_events_raw</text><text x=\"50\" y=\"138\" fill=\"#94A3B8\" font-family=\"sans-serif\" font-size=\"11\">电商订单流水 · 32万行 · 绝密不跨境</text><rect x=\"38\" y=\"164\" width=\"192\" height=\"54\" rx=\"8\" fill=\"#0F172A\" stroke=\"#38BDF8\" stroke-width=\"1.2\"/><text x=\"50\" y=\"186\" fill=\"#F8FAFC\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"600\">ods_wms_logistics_cost_raw</text><text x=\"50\" y=\"206\" fill=\"#94A3B8\" font-family=\"sans-serif\" font-size=\"11\">WMS 仓储履约与逆向运费 · 仅聚合</text><rect x=\"38\" y=\"232\" width=\"192\" height=\"54\" rx=\"8\" fill=\"#0F172A\" stroke=\"#F59E0B\" stroke-width=\"1.2\"/><text x=\"50\" y=\"254\" fill=\"#F8FAFC\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"600\">fin_recognized_rev_gl</text><text x=\"50\" y=\"274\" fill=\"#94A3B8\" font-family=\"sans-serif\" font-size=\"11\">财务 ASC 606 净确收总账 · ¥2,190万</text><rect x=\"292\" y=\"56\" width=\"236\" height=\"256\" rx=\"10\" fill=\"#1E293B\" stroke=\"#6366F1\" stroke-width=\"1.5\"/><text x=\"308\" y=\"80\" fill=\"#A5B4FC\" font-family=\"sans-serif\" font-size=\"13\" font-weight=\"700\">Zone 1 只读物理清洗 + PEP 网关</text><rect x=\"308\" y=\"102\" width=\"204\" height=\"74\" rx=\"8\" fill=\"#111827\" stroke=\"#818CF8\" stroke-width=\"1.2\"/><text x=\"320\" y=\"124\" fill=\"#F8FAFC\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"600\">8类脏数据确定性清洗视图</text><text x=\"320\" y=\"144\" fill=\"#CBD5E1\" font-family=\"sans-serif\" font-size=\"11\">分转元 · UTC+8 · 去重 · 压测隔离</text><text x=\"320\" y=\"162\" fill=\"#94A3B8\" font-family=\"sans-serif\" font-size=\"11\">silver_ecom.* / silver_fin.*</text><rect x=\"308\" y=\"196\" width=\"204\" height=\"90\" rx=\"8\" fill=\"#111827\" stroke=\"#EF4444\" stroke-width=\"1.2\" stroke-dasharray=\"5,3\"/><text x=\"320\" y=\"220\" fill=\"#FCA5A5\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"600\">Python PEP 4级密级隔离墙</text><text x=\"320\" y=\"240\" fill=\"#CBD5E1\" font-family=\"sans-serif\" font-size=\"11\">剥离手机号/地址/高管薪资/底价</text><text x=\"320\" y=\"258\" fill=\"#CBD5E1\" font-family=\"sans-serif\" font-size=\"11\">强制 k≥10 匿名聚合 + 审计存证</text><text x=\"320\" y=\"276\" fill=\"#94A3B8\" font-family=\"sans-serif\" font-size=\"10\">越权读取必返 HTTP 403</text><rect x=\"576\" y=\"56\" width=\"280\" height=\"256\" rx=\"10\" fill=\"#1E293B\" stroke=\"#10B981\" stroke-width=\"1.5\"/><text x=\"592\" y=\"80\" fill=\"#34D399\" font-family=\"sans-serif\" font-size=\"13\" font-weight=\"700\">Enterprise KB v2 &amp; 受控协同</text><rect x=\"592\" y=\"102\" width=\"248\" height=\"60\" rx=\"8\" fill=\"#064E3B\" stroke=\"#10B981\" stroke-width=\"1.2\"/><text x=\"604\" y=\"124\" fill=\"#ECFDF5\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"600\">统一语义数据模型 + 元数据 JSON</text><text x=\"604\" y=\"144\" fill=\"#A7F3D0\" font-family=\"sans-serif\" font-size=\"11\">channel_id · fin_net_revenue_wan</text><rect x=\"592\" y=\"176\" width=\"248\" height=\"54\" rx=\"8\" fill=\"#0F172A\" stroke=\"#38BDF8\" stroke-width=\"1.2\"/><text x=\"604\" y=\"198\" fill=\"#F8FAFC\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"600\">SQLite FTS5 BM25 词典 &amp; 图谱</text><text x=\"604\" y=\"216\" fill=\"#94A3B8\" font-family=\"sans-serif\" font-size=\"11\">V5/V6 VIP · 三数口径 · Q4 预算纪要</text><rect x=\"592\" y=\"244\" width=\"248\" height=\"48\" rx=\"8\" fill=\"#0F172A\" stroke=\"#F59E0B\" stroke-width=\"1.2\"/><text x=\"604\" y=\"264\" fill=\"#FDE68A\" font-family=\"sans-serif\" font-size=\"12\" font-weight=\"600\">3 进程隔离智能体（MCP 16 工具）</text><text x=\"604\" y=\"282\" fill=\"#94A3B8\" font-family=\"sans-serif\" font-size=\"11\">财务部 · 电商部 · 跨部门协同</text><line x1=\"230\" y1=\"123\" x2=\"306\" y2=\"123\" stroke=\"#22D3EE\" stroke-width=\"2\"/><line x1=\"230\" y1=\"191\" x2=\"306\" y2=\"150\" stroke=\"#38BDF8\" stroke-width=\"2\"/><line x1=\"230\" y1=\"259\" x2=\"306\" y2=\"236\" stroke=\"#F59E0B\" stroke-width=\"2\"/><line x1=\"512\" y1=\"138\" x2=\"590\" y2=\"132\" stroke=\"#10B981\" stroke-width=\"2\"/><line x1=\"512\" y1=\"236\" x2=\"590\" y2=\"204\" stroke=\"#818CF8\" stroke-width=\"2\"/></svg>",
+      "bound_tables": [
+        "ods_ch_order_events_raw",
+        "ods_wms_logistics_cost_raw",
+        "fin_recognized_rev_gl"
+      ],
+      "bound_fields": [
+        "channel_id",
+        "fin_net_revenue_wan"
+      ],
+      "keywords": [
+        "多模态",
+        "架构示意图",
+        "SVG",
+        "多渠道履约",
+        "数据流转",
+        "电商订单",
+        "WMS物流",
+        "财务总账",
+        "PEP隔离墙"
+      ],
+      "domain_zh": "系统架构与多模态知识图谱",
+      "version": "v1.0.0",
+      "created_at": "2026-10-28T11:00:00Z"
+    }
+  ],
+  "starter_prompts": {
+    "federation_mediator": [
+      "对账 2026-10 电商 GMV（3,200万）→ 有效成交（2,640万）→ 财务净确收（2,190万）与渠道排名反转",
+      "运行 Q4 营销预算削减 20% 四方案约束仿真（保护 CH4 私域与 V5/V6 高价值客群）",
+      "检测双十一 CH1 退货率漂移守卫并在触发 35% 护栏时冻结预算、重开双边会签"
+    ],
+    "fin_bu": [
+      "核对财务权责营销总计（¥1,140万）与电商直投消耗（¥1,000万）的 ¥140万 差异明细",
+      "检索财务全口径营销费与三数确收口径规范，并验证跨部门读取电商绝密原表的 403 边界"
+    ],
+    "ecom_bu": [
+      "排查电商 8 类物理脏数据并检查只读清洗视图 silver_ecom 的去重与异常隔离情况",
+      "查询青岚 V5 资深露营家与 V6 黑金装备官会员权益及 T+30 退货豁免对净确收的影响"
+    ]
+  },
+  "default_decision": {
+    "adjudication_id": "adj_q4_budget_cut_2026",
+    "title_zh": "青岚轻户外 2026 Q4 营销预算削减 20% 跨部门执行方案",
+    "title_template_zh": "青岚轻户外 2026 Q4 营销预算削减 {pct_int}% 跨部门执行方案",
+    "selected_scenario_id": "option_a_roi_protect",
+    "target_cut_pct": 0.2,
+    "simulation_params": {
+      "target_cut_pct": 0.2,
+      "fiscal_month": "2026-10",
+      "protect_channels": [
+        "CH4"
+      ],
+      "protect_vip_tiers": [
+        "V5",
+        "V6"
+      ],
+      "max_single_channel_cut_pct": 0.45,
+      "k_min": 10
+    },
+    "drift_metric_name": "return_rate_pct",
+    "drift_channel_id": "CH1",
+    "drift_threshold_pct": 35.0,
+    "drift_freeze_budget_wan": 60.0
+  },
+  "golden_assertions": {
+    "fiscal_month": "2026-10",
+    "gmv_paid_wan": 3200.0,
+    "valid_order_wan": 2640.0,
+    "fin_net_revenue_wan": 2190.0,
+    "ecom_direct_ad_spend_wan": 1000.0,
+    "fin_total_accrued_mktg_wan": 1140.0,
+    "option_a_cm2_wan": 206.19,
+    "option_a_vs_flat_delta_wan": 68.44,
+    "option_a_net_roi": 2.15,
+    "drift_ch1_observed_pct": 49.5,
+    "drift_threshold_pct": 35.0,
+    "drift_freeze_wan": 60.0
+  }
+}
