@@ -44,8 +44,25 @@ window.__ModuleLoader__.load({
       { persona_id: "persona_super_admin", display_name: "陈明", title_zh: "超级管理员", dept_id: "federation_mediator", actor_bu: "federation_mediator", actor_role: "super_admin", scope_summary_zh: "全部门组织管理与脱敏总览（禁止代签业务契约）", is_default: true, is_builtin: true },
       { persona_id: "persona_fin_bp", display_name: "周远", title_zh: "财务分析 BP", dept_id: "fin_bu", actor_bu: "fin_bu", actor_role: "bu_analyst", scope_summary_zh: "仅财务部数据与财务独立会签", is_default: false, is_builtin: true },
       { persona_id: "persona_ecom_ops", display_name: "苏禾", title_zh: "电商数据运营", dept_id: "ecom_bu", actor_bu: "ecom_bu", actor_role: "bu_analyst", scope_summary_zh: "仅电商部数据与电商独立会签", is_default: false, is_builtin: true },
+      { persona_id: "persona_ecom_admin", display_name: "林晓", title_zh: "电商权限管理员", dept_id: "ecom_bu", actor_bu: "ecom_bu", actor_role: "org_admin", scope_summary_zh: "负责电商部 4 级权限审批与脱敏临时授权签发（不可越权查看财务绝密）", is_default: false, is_builtin: true },
+      { persona_id: "persona_kb_admin", display_name: "赵明轩", title_zh: "知识库管理员", dept_id: "federation_mediator", actor_bu: "federation_mediator", actor_role: "kb_admin", scope_summary_zh: "负责双部门口径确认后的企业知识库终审合入与版本归档", is_default: false, is_builtin: true },
       { persona_id: "persona_fed_officer", display_name: "林岚", title_zh: "数据治理官", dept_id: "federation_mediator", actor_bu: "federation_mediator", actor_role: "federation_mediator", scope_summary_zh: "跨部门聚合口径桥接与语义治理", is_default: false, is_builtin: true },
     ];
+    const TABLE_DESC_ZH = {
+      dim_channel_campaign_map_dirty: "渠道与活动编码映射基准表（含大小写与错配编码待标准化）",
+      ecom_ad_creatives_bids: "广告素材创意与出价底牌（电商内部核心商业机密）",
+      ecom_sku_supplier_cost: "SKU 供应商采购底价主表（跨部门需经审批后脱敏可见）",
+      ods_ad_spend_daily_raw: "各渠道每日广告直投消耗原表（含渠道错配待清洗）",
+      ods_ch_order_events_raw: "全渠道订单支付流水原表（含手机号隐私与重复版本）",
+      ods_erp_returns_clawbacks_raw: "ERP 售后退款与跨期冲回原表（含重复回调与状态混杂）",
+      ods_wms_logistics_cost_raw: "仓储履约与逆向物流运费明细表（核算贡献毛利基准）",
+      fin_accrued_mktg_ledger: "财务权责营销费台账（含达人固定坑位与代理补计）",
+      fin_company_pnl: "公司利润表与现金流跑道总账（财务绝密严禁跨境）",
+      fin_fixed_cost_payroll: "总部固定费用与高管薪酬台账（财务绝密严禁跨境）",
+      fin_recognized_rev_gl: "财务 ASC 606 收入确认总账（签收确收与月末递延基准）",
+    };
+    const ACCESS_STATUS_META = { ALLOWED_RAW: { labelZh: "可直连预览", cls: "is-ok" }, AGGREGATE_ONLY: { labelZh: "仅清洗聚合", cls: "is-info" }, GATED: { labelZh: "需审批提权", cls: "is-warn" }, DENIED: { labelZh: "403 绝密隔离", cls: "is-danger" } };
+    const PERM_EFFECT_META = { owner: { cls: "perm-owner", icon: "✓" }, shared: { cls: "perm-shared", icon: "✓" }, aggregate: { cls: "perm-aggregate", icon: "≈" }, elevated: { cls: "perm-elevated", icon: "🔓" }, super_admin_masked: { cls: "perm-masked", icon: "👁" }, denied: { cls: "perm-denied", icon: "🔒" } };
 
     // Tiny fallback defaults (overridden/enriched by `bootstrap.ui_pack`)
     const uiDicts = {
@@ -103,12 +120,9 @@ window.__ModuleLoader__.load({
     const LIBRARY_PILL_META = { all: "全部", shared: "🌐 跨部门共享库", fin_bu: "💼 财务部知识库", ecom_bu: "🛒 电商部知识库" };
     const ASSET_KIND_META = { data_model: "📊 数据模型", glossary: "📖 业务词典", doc_multimodal: "🗂 文档与多模态" };
     const GRAPH_KIND_META = {
-      department: { labelZh: "部门", color: "#6366f1", layer: "department" },
-      data_model: { labelZh: "数据模型", color: "#0891b2", layer: "table_model" },
-      source_table: { labelZh: "业务源表", color: "#475569", layer: "table_model" },
-      glossary: { labelZh: "业务概念", color: "#059669", layer: "glossary" },
-      doc_multimodal: { labelZh: "文档与多模态", color: "#7c3aed", layer: "doc_multimodal" },
-      field: { labelZh: "指标字段", color: "#0ea5e9", layer: "field" },
+      department: { labelZh: "部门", color: "#6366f1", layer: "department" }, data_model: { labelZh: "数据模型", color: "#0891b2", layer: "table_model" },
+      source_table: { labelZh: "业务源表", color: "#475569", layer: "table_model" }, glossary: { labelZh: "业务概念", color: "#059669", layer: "glossary" },
+      doc_multimodal: { labelZh: "文档与多模态", color: "#7c3aed", layer: "doc_multimodal" }, field: { labelZh: "指标字段", color: "#0ea5e9", layer: "field" },
     };
     const AUDIT_DECISION_LABELS = { allow: "合规放行", deny: "越权拦截", redact: "脱敏放行", suppress_k_anonymity: "小样本抑制" };
     const ACTOR_ROLE_LABELS = { super_admin: "企业超管", org_admin: "部门权限管理员", bu_analyst: "部门分析师", federation_mediator: "数据治理官", kb_admin: "知识库管理员" };
@@ -138,14 +152,31 @@ window.__ModuleLoader__.load({
       if (pack.starter_prompts_by_bu && typeof pack.starter_prompts_by_bu === "object") uiDicts.starters = pack.starter_prompts_by_bu;
     }
 
+    function inferStarterMeta(prompt, fbItem) {
+      const p = String(prompt || "");
+      const badge = /漂移|冻结|11\s*月/.test(p) ? "漂移守卫" : /预算|压降|仿真|方案/.test(p) ? "约束仿真" : /提权|脱敏|采购成本/.test(p) ? "提权边界" : /词典|会员|VIP|豁免/.test(p) ? "客群口径" : /差异|净确收|GMV|权责/.test(p) ? "口径对账" : (fbItem && fbItem.badge) || "业务问答";
+      const clean = p.replace(/^(请|帮我|我想|如果|基于最新清洗标准表)/, "").replace(/[。？?]$/, "");
+      const title = clean.length <= 24 ? clean : (clean.split(/[，,]/)[0].slice(0, 24) + (clean.split(/[，,]/)[0].length > 24 ? "…" : ""));
+      return { badge, title: title || (fbItem && fbItem.title) || p.slice(0, 24) };
+    }
     function getStarterPromptsForBu(buId) {
-      const src = (uiDicts.starters && (uiDicts.starters[buId] || uiDicts.starters.federation_mediator)) || FALLBACK_STARTERS[buId] || FALLBACK_STARTERS.federation_mediator;
-      return (Array.isArray(src) ? src : []).map((it, idx) => (typeof it === "string"
-        ? { id: `${buId}_p_${idx}`, badge: "业务问答", title: it.length > 26 ? `${it.slice(0, 26)}…` : it, prompt: it }
-        : { id: it.id || `${buId}_p_${idx}`, badge: it.badge || it.tag || "业务问答", title: it.title || it.title_zh || it.prompt || "", prompt: it.prompt || it.prompt_zh || it.title || "" }));
+      const fb = FALLBACK_STARTERS[buId] || FALLBACK_STARTERS.federation_mediator;
+      const raw = uiDicts.starters && (uiDicts.starters[buId] || uiDicts.starters.federation_mediator);
+      if (!Array.isArray(raw) || raw.length === 0) return fb;
+      const out = raw.map((it, idx) => {
+        const fbi = fb[idx] || {};
+        if (typeof it === "string") { const m = inferStarterMeta(it, fbi); return { id: `${buId}_p_${idx}`, badge: m.badge, title: m.title, prompt: it }; }
+        return { id: it.id || `${buId}_p_${idx}`, badge: it.badge || it.tag || fbi.badge || "业务问答", title: it.title || it.title_zh || fbi.title || it.prompt || "", prompt: it.prompt || it.prompt_zh || it.title || "" };
+      });
+      const usedBadges = new Set(out.map((x) => x.badge));
+      for (const c of fb) { if (out.length >= 4) break; if (!usedBadges.has(c.badge) && !out.some((x) => x.title === c.title)) { out.push(c); usedBadges.add(c.badge); } }
+      for (const c of fb) { if (out.length >= 4) break; if (!out.some((x) => x.id === c.id || x.title === c.title)) out.push(c); }
+      return out.slice(0, 4);
     }
 
     const tableLabel = (t) => uiDicts.tables[t] || t;
+    const tableDescZh = (s) => TABLE_DESC_ZH[s && s.table_name] || sanitizeBusinessText((s && s.description) || "") || "只读业务源表";
+    const formatBytes = (b) => { const n = Number(b); if (!Number.isFinite(n) || n <= 0) return "—"; return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`; };
     const channelLabel = (id, fb) => uiDicts.channels[id] || fb || id;
     const columnLabelZh = (c) => (!c ? "" : (uiDicts.cols[String(c).trim()] || uiDicts.cols[String(c).trim().toLowerCase()] || String(c).trim()));
     const tierLabelZh = (t) => (ACCESS_TIER_META[t] && ACCESS_TIER_META[t].labelZh) || "共享口径";
@@ -195,7 +226,7 @@ window.__ModuleLoader__.load({
     };
     const detectActiveBu = () => { const p = (typeof window !== "undefined" && window.location && window.location.pathname) || ""; return p.startsWith("/bu/finance") ? BU_PROFILES[1] : p.startsWith("/bu/ecommerce") ? BU_PROFILES[2] : BU_PROFILES[0]; };
     const defaultPreviewTableForBu = (buId) => (buId === "fin_bu" ? "fin_recognized_rev_gl" : buId === "ecom_bu" ? "ods_ch_order_events_raw" : "dim_channel_campaign_map_dirty");
-    const personaEmoji = (p) => (!p || p.actor_role === "super_admin" ? "👑" : p.actor_role === "federation_mediator" ? "🧭" : p.actor_role === "org_admin" ? "🛡️" : p.actor_bu === "fin_bu" ? "💼" : p.actor_bu === "ecom_bu" ? "🛒" : "👤");
+    const personaEmoji = (p) => (!p || p.actor_role === "super_admin" ? "👑" : p.actor_role === "kb_admin" ? "📚" : p.actor_role === "federation_mediator" ? "🧭" : p.actor_role === "org_admin" ? "🛡️" : p.actor_bu === "fin_bu" ? "💼" : p.actor_bu === "ecom_bu" ? "🛒" : "👤");
     const deptDisplayName = (d) => (!d || d.dept_id === "federation_mediator" || d.name_zh === "跨部门总控" ? "跨部门协同" : (d.name_zh || buLabel(d.dsh_bu_scope) || d.dept_id));
     const deptIcon = (d) => { const s = d && (d.dept_id === "federation_mediator" ? "federation_mediator" : d.dsh_bu_scope); return s === "fin_bu" ? "💼" : s === "ecom_bu" ? "🛒" : s === "federation_mediator" ? "🌐" : "🏢"; };
     const cleanBusinessScope = (p) => (!p ? "" : sanitizeBusinessText(p.scope_summary_zh || "").trim() || "本部门授权数据与共享知识库");
@@ -342,8 +373,8 @@ window.__ModuleLoader__.load({
         builderStage: [1, 2, 3].includes(Number(restoredState.builderStage)) ? Number(restoredState.builderStage) : 1,
         sources: [], selectedTables: [], pipeline: null, previewTable: initTbl, previewStage: "raw", previewData: null, previewDenied: null, previewLoading: false,
         compareTable: initTbl === "dim_channel_campaign_map_dirty" ? "ods_ch_order_events_raw" : initTbl, compareRaw: null, compareSilver: null, compareLoading: false,
-        cleansingPlans: [], cleansingBusy: false, cleansingError: null, draftEntityName: "", draftFields: [], draftDirty: false,
-        orgTab: ["members", "matrix", "audit"].includes(restoredState.orgTab) ? restoredState.orgTab : "members",
+        cleansingPlans: [], cleansingInspectReports: {}, cleansingBusy: false, cleansingError: null, draftEntityName: "", draftFields: [], draftDirty: false,
+        orgTab: ["members", "matrix", "audit"].includes(restoredState.orgTab) ? restoredState.orgTab : "members", orgFormPrefill: null,
         orgOverview: { departments: DEFAULT_DEPARTMENTS, personas: DEFAULT_PERSONAS, grants: [], pending_grants: [], permission_matrix: [] },
         orgLoading: false, orgError: null, activePersonaId: initP.persona_id, superAdminMode: initP.actor_role === "super_admin",
         auditReceipts: [], auditTotalCount: 0, auditDeniedCount: 0, auditFilter: "all", redteamResults: {},
@@ -481,7 +512,8 @@ window.__ModuleLoader__.load({
         if (!panelId || !VALID_SIDECAR_PANELS.has(panelId)) { setState({ sidecarPanel: null, sidecarFullscreen: false }); return; }
         const wasOpen = Boolean(state.sidecarPanel); const nextFull = opts && typeof opts.fullscreen === "boolean" ? opts.fullscreen : state.sidecarFullscreen;
         const patch = { sidecarPanel: panelId, sidecarFullscreen: nextFull, identityMenuOpen: false };
-        for (const k of ["kbLifecycle", "kbViewTab", "orgTab", "decisionFocusSection"]) { if (opts && opts[k] !== undefined) patch[k] = opts[k]; }
+        if (!(opts && opts.keepAiBanner)) { patch.aiFocusBanner = null; if (!(opts && opts.decisionFocusSection)) patch.decisionFocusSection = null; }
+        for (const k of ["kbLifecycle", "kbViewTab", "orgTab", "decisionFocusSection", "orgFormPrefill"]) { if (opts && opts[k] !== undefined) patch[k] = opts[k]; }
         setState(patch);
         if (!wasOpen && !nextFull && typeof window !== "undefined" && (window.innerWidth || 1440) <= 1520) {
           setTimeout(() => { if (!disposed && state.sidecarPanel && !state.sidecarFullscreen) { try { if (services.layout && typeof services.layout.setSidebarCollapsed === "function") services.layout.setSidebarCollapsed(true); } catch (_e) {} setTimeout(() => { if (!disposed) syncSidecarDom(true); }, 60); } }, 0);
@@ -492,12 +524,13 @@ window.__ModuleLoader__.load({
           if (lc === "active" && tab === "graph") refreshKbGraph(state.graphIncludeFields, state.graphExpandedNodeId);
           else if (lc === "active") { const eid = state.selectedKbEntryId || (state.kbEntries[0] && state.kbEntries[0].entry_id); if (eid && (!state.kbViewData || state.kbViewData.entry_id !== eid)) loadKbViewData(eid); }
           else if (state.builderStage === 2 && !state.compareRaw && !state.compareLoading) loadCompare(state.compareTable || state.selectedTables[0] || defaultPreviewTableForBu(getEffectiveActor().actorBu));
+          else if (state.builderStage === 3 && !state.decisionsOverview && !state.decisionsLoading) refreshDecisions();
           else if (state.builderStage === 1 && !state.previewData && !state.previewDenied) loadPreview(state.previewTable || defaultPreviewTableForBu(getEffectiveActor().actorBu), state.previewStage);
         } else if (panelId === PANEL_IDS.DECISION) refreshDecisions();
         else if (panelId === PANEL_IDS.ORG) { refreshOrgOverview(); refreshAuditReceipts(); }
       }
       const closeSidecar = () => setState({ sidecarPanel: null, sidecarFullscreen: false });
-      const toggleSidecar = (pid) => (!VALID_SIDECAR_PANELS.has(pid) ? closeSidecar() : (state.sidecarPanel === pid ? closeSidecar() : openSidecar(pid, { fullscreen: false })));
+      const toggleSidecar = (pid) => (!VALID_SIDECAR_PANELS.has(pid) ? closeSidecar() : (state.sidecarPanel === pid ? closeSidecar() : openSidecar(pid, { fullscreen: state.sidecarPanel ? state.sidecarFullscreen : false })));
       const setSidecarFullscreen = (f) => setState({ sidecarFullscreen: typeof f === "boolean" ? f : !state.sidecarFullscreen });
       function attachLayout(layout) {
         if (!layout || services.layout === layout) return;
@@ -756,7 +789,7 @@ window.__ModuleLoader__.load({
         return runMutation(`export_${m}`, () => apiJson(wsPath(`/decisions/${encodeURIComponent(adjId)}/export`, { mode: m }), { headers: actorHeaders() }), {
           errorMsg: "仅已生效或熔断重开契约支持导出",
           onSuccess: (r) => { const d = r.data || {}; triggerBrowserDownload(d.filename || `cantir-${m}-${adjId}.${m === "brief" ? "md" : "json"}`, d.content ?? d, d.content_type); },
-          successMsg: (r) => `已导出${m === "brief" ? "高管决策简报 (.md)" : "AI 执行契约包 (.json)"}${r.data && r.data.export_sha256 ? ` · 指纹 ${shortSha(r.data.export_sha256)}` : ""}`,
+          successMsg: (r) => `已导出 ${m === "brief" ? "高管决策简报 (.md)" : "AI 执行契约包 (.json)"}${r.data && r.data.export_sha256 ? ` · 指纹 ${shortSha(r.data.export_sha256)}` : ""}`,
         });
       };
       const createKbAsset = (body) => runMutation("create_asset", "/kb/assets", { body, invalidate: ["/kb/"], errorMsg: "发布知识资产失败", onSuccess: async (r) => { await Promise.all([refreshKbCatalog(undefined, true), refreshKbGraph(state.graphIncludeFields, state.graphExpandedNodeId)]); setState({ kbLifecycle: "active", kbViewTab: "catalog", selectedKbItem: { kind: r.data.asset_kind, id: r.data.asset_id } }); }, successMsg: (r) => `已发布知识资产：${r.data.title_zh}` });
@@ -764,22 +797,25 @@ window.__ModuleLoader__.load({
         if (!u || !u.upload_id) return Promise.resolve({ ok: false });
         const fn = String(u.filename || "未命名"); const ext = (fn.split(".").pop() || "").toLowerCase(); const isSvg = ext === "svg";
         const mime = isSvg ? "image/svg+xml" : ext === "pdf" ? "application/pdf" : ["png", "jpg", "jpeg", "webp"].includes(ext) ? `image/${ext === "jpg" ? "jpeg" : ext}` : "text/markdown";
-        return createKbAsset({ title_zh: fn.replace(/\.[^.]+$/, "") || fn, asset_kind: (ext === "md" || ext === "txt") ? "glossary" : "doc_multimodal", library_scope: u.bu_id === "fin_bu" ? "fin_bu" : u.bu_id === "ecom_bu" ? "ecom_bu" : "shared", summary_zh: u.description || `由 ${fn} 一键发布上线`, content_md: u.snippet || `已归档文件：${fn}`, access_tier: u.access_tier || "SHARED_CONTRACT", owner_bu: u.bu_id || "federation_mediator", bound_tables: u.table_name ? [u.table_name] : [], bound_fields: (u.columns || []).slice(0, 8), keywords: [fn.replace(/\.[^.]+$/, ""), ext.toUpperCase()].filter(Boolean), mime_type: mime, media_svg: isSvg && u.snippet && u.snippet.includes("<svg") ? u.snippet : "", source_upload_id: u.upload_id });
+        return createKbAsset({ title_zh: fn.replace(/\.[^.]+$/, "") || fn, asset_kind: (ext === "md" || ext === "txt") ? "glossary" : "doc_multimodal", library_scope: u.bu_id === "fin_bu" ? "fin_bu" : u.bu_id === "ecom_bu" ? "ecom_bu" : "shared", summary_zh: u.description || `由 ${fn} 一键发布上线`, content_md: u.snippet || `已归档文件：${fn}`, access_tier: u.access_tier || "SHARED_CONTRACT", owner_bu: u.bu_id || getEffectiveActor().actorBu || "federation_mediator", bound_tables: u.table_name ? [u.table_name] : [], bound_fields: (u.columns || []).slice(0, 8), keywords: [fn.replace(/\.[^.]+$/, ""), ext.toUpperCase()].filter(Boolean), mime_type: mime, media_svg: isSvg && u.snippet && u.snippet.includes("<svg") ? u.snippet : "", source_upload_id: u.upload_id });
       };
-      const updateCanvasTables = async (tables, source = "user_drag") => {
-        if (!state.workspaceId) return;
+      const updateCanvasTables = async (tables, source) => {
+        if (!state.workspaceId) return { ok: false };
+        const prev = state.selectedTables;
         const clean = Array.from(new Set((tables || []).filter((t) => typeof t === "string" && t.trim())));
+        const validSource = source === "ai_agent" ? "ai_agent" : "user_drag";
         setState({ selectedTables: clean });
-        const r = await apiJson(wsPath("/kb/canvas-tables"), { method: "PUT", headers: actorHeaders(), body: { tables: clean, source } });
+        const r = await apiJson(wsPath("/kb/canvas-tables"), { method: "PUT", headers: actorHeaders(), body: { tables: clean, source: validSource } });
         if (r.ok && r.data && Array.isArray(r.data.tables)) { setState({ selectedTables: r.data.tables }); if (r.data.tables[0] && !r.data.tables.includes(state.previewTable)) loadPreview(r.data.tables[0], "raw"); }
-        else if (!r.ok) notify("warn", getErrMsg(r, "更新画布表失败"));
+        else if (!r.ok) { setState({ selectedTables: prev }); notify("warn", getErrMsg(r, "更新画布表失败")); }
+        return r;
       };
       const uploadFile = (body) => runMutation("upload", "/uploads", {
         body, invalidate: ["/kb/", "/sources", "/org/"], errorMsg: "文件上传失败",
         onSuccess: async (r) => {
           const isTbl = Boolean(r.data.table_name) && !["md", "txt", "pdf", "png", "jpg", "jpeg", "webp", "svg"].includes(String(r.data.kind || "").toLowerCase());
           await Promise.all([refreshSources(), refreshPipeline(false), refreshKbCatalog(), refreshOrgOverview()]);
-          if (isTbl) { await updateCanvasTables(state.selectedTables.includes(r.data.table_name) ? state.selectedTables : [...state.selectedTables, r.data.table_name]); await loadPreview(r.data.table_name, "raw"); }
+          if (isTbl) { await updateCanvasTables(state.selectedTables.includes(r.data.table_name) ? state.selectedTables : [...state.selectedTables, r.data.table_name], "user_drag"); await loadPreview(r.data.table_name, "raw"); }
         },
         successMsg: (r) => (r.data.table_name && r.data.row_count > 0 ? `已导入数据表：${r.data.filename}（${r.data.row_count} 行）` : `已导入文档/多模态文件：${r.data.filename}`),
       });
@@ -791,20 +827,31 @@ window.__ModuleLoader__.load({
       };
       const runAutoCleansing = async () => {
         if (!state.workspaceId) return;
-        const approver = `${getEffectiveActor().persona.display_name}（${getEffectiveActor().persona.title_zh}）`;
-        setState({ cleansingBusy: true, cleansingError: null, busyAction: "cleansing" }); const errs = [];
+        const { persona, actorBu, actorRole } = getEffectiveActor();
+        const approver = `${persona.display_name}（${persona.title_zh}）`;
+        const targetBus = (actorBu === "ecom_bu" || actorBu === "fin_bu") && actorRole !== "super_admin" ? [actorBu] : ["ecom_bu", "fin_bu"];
+        setState({ cleansingBusy: true, cleansingError: null, busyAction: "cleansing" });
+        const errs = []; const compiledBus = []; const freshBus = []; const nextReports = { ...(state.cleansingInspectReports || {}) };
         try {
-          for (const buId of ["ecom_bu", "fin_bu"]) {
-            const insp = await apiJson(wsPath("/cleansing/inspect"), { method: "POST", headers: actorHeaders(), body: { bu_id: buId } });
+          for (const buId of targetBus) {
+            const buUrl = (sfx) => `/api/workspaces/${state.workspaceId}${sfx}?actor_bu=${encodeURIComponent(buId)}&actor_role=${encodeURIComponent(actorRole)}`;
+            const buHdrs = { "X-Cantir-Actor-Bu": buId, "X-Cantir-Actor-Role": actorRole };
+            const insp = await apiJson(buUrl("/cleansing/inspect"), { method: "POST", headers: buHdrs, body: { bu_id: buId } });
             if (!insp.ok) { errs.push(`${buLabel(buId)}体检失败：${getErrMsg(insp)}`); continue; }
-            const prop = await apiJson(wsPath("/cleansing/propose"), { method: "POST", headers: actorHeaders(), body: { bu_id: buId } });
+            if (insp.data && insp.data.report) nextReports[buId] = insp.data.report;
+            const prop = await apiJson(buUrl("/cleansing/propose"), { method: "POST", headers: buHdrs, body: { bu_id: buId } });
             if (!prop.ok || !prop.data) { errs.push(`${buLabel(buId)}方案失败：${getErrMsg(prop)}`); continue; }
-            const comp = await apiJson(wsPath(`/cleansing/${prop.data.plan_id}/compile`), { method: "POST", headers: actorHeaders(), body: { bu_id: buId, plan_sha256: prop.data.plan_sha256, approved_by: approver, expected_version: prop.data.version } });
+            if (prop.data.status === "compiled") { freshBus.push(buLabel(buId)); continue; }
+            const comp = await apiJson(buUrl(`/cleansing/${prop.data.plan_id}/compile`), { method: "POST", headers: buHdrs, body: { bu_id: buId, plan_sha256: prop.data.plan_sha256, approved_by: approver, expected_version: prop.data.version } });
             if (!comp.ok) errs.push(`${buLabel(buId)}编译失败：${getErrMsg(comp)}`);
+            else compiledBus.push(buLabel(buId));
           }
+          setState({ cleansingInspectReports: nextReports });
           invalidateCache("/decisions/overview"); invalidateCache("/kb/");
           await Promise.all([refreshWorkspace(), refreshPipeline(false), refreshCleansingPlans(), loadCompare(state.compareTable)]);
-          if (errs.length > 0) { setState({ cleansingError: errs.join("；") }); notify("warn", errs.join("；")); } else notify("info", "已完成电商部与财务部只读物理清洗，标准视图已就绪");
+          if (errs.length > 0) { setState({ cleansingError: errs.join("；") }); notify("warn", errs.join("；")); }
+          else if (compiledBus.length > 0) notify("info", `已完成 ${compiledBus.join("、")} 只读物理清洗，标准视图已就绪`);
+          else notify("info", `已完成只读体检核验，${freshBus.join("、")}标准视图已为最新编译版本`);
         } finally { setState({ cleansingBusy: false, busyAction: null }); }
       };
       const saveSchemaDraft = (push) => runMutation(push ? "push_review" : "save_draft", async () => {
@@ -831,8 +878,8 @@ window.__ModuleLoader__.load({
       const deleteKbView = (eid, vid) => runMutation("delete_view", `/kb/entries/${encodeURIComponent(eid)}/views/${encodeURIComponent(vid)}`, { method: "DELETE", onSuccess: async () => { if (state.kbSubView === vid) setState({ kbSubView: "table" }); await loadKbViewData(eid); }, successMsg: "已删除自定义视图" });
       const createDepartment = (body) => runMutation("create_dept", "/org/departments", { body, invalidate: ["/org/"], onSuccess: () => refreshOrgOverview(true), successMsg: (r) => `已新建业务部门：${r.data.name_zh}` });
       const createPersona = (body) => runMutation("create_persona", "/org/personas", { body, invalidate: ["/org/"], onSuccess: () => refreshOrgOverview(true), successMsg: (r) => `已新增成员：${r.data.display_name}` });
-      const issueElevationGrant = (tbl, bu, reason) => runMutation(`grant_${tbl}_${bu}`, "/org/grants", {
-        body: { target_table: tbl, grantee_bu: bu, granted_by: getActivePersona().display_name || "陈明", reason_zh: reason || "跨部门对账临时脱敏审批授权" }, invalidate: ["/org/", "/sources"],
+      const issueElevationGrant = (tbl, bu, reason, ttl = 24) => runMutation(`grant_${tbl}_${bu}`, "/org/grants", {
+        body: { target_table: tbl, grantee_bu: bu, granted_by: getActivePersona().display_name || "陈明", reason_zh: reason || "跨部门对账临时脱敏审批授权", duration_hours: Number(ttl) || 24 }, invalidate: ["/org/", "/sources"],
         onSuccess: () => Promise.all([refreshOrgOverview(true), refreshSources(), refreshAuditReceipts()]),
         onError: async (r) => { const rid = (r && r.data && r.data.detail && r.data.detail.audit_receipt_id) || ""; notify("warn", r && r.status === 403 ? `🔒 权限网关拦截（403）：${getErrMsg(r, "绝密不跨境禁止提权")}${rid ? ` · 回执 ${rid}` : ""}` : getErrMsg(r, "授权失败")); await Promise.all([refreshOrgOverview(true), refreshSources(), refreshAuditReceipts()]); },
         successMsg: () => `已签发临时脱敏授权：${tableLabel(tbl)} → ${buLabel(bu)}`,
@@ -932,24 +979,24 @@ window.__ModuleLoader__.load({
         if (!state.aiAutoSync) return;
         if (p.view === "kb_library" || p.view === "kb" || p.view === "lineage") {
           const tab = p.view === "lineage" || p.tab === "lineage" ? "lineage" : p.tab === "graph" ? "graph" : "catalog";
-          openSidecar(PANEL_IDS.KB, { fullscreen: false, kbLifecycle: "active", kbViewTab: tab });
+          openSidecar(PANEL_IDS.KB, { fullscreen: false, kbLifecycle: "active", kbViewTab: tab, keepAiBanner: true });
           if (eid) loadKbViewData(eid);
           if (tab === "graph") refreshKbGraph(typeof p.include_fields === "boolean" ? p.include_fields : state.graphIncludeFields, p.expand_node_id !== undefined ? p.expand_node_id : state.graphExpandedNodeId, p.library_scope || state.kbLibraryScope);
           notify("ai", `✨ AI 联动：${msgZh}`);
         } else if (p.view === "studio") {
           const sn = Number(p.step || 1); const stg = sn >= 5 ? 3 : sn >= 2 ? 2 : 1;
           const explicitStage = (p.stage === "silver" || p.stage === "raw") ? p.stage : (sn >= 2 ? "silver" : "raw");
-          setState({ builderStage: stg }); openSidecar(PANEL_IDS.KB, { fullscreen: false, kbLifecycle: "inbox" });
+          setState({ builderStage: stg }); openSidecar(PANEL_IDS.KB, { fullscreen: false, kbLifecycle: "inbox", keepAiBanner: true });
           if (p.highlight_table) loadPreview(p.highlight_table, explicitStage);
           if (stg === 2) loadCompare(p.highlight_table || state.compareTable);
           if (stg >= 2) pipelineRefresher.schedule(false);
           notify("ai", `✨ AI 联动：${msgZh}`);
         } else if (p.view === "decision") {
-          openSidecar(PANEL_IDS.DECISION, { fullscreen: false, decisionFocusSection: p.sub_view || p.section || null });
+          openSidecar(PANEL_IDS.DECISION, { fullscreen: false, decisionFocusSection: p.sub_view || p.section || null, keepAiBanner: true });
           refreshDecisions(true); notify("ai", `✨ AI 决策联动：${msgZh}`);
         } else if (p.view === "org" || p.view === "security") {
           const orgTab = p.org_tab || p.tab || (p.view === "security" ? "audit" : "matrix");
-          openSidecar(PANEL_IDS.ORG, { fullscreen: false, orgTab });
+          openSidecar(PANEL_IDS.ORG, { fullscreen: false, orgTab, keepAiBanner: true });
           if (orgTab === "matrix") orgRefresher.schedule(true);
           notify("ai", `✨ AI 安全联动：${msgZh}`);
         }
@@ -1000,6 +1047,7 @@ window.__ModuleLoader__.load({
           if (state.sidecarPanel === PANEL_IDS.KB && state.kbViewTab === "graph") refreshKbGraph(state.graphIncludeFields, state.graphExpandedNodeId);
           else if (state.sidecarPanel === PANEL_IDS.DECISION) refreshDecisions(true);
           else if (state.sidecarPanel === PANEL_IDS.KB && state.kbLifecycle === "inbox" && state.builderStage === 2) loadCompare(state.compareTable);
+          else if (state.sidecarPanel === PANEL_IDS.KB && state.kbLifecycle === "inbox" && state.builderStage === 3) refreshDecisions(true);
           connectSse(wsId);
         } finally { setState({ hydrating: false, bootstrapped: true }); }
       }
@@ -1029,11 +1077,11 @@ window.__ModuleLoader__.load({
         runRedteamProbe, runAllRedteamProbes, sendPromptToChat, askAiFromSidecar, askAiFromPanel: askAiFromSidecar, toggleAiAutoSync, notify,
         clearBanner: () => setState({ banner: null }), clearAiFocusBanner: () => setState({ aiFocusBanner: null }),
         setIdentityMenuOpen: (o) => setState({ identityMenuOpen: Boolean(o) }), setLightboxAsset: (a) => setState({ lightboxAsset: a || null }),
-        setKbLifecycle: (lc) => { setState({ kbLifecycle: lc }); if (lc === "inbox") { if (state.builderStage === 2 && !state.compareRaw && !state.compareLoading) loadCompare(state.selectedTables[0] || state.compareTable || defaultPreviewTableForBu(getEffectiveActor().actorBu)); else if (state.builderStage === 1 && !state.previewData && !state.previewDenied) loadPreview(state.previewTable || defaultPreviewTableForBu(getEffectiveActor().actorBu), state.previewStage); } },
-        setKbViewTab: (tab) => { setState({ kbViewTab: tab }); if (tab === "graph" && !state.kbGraph && !state.kbGraphLoading) refreshKbGraph(state.graphIncludeFields, state.graphExpandedNodeId); else if (tab === "lineage") { const id = state.selectedKbEntryId || (state.kbEntries[0] && state.kbEntries[0].entry_id); if (id && (!state.kbViewData || state.kbViewData.entry_id !== id)) loadKbViewData(id); } },
+        setKbLifecycle: (lc) => { setState({ kbLifecycle: lc, aiFocusBanner: null }); if (lc === "inbox") { if (state.builderStage === 2 && !state.compareRaw && !state.compareLoading) loadCompare(state.selectedTables[0] || state.compareTable || defaultPreviewTableForBu(getEffectiveActor().actorBu)); else if (state.builderStage === 3 && !state.decisionsOverview && !state.decisionsLoading) refreshDecisions(); else if (state.builderStage === 1 && !state.previewData && !state.previewDenied) loadPreview(state.previewTable || defaultPreviewTableForBu(getEffectiveActor().actorBu), state.previewStage); } },
+        setKbViewTab: (tab) => { setState({ kbViewTab: tab, aiFocusBanner: null }); if (tab === "graph" && !state.kbGraph && !state.kbGraphLoading) refreshKbGraph(state.graphIncludeFields, state.graphExpandedNodeId); else if (tab === "lineage") { const id = state.selectedKbEntryId || (state.kbEntries[0] && state.kbEntries[0].entry_id); if (id && (!state.kbViewData || state.kbViewData.entry_id !== id)) loadKbViewData(id); } },
         setKbSubView: (v) => setState({ kbSubView: v }),
-        setBuilderStage: (s) => { setState({ builderStage: s }); if (s === 2) loadCompare(state.selectedTables.includes(state.compareTable) ? state.compareTable : (state.selectedTables[0] || state.compareTable || defaultPreviewTableForBu(getEffectiveActor().actorBu))); else if (s === 3 && !state.decisionsOverview && !state.decisionsLoading) refreshDecisions(); },
-        setOrgTab: (t) => { setState({ orgTab: t }); if (t === "audit") refreshAuditReceipts(); },
+        setBuilderStage: (s) => { setState({ builderStage: s, aiFocusBanner: null }); if (s === 2) loadCompare(state.selectedTables.includes(state.compareTable) ? state.compareTable : (state.selectedTables[0] || state.compareTable || defaultPreviewTableForBu(getEffectiveActor().actorBu))); else if (s === 3 && !state.decisionsOverview && !state.decisionsLoading) refreshDecisions(); },
+        setOrgTab: (t) => { setState({ orgTab: t, aiFocusBanner: null }); if (t === "audit") refreshAuditReceipts(); },
         setAuditFilter: (f) => setState({ auditFilter: f }),
         installKeyboardShortcuts, installSidecarLayoutObserver,
         dispose: () => {
@@ -1077,6 +1125,57 @@ window.__ModuleLoader__.load({
             : list.map((row, ri) => h("tr", { key: rowKey ? rowKey(row, ri) : ri, className: rowClassName ? rowClassName(row, ri) : undefined },
               columns.map((c, ci) => h("td", { key: c.key || ci, className: c.cellClass ? c.cellClass(row, ri) : c.tdClass, style: c.tdStyle }, c.render ? c.render(row, ri) : (row[c.key] == null ? "—" : String(row[c.key])))))))));
     }
+    function DirtyPreviewTable({ data, loading, emptyText = "暂无样本数据", maxCols = 6 }) {
+      const [expanded, setExpanded] = useState(false);
+      if (loading) return h("div", { className: "cantir-empty", role: "status" }, "正在加载只读样本…");
+      const rawCols = (data && data.columns) || []; const rows = (data && data.rows) || [];
+      const hls = (data && data.dirty_highlights) || []; const hlMap = {};
+      for (const d of hls) hlMap[`${d.row_index}:${d.column}`] = d;
+      const shownCols = expanded || rawCols.length <= maxCols ? rawCols : rawCols.slice(0, maxCols);
+      const hiddenCount = Math.max(0, rawCols.length - shownCols.length);
+      const strippedCount = rawCols.filter((c) => c && typeof c === "object" && c.sensitive_stripped).length;
+      return h("div", { className: "cantir-stack is-tight" },
+        data ? h("div", { className: "cantir-preview-meta" },
+          h("span", { className: "cantir-xs cantir-muted" }, `共 ${(data.total_rows ?? rows.length).toLocaleString()} 行 · 展示前 ${rows.length} 行`),
+          data.silver_view_name ? h("span", { className: "cantir-chip is-ok" }, `标准视图 ${data.silver_view_name}`) : null,
+          hls.length > 0 ? h("span", { className: "cantir-chip is-warn" }, `⚠ 发现 ${hls.length} 处物理脏数据`) : null,
+          strippedCount > 0 ? h("span", { className: "cantir-chip is-info" }, `🔒 已剥离 ${strippedCount} 敏感列`) : null,
+          data.receipt_id ? h("span", { className: "cantir-xs cantir-muted" }, `回执 ${data.receipt_id}`) : null,
+          hiddenCount > 0 ? h("button", { type: "button", className: "cantir-link-btn cantir-xs", onClick: () => setExpanded(true) }, `+${hiddenCount} 列展开`)
+            : (expanded && rawCols.length > maxCols ? h("button", { type: "button", className: "cantir-link-btn cantir-xs", onClick: () => setExpanded(false) }, "收起列") : null)) : null,
+        h(DataTable, {
+          rows, emptyText,
+          columns: shownCols.map((c) => {
+            const name = typeof c === "string" ? c : c.name; const dtype = typeof c === "object" && c.dtype ? c.dtype : "";
+            const stripped = Boolean(typeof c === "object" && c.sensitive_stripped);
+            return {
+              key: name,
+              header: h("span", { className: `cantir-th-wrap${stripped ? " cantir-stripped-col" : ""}`, title: dtype ? `${name} (${dtype})` : name },
+                columnLabelZh(name), stripped ? h("span", { className: "cantir-col-tag" }, "🔒已脱敏") : null),
+              cellClass: (_r, ri) => (hlMap[`${ri}:${name}`] ? "cantir-dirty-cell" : undefined),
+              render: (r, ri) => {
+                const hl = hlMap[`${ri}:${name}`]; const val = r[name] == null ? "—" : String(r[name]);
+                if (!hl) return val;
+                return h("span", { className: "cantir-dirty-wrap", title: sanitizeBusinessText(hl.detail_zh || hl.badge_zh) },
+                  h("span", null, val), h("span", { className: "cantir-dirty-badge" }, hl.badge_zh));
+              },
+            };
+          }),
+        }));
+    }
+    function wrapSvgLabel(txt, maxLen = 15) {
+      const s = String(txt || "").trim();
+      if (s.length <= maxLen) return [s];
+      let cut = maxLen;
+      if (/[A-Za-z0-9]/.test(s[cut - 1]) && /[A-Za-z0-9)]/.test(s[cut])) {
+        const back = s.slice(0, cut).search(/\s*\([^)]*$|\s+[A-Za-z0-9]+$/);
+        if (back >= 6) cut = back;
+      }
+      const rest = s.slice(cut).trim();
+      return [s.slice(0, cut).trim(), rest.length > maxLen ? `${rest.slice(0, maxLen - 1)}…` : rest];
+    }
+    const renderDirtyDataTable = (props) => h(DirtyPreviewTable, props);
+
     function ModalDialog({ open, title, ariaLabel, onClose, className, dataAttr, footer, children }) {
       const boxRef = useRef(null); const prevFocusRef = useRef(null);
       useEffect(() => {
@@ -1204,7 +1303,7 @@ window.__ModuleLoader__.load({
         const snap = store.getSnapshot();
         const depts = getPermittedDepartments(store.getActivePersona(), snap.orgOverview && snap.orgOverview.departments);
         const rows = (sessSnap.ids || []).map((id) => sessSnap.byId && sessSnap.byId[id]).filter((r) => r && !r.blank && (r.title || "").trim()).slice(0, 8);
-        if (!wide) return h(CantirSafeBoundary, null, h("div", { className: "cantir-ws-rail", "data-cantir-workspaces": "rail" }, depts.map((d) => h("button", { key: d.dept_id, type: "button", className: `cantir-ws-rail-btn${d.dept_id === snap.activeDeptId ? " is-active" : ""}`, title: deptDisplayName(d), onClick: () => store.switchDepartmentWorkspace((BU_BY_ID[d.dsh_bu_scope] || BU_PROFILES[0]).slug, d.dept_id) }, deptIcon(d)))));
+        if (!wide) return h(CantirSafeBoundary, null, h("div", { className: "cantir-ws-rail", "data-cantir-workspaces": "rail" }, depts.map((d) => h("button", { key: d.dept_id, type: "button", className: `cantir-ws-rail-btn${d.dept_id === snap.activeDeptId ? " is-active" : ""}`, title: `部门工作空间：${deptDisplayName(d)}`, onClick: () => store.switchDepartmentWorkspace((BU_BY_ID[d.dsh_bu_scope] || BU_PROFILES[0]).slug, d.dept_id) }, deptIcon(d)))));
         return h(CantirSafeBoundary, null,
           h("div", { className: "cantir-ws-section", "data-cantir-workspaces": "true" },
             h("div", { className: "cantir-ws-head" }, h("span", null, "部门工作空间"), h("span", { className: "cantir-ws-count" }, String(depts.length))),
@@ -1228,7 +1327,7 @@ window.__ModuleLoader__.load({
       });
       const snap = store.getSnapshot(); const p = store.getActivePersona(); const rShort = p.actor_role === "super_admin" ? "超级管理员" : p.title_zh;
       return h(CantirSafeBoundary, null,
-        h("button", { type: "button", className: `cantir-footer-id-btn${wide ? " is-wide" : " is-compact"}`, "data-cantir-footer-identity": "true", title: `${p.display_name} · ${rShort}（点击或按 ⌘K 切换模拟身份）`, onClick: () => store.setIdentityMenuOpen(true) },
+        h("button", { type: "button", className: `cantir-footer-id-btn${wide ? " is-wide" : " is-compact"}`, "data-cantir-footer-identity": "true", title: `当前身份：${p.display_name} · ${rShort}（点击或按 ⌘K 切换模拟身份）`, onClick: () => store.setIdentityMenuOpen(true) },
           h("span", { className: "cantir-footer-avatar", style: { borderColor: snap.activeBu.accent } }, personaEmoji(p)),
           wide ? h("span", { className: "cantir-footer-meta" }, h("span", { className: "cantir-footer-name" }, `${p.display_name} · ${rShort}`), h("span", { className: "cantir-footer-sub" }, snap.switchingBu ? "切换中…" : `${snap.activeBu.labelZh} · 切换身份 ▾`)) : null));
     };
@@ -1320,9 +1419,12 @@ window.__ModuleLoader__.load({
       const [hoveredNodeId, setHoveredNodeId] = useState(null);
       const [zoom, setZoom] = useState(1); const [pan, setPan] = useState({ x: 0, y: 0 });
       const [nodeOffsets, setNodeOffsets] = useState({}); const [showMetaJson, setShowMetaJson] = useState(false);
+      const [graphSearch, setGraphSearch] = useState("");
       const dragRef = useRef(null); const svgRef = useRef(null);
       const rawNodes = (snap.kbGraph && snap.kbGraph.nodes) || []; const rawEdges = (snap.kbGraph && snap.kbGraph.edges) || [];
-      const visibleNodes = useMemo(() => rawNodes.filter((n) => n.kind === "field" || Boolean(layers[(GRAPH_KIND_META[n.kind] || {}).layer || "table_model"])), [rawNodes, layers]);
+      const gStats = (snap.kbGraph && snap.kbGraph.stats) || null;
+      const qLow = graphSearch.trim().toLowerCase();
+      const visibleNodes = useMemo(() => rawNodes.filter((n) => (n.kind === "field" || Boolean(layers[(GRAPH_KIND_META[n.kind] || {}).layer || "table_model"])) && (!qLow || String(n.label_zh || n.id).toLowerCase().includes(qLow) || String(n.subtitle_zh || "").toLowerCase().includes(qLow))), [rawNodes, layers, qLow]);
       const visibleEdges = useMemo(() => { const ids = new Set(visibleNodes.map((n) => n.id)); return rawEdges.filter((e) => ids.has(e.source) && ids.has(e.target)); }, [rawEdges, visibleNodes]);
       const { pos: basePos, dims, bounds } = useMemo(() => computeGraphBaseLayout(visibleNodes, visibleEdges), [visibleNodes, visibleEdges]);
       const posOf = useCallback((id) => { const b = basePos[id] || { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 }; const o = nodeOffsets[id]; return o ? { x: b.x + o.dx, y: b.y + o.dy } : b; }, [basePos, bounds, nodeOffsets]);
@@ -1359,10 +1461,14 @@ window.__ModuleLoader__.load({
             h("button", { type: "button", className: `cantir-chip-btn${snap.graphIncludeFields ? " is-active" : ""}`, "data-cantir-graph-fields-toggle": "true", onClick: () => store.refreshKbGraph(!snap.graphIncludeFields, null) }, snap.graphIncludeFields ? "✓ 展开字段层" : "展开字段层"),
             h("button", { type: "button", className: `cantir-chip-btn${showEdgeLabels ? " is-active" : ""}`, onClick: () => setShowEdgeLabels(!showEdgeLabels) }, showEdgeLabels ? "✓ 显示边标注" : "显示边标注")),
           h("div", { className: "cantir-btn-group" },
+            h("input", { className: "cantir-input", style: { width: 132 }, placeholder: "筛选节点…", "aria-label": "筛选图谱节点", value: graphSearch, onChange: (e) => setGraphSearch(e.target.value) }),
             h("span", { className: "cantir-xs cantir-muted" }, `${visibleNodes.length} 节点 · ${visibleEdges.length} 连线`),
             h("button", { type: "button", className: "cantir-btn-xs", title: "放大 (+)", onClick: () => setZoom((z) => Math.min(2.6, Number((z + 0.2).toFixed(2)))) }, "+"),
             h("button", { type: "button", className: "cantir-btn-xs", title: "缩小 (-)", onClick: () => setZoom((z) => Math.max(0.45, Number((z - 0.2).toFixed(2)))) }, "−"),
             h("button", { type: "button", className: "cantir-btn-xs", title: "重置视图 (0)", onClick: resetView }, "重置视图"))),
+        h("div", { className: "cantir-graph-legend" },
+          Object.entries(GRAPH_KIND_META).map(([k, m]) => h("span", { key: k, className: "cantir-xs cantir-muted" }, h("span", { className: "cantir-legend-dot", style: { background: m.color } }), m.labelZh)),
+          gStats ? h("span", { className: "cantir-xs cantir-muted", style: { marginLeft: "auto" } }, `模型 ${gStats.model_count} · 词典 ${gStats.glossary_count} · 文档 ${gStats.doc_count} · 源表 ${gStats.table_count}${gStats.field_count ? ` · 字段 ${gStats.field_count}` : ""}`) : null),
         h(ErrorBanner, { kind: "error", message: snap.kbGraphError, actionLabel: "重试", onAction: () => store.refreshKbGraph(snap.graphIncludeFields, snap.graphExpandedNodeId) }),
         snap.kbGraphLoading && visibleNodes.length === 0 ? h("div", { className: "cantir-empty" }, "正在加载企业知识关联图谱…")
           : h("div", { className: "cantir-graph-stage", tabIndex: 0, "aria-label": "图谱画布（支持滚轮与键盘 +/-/0 缩放重置）", onKeyDown: (e) => { if (e.key === "+" || e.key === "=") { e.preventDefault(); setZoom((z) => Math.min(2.6, Number((z + 0.2).toFixed(2)))); } else if (e.key === "-") { e.preventDefault(); setZoom((z) => Math.max(0.45, Number((z - 0.2).toFixed(2)))); } else if (e.key === "0") { e.preventDefault(); resetView(); } } },
@@ -1406,9 +1512,15 @@ window.__ModuleLoader__.load({
     }
 
     function LineageGraphSvg({ lineage, selectedNode, highlightField, onSelectNode }) {
+      const [hoveredEdgeIdx, setHoveredEdgeIdx] = useState(null);
       if (!lineage) return h("div", { className: "cantir-empty" }, "正在加载上下游血缘关系图…");
       const colX = [16, 288, 560, 832]; const nodeW = 222; const nodeH = 68; const gapY = 18; const topPad = 48; const botPad = 46;
-      const groups = [lineage.source_nodes || [], lineage.transform_nodes || [], lineage.kb_node ? [lineage.kb_node] : [], lineage.consumer_nodes || []];
+      const groups = [
+        (lineage.source_nodes || []).filter((x) => x && x.id),
+        (lineage.transform_nodes || []).filter((x) => x && x.id),
+        lineage.kb_node && lineage.kb_node.id ? [lineage.kb_node] : [],
+        (lineage.consumer_nodes || []).filter((x) => x && x.id),
+      ];
       const maxR = Math.max(1, ...groups.map((g) => g.length));
       const svgH = Math.max(290, maxR * nodeH + Math.max(0, maxR - 1) * gapY + topPad + botPad);
       const posMap = {};
@@ -1424,15 +1536,19 @@ window.__ModuleLoader__.load({
       const edges = (lineage.edges || []).map((e, idx) => {
         const fid = e.from || e.from_id; const f = posMap[fid]; const t = posMap[e.to]; if (!f || !t) return null;
         const active = (selectedNode && (selectedNode.id === fid || selectedNode.id === e.to)) || (highlightField && nodeHi(f) && nodeHi(t));
+        const hov = hoveredEdgeIdx === idx;
         const sx = f.x + f.w + 1; const sy = f.y + f.h / 2; const tx = t.x - 2; const ty = t.y + t.h / 2;
-        let d;
+        let d; let lx = (sx + tx) / 2; let ly = (sy + ty) / 2 - 5;
         if (t._col === f._col + 1) { const mx = (sx + tx) / 2; d = `M ${sx} ${sy} C ${mx} ${sy}, ${mx} ${ty}, ${tx} ${ty}`; }
         else {
           const lane = Math.floor(detours / 2); const railY = (detours++ % 2 === 0) ? Math.max(26, topPad - 14 - lane * 9) : Math.min(svgH - 10, svgH - botPad + 16 + lane * 9);
           const g1 = Math.min(1062, sx + 14); const g2 = Math.max(6, tx - 14);
           d = `M ${sx} ${sy} L ${g1} ${sy} L ${g1} ${railY} L ${g2} ${railY} L ${g2} ${ty} L ${tx} ${ty}`;
+          ly = railY - 3;
         }
-        return h("path", { key: `e_${idx}`, d, fill: "none", stroke: active ? "var(--cantir-cyan)" : "var(--dsw-alias-border-l2, #cbd5e1)", strokeWidth: active ? 2.4 : 1.5, opacity: active ? 1 : (selectedNode || highlightField ? 0.28 : 0.78), strokeLinejoin: "round" });
+        return h("g", { key: `e_${idx}`, onMouseEnter: () => setHoveredEdgeIdx(idx), onMouseLeave: () => setHoveredEdgeIdx((p) => (p === idx ? null : p)) },
+          h("path", { d, fill: "none", stroke: active || hov ? "var(--cantir-cyan)" : "var(--dsw-alias-border-l2, #cbd5e1)", strokeWidth: active || hov ? 2.4 : 1.5, opacity: active || hov ? 1 : (selectedNode || highlightField ? 0.28 : 0.78), strokeLinejoin: "round" }),
+          e.label_zh && (active || hov) ? h("text", { x: lx, y: ly, textAnchor: "middle", fontSize: 9.5, fontWeight: 600, fill: "var(--cantir-cyan)", className: "cantir-graph-edge-label" }, e.label_zh) : null);
       });
       return h("div", { className: "cantir-lineage-wrap" },
         h("svg", { className: "cantir-lineage-svg", viewBox: `0 0 1074 ${svgH}`, role: "img", "aria-label": "企业知识库上下游血缘图" },
@@ -1442,7 +1558,8 @@ window.__ModuleLoader__.load({
             const isSel = (selectedNode && selectedNode.id === n.id) || nodeHi(n);
             const tCol = (ACCESS_TIER_META[n.access_tier] && ACCESS_TIER_META[n.access_tier].color) || c.stroke;
             const sub = n._kind === "source" ? `${buLabel(n.owner_bu)} · ${(n.row_count || 0).toLocaleString()} 行` : n._kind === "transform" ? `只读规则 ${n.rules_count || 0} 条 · 零写入` : n._kind === "kb" ? `${n.version || "v1.0"} · ${n.field_count || 0} 字段` : (n.access_label || "受控消费");
-            const txt = String(n.label_zh || n.table_name || n.id); const lines = txt.length <= 15 ? [txt] : [txt.slice(0, 15), txt.slice(15, 30) + (txt.length > 30 ? "…" : "")];
+            const txt = String(n.label_zh || n.table_name || (n._kind === "transform" ? "只读物理清洗与脱敏" : n.id));
+            const lines = wrapSvgLabel(txt, 15);
             return h("g", { key: n.id, style: { cursor: "pointer" }, role: "button", tabIndex: 0, "aria-label": txt, onClick: () => onSelectNode(n), onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelectNode(n); } } },
               h("rect", { x: n.x, y: n.y, width: n.w, height: n.h, rx: 10, fill: isSel ? "rgba(8,145,178,0.12)" : "var(--cantir-bg)", stroke: isSel ? "var(--cantir-cyan)" : tCol, strokeWidth: isSel ? 2.4 : 1.4 }),
               h("rect", { x: n.x, y: n.y, width: 4, height: n.h, rx: 2, fill: tCol }),
@@ -1483,12 +1600,18 @@ window.__ModuleLoader__.load({
 
       const customViews = ((vd && (Array.isArray(vd.saved_views) ? vd.saved_views : Array.isArray(vd.views) ? vd.views : [])) || []).filter((v) => !v.is_builtin);
       const activeCustomView = customViews.find((v) => v.view_id === snap.kbSubView) || null;
+      const activeTierFilter = (activeCustomView && activeCustomView.filter_tier) || "";
       const rawCols = (vd && (Array.isArray(vd.data_columns) ? vd.data_columns : Array.isArray(vd.columns) ? vd.columns : [])) || [];
       const allCols = rawCols.map((c) => (typeof c === "string" ? c : c.key || c.name)).filter(Boolean);
       const colLabelMap = Object.fromEntries(rawCols.filter((c) => c && typeof c === "object").map((c) => [c.key || c.name, c.label_zh || columnLabelZh(c.key || c.name)]));
-      const visibleCols = allCols.filter((c) => !hiddenCols[c] && (!activeCustomView || !activeCustomView.visible_columns || !activeCustomView.visible_columns.length || activeCustomView.visible_columns.includes(c)));
+      const colTierMap = Object.fromEntries(rawCols.filter((c) => c && typeof c === "object").map((c) => [c.key || c.name, c.access_tier || ""]));
+      const visibleCols = allCols.filter((c) => !hiddenCols[c] && (!activeTierFilter || !colTierMap[c] || colTierMap[c] === activeTierFilter) && (!activeCustomView || !activeCustomView.visible_columns || !activeCustomView.visible_columns.length || activeCustomView.visible_columns.includes(c)));
       const rawRows = (vd && (Array.isArray(vd.data_rows) ? vd.data_rows : Array.isArray(vd.rows) ? vd.rows : [])) || [];
       const filteredRows = rawRows.filter((r) => !rowSearch.trim() || Object.values(r || {}).some((v) => String(v ?? "").toLowerCase().includes(rowSearch.trim().toLowerCase())));
+      const lineageModel = activeModels.find((m) => m.entry_id === snap.selectedKbEntryId) || archivedModels.find((m) => m.entry_id === snap.selectedKbEntryId) || activeModels[0] || null;
+      const lineageFields = (lineageModel && lineageModel.fields) || [];
+      const KB_TAB_ZH = { catalog: "目录与内容", graph: "关联图谱", lineage: "上下游血缘" };
+      const jumpToTablePreview = (t) => { store.setKbLifecycle("inbox"); store.setBuilderStage(1); store.loadPreview(t, "raw"); };
 
       const submitAsset = async (e) => {
         e.preventDefault();
@@ -1505,38 +1628,53 @@ window.__ModuleLoader__.load({
 
       const renderModelContent = () => {
         if (!selModel) return h("div", { className: "cantir-empty" }, "请从左侧目录选择数据模型或业务资产");
-        const fields = (vd && vd.schema_fields) || selModel.fields || [];
+        const allFields = selModel.fields || (vd && vd.schema_fields) || [];
+        const fields = activeTierFilter ? allFields.filter((f) => (f.access_tier || "BOUNDARY_AGGREGATE") === activeTierFilter) : allFields;
+        const hiddenColCount = Object.values(hiddenCols).filter(Boolean).length;
+        const isFieldsView = snap.kbSubView === "fields" || (activeCustomView && activeCustomView.view_type === "fields");
+        const isBoardView = snap.kbSubView === "board" || (activeCustomView && activeCustomView.view_type === "board");
         return h("div", { className: "cantir-kb-detail" },
           h("div", { className: "cantir-detail-head" },
             h("div", { className: "cantir-inline-badges" }, h("strong", null, selModel.entity_name_zh || selModel.title_zh || selModel.entry_id), h("span", { className: "cantir-chip" }, selModel.version || "v1.0"), h(TierBadge, { tier: selModel.access_tier || "BOUNDARY_AGGREGATE" })),
             h("div", { className: "cantir-btn-group" },
               h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.cloneEntryToDraft(selModel.entry_id) }, "✏️ 迭代新版本"),
               h("button", { type: "button", className: "cantir-btn-xs is-ai", onClick: () => store.askAiFromSidecar(`请分析上线知识库模型「${selModel.entity_name_zh || selModel.entry_id}」（${selModel.version || "v1.0"}）的核心字段口径与跨部门使用边界。`) }, "💬 让左侧 AI 分析此资产"))),
+          selModel.summary_zh ? h("p", { className: "cantir-xs cantir-muted", style: { margin: 0 } }, sanitizeBusinessText(selModel.summary_zh)) : null,
+          h("div", { className: "cantir-inline-badges" },
+            selModel.approved_by ? h("span", { className: "cantir-xs cantir-muted" }, `终审：${selModel.approved_by}${selModel.merged_at ? ` · ${formatTime(selModel.merged_at)}` : ""}`) : null,
+            (selModel.business_confirmers || []).map((c, i) => h("span", { key: i, className: "cantir-chip is-ok" }, `✓ ${buLabel(c.actor_bu)}确认`)),
+            vd && vd.receipt_id ? h("span", { className: "cantir-xs cantir-muted" }, `回执 ${vd.receipt_id}`) : null),
+          (selModel.source_tables || []).length > 0 ? h("div", { className: "cantir-inline-badges" }, h("span", { className: "cantir-xs cantir-muted" }, "关联源表："),
+            selModel.source_tables.map((t) => h("button", { key: t, type: "button", className: "cantir-chip-btn", onClick: () => jumpToTablePreview(t) }, tableLabel(t)))) : null,
           h("div", { className: "cantir-subtabs" },
-            [["table", "表格视图"], ["board", "看板视图"], ["fields", `字段词典 (${fields.length})`]].map(([k, l]) => h("button", { key: k, type: "button", className: `cantir-tab-pill${snap.kbSubView === k ? " is-active" : ""}`, onClick: () => store.setKbSubView(k) }, l)),
+            [["table", "表格视图"], ["board", "看板视图"], ["fields", `字段词典 (${allFields.length})`]].map(([k, l]) => h("button", { key: k, type: "button", className: `cantir-tab-pill${snap.kbSubView === k ? " is-active" : ""}`, onClick: () => store.setKbSubView(k) }, l)),
             customViews.map((cv) => h("span", { key: cv.view_id, className: `cantir-tab-pill${snap.kbSubView === cv.view_id ? " is-active" : ""}` },
-              h("button", { type: "button", className: "cantir-link-btn", onClick: () => store.setKbSubView(cv.view_id) }, cv.name_zh),
+              h("button", { type: "button", className: "cantir-link-btn", onClick: () => store.setKbSubView(cv.view_id) }, `${cv.name_zh}${cv.filter_tier ? ` · ${tierLabelZh(cv.filter_tier)}` : ""}`),
               h("button", { type: "button", className: "cantir-x-btn", "aria-label": `删除视图 ${cv.name_zh}`, onClick: () => store.deleteKbView(selModel.entry_id, cv.view_id) }, "×"))),
             h("button", { type: "button", className: "cantir-btn-xs", onClick: () => setViewForm({ ...viewForm, open: !viewForm.open }) }, "+ 新建自定义视图")),
           viewForm.open ? h("form", { className: "cantir-inline-form", onSubmit: async (e) => { e.preventDefault(); if (!viewForm.name.trim()) return; const r = await store.createKbView(selModel.entry_id, { name_zh: viewForm.name.trim(), view_type: viewForm.type, group_by: viewForm.groupBy, filter_tier: viewForm.tier || undefined, visible_columns: visibleCols.slice(0, 8) }); if (r && r.ok) setViewForm({ open: false, name: "", type: "table", groupBy: "access_tier", tier: "" }); } },
             h("input", { className: "cantir-input", placeholder: "视图名称（如：财务聚合视图）", value: viewForm.name, onChange: (e) => setViewForm({ ...viewForm, name: e.target.value }) }),
-            h("select", { className: "cantir-select", value: viewForm.type, onChange: (e) => setViewForm({ ...viewForm, type: e.target.value }) }, h("option", { value: "table" }, "表格"), h("option", { value: "board" }, "分级看板")),
-            h("button", { type: "submit", className: "cantir-btn-xs is-primary" }, "保存视图")) : null,
-          snap.kbSubView === "fields"
-            ? h(DataTable, { columns: [{ key: "label_zh", header: "指标中文名" }, { key: "key", header: "字段标识" }, { key: "source_mapping", header: "来源映射" }, { key: "formula_zh", header: "计算口径" }, { key: "access_tier", header: "权限分级", render: (f) => h(TierBadge, { tier: f.access_tier }) }], rows: fields, emptyText: "暂无字段词典" })
-            : (snap.kbSubView === "board" || (activeCustomView && activeCustomView.view_type === "board"))
-              ? h("div", { className: "cantir-board-grid" }, Object.keys(ACCESS_TIER_META).map((t) => {
+            h("select", { className: "cantir-select", "aria-label": "视图形态", value: viewForm.type, onChange: (e) => setViewForm({ ...viewForm, type: e.target.value }) }, h("option", { value: "table" }, "表格"), h("option", { value: "board" }, "分级看板"), h("option", { value: "fields" }, "字段词典")),
+            h("select", { className: "cantir-select", "aria-label": "按密级筛选", value: viewForm.tier, onChange: (e) => setViewForm({ ...viewForm, tier: e.target.value }) }, h("option", { value: "" }, "全部密级"), Object.entries(ACCESS_TIER_META).map(([k, v]) => h("option", { key: k, value: k }, v.labelZh))),
+            h("button", { type: "submit", className: "cantir-btn-xs is-primary" }, "保存视图"),
+            h("button", { type: "button", className: "cantir-btn-xs", onClick: () => setViewForm({ ...viewForm, open: false }) }, "取消")) : null,
+          isFieldsView
+            ? h(DataTable, { columns: [{ key: "label_zh", header: "指标中文名" }, { key: "key", header: "字段标识" }, { key: "json_type", header: "类型" }, { key: "source_mapping", header: "来源映射" }, { key: "formula_zh", header: "计算口径" }, { key: "access_tier", header: "权限分级", render: (f) => h(TierBadge, { tier: f.access_tier }) }], rows: fields, emptyText: "暂无匹配字段" })
+            : isBoardView
+              ? h("div", { className: "cantir-board-grid" }, Object.keys(ACCESS_TIER_META).filter((t) => !activeTierFilter || t === activeTierFilter).map((t) => {
                   const grp = fields.filter((f) => (f.access_tier || "BOUNDARY_AGGREGATE") === t);
                   return h("div", { key: t, className: "cantir-board-col" }, h("div", { className: "cantir-board-head" }, h(TierBadge, { tier: t }), h("span", { className: "cantir-xs cantir-muted" }, String(grp.length))),
                     grp.length === 0 ? h("div", { className: "cantir-xs cantir-muted" }, "无字段") : grp.map((f) => h("div", { key: f.key, className: "cantir-board-card" }, h("strong", null, f.label_zh || f.key), h("div", { className: "cantir-xs cantir-muted" }, f.formula_zh || f.source_mapping || f.key))));
                 }))
-              : h("div", null,
+              : h("div", { className: "cantir-stack is-tight" },
                   h("div", { className: "cantir-toolbar-row" },
-                    h("input", { className: "cantir-input", style: { maxWidth: 220 }, placeholder: "筛选当前表内数据…", value: rowSearch, onChange: (e) => setRowSearch(e.target.value) }),
-                    allCols.length > 0 ? h("div", { className: "cantir-filter-pills" }, allCols.slice(0, 10).map((c) => h("button", { key: c, type: "button", className: `cantir-chip-btn${hiddenCols[c] ? " is-off" : " is-active"}`, onClick: () => setHiddenCols({ ...hiddenCols, [c]: !hiddenCols[c] }) }, columnLabelZh(c)))) : null),
+                    h("input", { className: "cantir-input", style: { maxWidth: 200 }, placeholder: "筛选当前表内数据…", value: rowSearch, onChange: (e) => setRowSearch(e.target.value) }),
+                    h("span", { className: "cantir-xs cantir-muted" }, `共 ${filteredRows.length} / ${rawRows.length} 行`),
+                    hiddenColCount > 0 ? h("button", { type: "button", className: "cantir-link-btn cantir-xs", onClick: () => setHiddenCols({}) }, `显示全部列 (${allCols.length})`) : null),
+                  allCols.length > 0 ? h("div", { className: "cantir-filter-pills" }, allCols.slice(0, 12).map((c) => h("button", { key: c, type: "button", className: `cantir-chip-btn${hiddenCols[c] ? " is-off" : " is-active"}`, onClick: () => setHiddenCols({ ...hiddenCols, [c]: !hiddenCols[c] }) }, colLabelMap[c] || columnLabelZh(c)))) : null,
                   h(DataTable, { loading: snap.kbViewLoading, error: snap.kbViewError, onRetry: () => store.loadKbViewData(selModel.entry_id), columns: visibleCols.map((c) => ({ key: c, header: colLabelMap[c] || columnLabelZh(c) })), rows: filteredRows, emptyText: "暂无可见样本行" })),
           h("details", { className: "cantir-details" }, h("summary", null, "元数据 JSON 与合规存证"),
-            h("pre", { className: "cantir-json-pre is-compact" }, JSON.stringify({ entry_id: selModel.entry_id, version: selModel.version, schema_sha256: selModel.schema_sha256, metadata_json: selModel.metadata_json || (vd && vd.metadata_json) || {} }, null, 2))));
+            h("pre", { className: "cantir-json-pre is-compact" }, JSON.stringify({ entry_id: selModel.entry_id, version: selModel.version, schema_sha256: selModel.schema_sha256, audit_receipt_id: selModel.audit_receipt_id || (vd && vd.receipt_id), compiled_json_schema: selModel.compiled_json_schema || {} }, null, 2))));
       };
 
       const renderAssetContent = () => {
@@ -1546,16 +1684,21 @@ window.__ModuleLoader__.load({
         const svgUri = selAsset.media_svg ? buildSvgDataUri(selAsset.media_svg) : "";
         return h("div", { className: "cantir-kb-detail" },
           h("div", { className: "cantir-detail-head" },
-            h("div", { className: "cantir-inline-badges" }, h("strong", null, selAsset.title_zh || selAsset.asset_id), h(TierBadge, { tier: selAsset.access_tier || "SHARED_CONTRACT" }), selAsset.mime_type ? h("span", { className: "cantir-chip" }, mimeLabelZh(selAsset.mime_type)) : null),
+            h("div", { className: "cantir-inline-badges" }, h("strong", null, selAsset.title_zh || selAsset.asset_id), selAsset.version ? h("span", { className: "cantir-chip" }, selAsset.version) : null, h(TierBadge, { tier: selAsset.access_tier || "SHARED_CONTRACT" }), selAsset.owner_bu ? h("span", { className: "cantir-chip" }, buLabel(selAsset.owner_bu)) : null, selAsset.mime_type ? h("span", { className: "cantir-chip" }, mimeLabelZh(selAsset.mime_type)) : null),
             h("button", { type: "button", className: "cantir-btn-xs is-ai", onClick: () => store.askAiFromSidecar(`请结合知识库资产「${selAsset.title_zh}」给出业务解读与执行约束要点。`) }, "💬 让左侧 AI 分析此资产")),
-          selAsset.summary_zh ? h("p", { className: "cantir-muted cantir-xs" }, sanitizeBusinessText(selAsset.summary_zh)) : null,
+          selAsset.summary_zh ? h("p", { className: "cantir-muted cantir-xs", style: { margin: 0 } }, sanitizeBusinessText(selAsset.summary_zh)) : null,
           svgUri ? h("div", { className: "cantir-media-box" },
             h("img", { src: svgUri, alt: selAsset.title_zh || "业务架构图", className: "cantir-svg-img", onClick: () => store.setLightboxAsset(selAsset) }),
             h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.setLightboxAsset(selAsset) }, "🔍 点击放大架构图")) : null,
           h(MarkdownBlock, { text: selAsset.content_md || "" }),
-          (selAsset.bound_tables || []).length > 0 ? h("div", { className: "cantir-inline-badges" }, h("span", { className: "cantir-xs cantir-muted" }, "关联源表："), selAsset.bound_tables.map((t) => h("span", { key: t, className: "cantir-chip" }, tableLabel(t)))) : null,
+          (selAsset.bound_tables || []).length > 0 ? h("div", { className: "cantir-inline-badges" }, h("span", { className: "cantir-xs cantir-muted" }, "关联源表："),
+            selAsset.bound_tables.map((t) => h("button", { key: t, type: "button", className: "cantir-chip-btn", onClick: () => jumpToTablePreview(t) }, tableLabel(t)))) : null,
+          (selAsset.bound_fields || []).length > 0 ? h("div", { className: "cantir-inline-badges" }, h("span", { className: "cantir-xs cantir-muted" }, "绑定字段："),
+            selAsset.bound_fields.map((f) => h("span", { key: f, className: "cantir-chip" }, columnLabelZh(f)))) : null,
+          (selAsset.keywords || []).length > 0 ? h("div", { className: "cantir-inline-badges" }, h("span", { className: "cantir-xs cantir-muted" }, "关键词："),
+            selAsset.keywords.map((k) => h("span", { key: k, className: "cantir-chip" }, `#${k}`))) : null,
           h("details", { className: "cantir-details" }, h("summary", null, "多模态统一元数据 · 元数据 JSON 与合规存证"),
-            h("pre", { className: "cantir-json-pre is-compact" }, JSON.stringify({ asset_id: selAsset.asset_id, asset_kind: selAsset.asset_kind, library_scope: selAsset.library_scope, metadata_json: selAsset.metadata_json || {} }, null, 2))));
+            h("pre", { className: "cantir-json-pre is-compact" }, JSON.stringify({ asset_id: selAsset.asset_id, version: selAsset.version, asset_kind: selAsset.asset_kind, library_scope: selAsset.library_scope, owner_bu: selAsset.owner_bu, source_ref: selAsset.source_ref, metadata_json: selAsset.metadata_json || {} }, null, 2))));
       };
 
       const renderCatalogList = (title, items, kind, idKey, titleKey) => h("div", { className: "cantir-cat-group" },
@@ -1579,22 +1722,27 @@ window.__ModuleLoader__.load({
           h("div", { className: "cantir-card-head" }, h("strong", null, `全文检索命中 (${(snap.kbSearchResults.hits || []).length})`), h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.setState({ kbSearchResults: null, kbSearchQuery: "" }) }, "清除")),
           (snap.kbSearchResults.hits || []).length === 0 ? h("div", { className: "cantir-xs cantir-muted" }, "当前授权范围内未找到匹配资产")
             : (snap.kbSearchResults.hits || []).map((hit) => h("button", { key: hit.asset_id, type: "button", className: "cantir-search-hit", onClick: () => store.selectKbItem(hit.asset_kind === "data_model" ? "data_model" : hit.asset_kind === "doc_multimodal" ? "doc_multimodal" : "glossary", hit.asset_id) },
-                h("div", { className: "cantir-inline-badges" }, h("strong", null, hit.title_zh || hit.asset_id), h(TierBadge, { tier: hit.access_tier })),
-                h("div", { className: "cantir-xs cantir-muted" }, sanitizeBusinessText(hit.snippet_zh || hit.snippet || hit.summary_zh || ""))))) : null,
+                h("div", { className: "cantir-inline-badges" }, h("strong", null, hit.title_zh || hit.asset_id), h("span", { className: "cantir-chip" }, ASSET_KIND_META[hit.asset_kind] || hit.asset_kind), h("span", { className: "cantir-chip" }, LIBRARY_PILL_META[hit.library_scope] || hit.library_scope), h(TierBadge, { tier: hit.access_tier }), typeof hit.score === "number" ? h("span", { className: "cantir-xs cantir-muted" }, `相关度 ${hit.score.toFixed(1)}`) : null),
+                h("div", { className: "cantir-xs cantir-muted" }, sanitizeBusinessText(hit.snippet_zh || hit.snippet || hit.summary_zh || "")),
+                (hit.bound_tables || []).length > 0 ? h("div", { className: "cantir-xs cantir-muted" }, `涉及源表：${hit.bound_tables.map(tableLabel).join("、")}`) : null))) : null,
         h("div", { className: "cantir-toolbar-row" },
           h("div", { className: "cantir-subtabs" }, [["catalog", "📊 目录与内容"], ["graph", "🕸 关联图谱"], ["lineage", "🔀 上下游血缘"]].map(([k, l]) => h("button", { key: k, type: "button", className: `cantir-tab-pill${snap.kbViewTab === k ? " is-active" : ""}`, onClick: () => store.setKbViewTab(k) }, l))),
           h("div", { className: "cantir-btn-group" },
             snap.kbViewTab === "catalog" ? h("button", { type: "button", className: "cantir-btn-xs", onClick: () => setRailOpen(!railOpen) }, railOpen ? "收起目录" : "☰ 切换目录 / 返回目录") : null,
-            h("button", { type: "button", className: "cantir-btn-xs is-ai", onClick: () => store.askAiFromSidecar(`请基于当前知识库视图（${snap.kbViewTab}，分库 ${LIBRARY_PILL_META[snap.kbLibraryScope] || "全部"}）总结核心指标口径与权限红线。`) }, "✨ AI 分析当前视图"),
+            h("button", { type: "button", className: "cantir-btn-xs is-ai", onClick: () => store.askAiFromSidecar(`请基于当前知识库视图（${KB_TAB_ZH[snap.kbViewTab] || "目录与内容"}，分库 ${LIBRARY_PILL_META[snap.kbLibraryScope] || "全部"}）总结核心指标口径与权限红线。`) }, "✨ AI 分析当前视图"),
             h("button", { type: "button", className: "cantir-btn-xs is-primary", onClick: () => setAssetForm({ ...assetForm, open: true }) }, "+ 发布为业务词典/文档"))),
         snap.kbViewTab === "graph" ? h(ObsidianGraphCanvas, { store, snap })
           : snap.kbViewTab === "lineage" ? h("div", { className: "cantir-stack" },
-              h("div", { className: "cantir-filter-pills" }, activeModels.map((m) => h("button", { key: m.entry_id, type: "button", className: `cantir-chip-btn${snap.selectedKbEntryId === m.entry_id ? " is-active" : ""}`, onClick: () => store.loadKbViewData(m.entry_id) }, m.entity_name_zh || m.entry_id))),
-              ((vd && vd.schema_fields) || []).length > 0 ? h("div", { className: "cantir-filter-pills" }, h("span", { className: "cantir-xs cantir-muted" }, "字段血缘高亮："), vd.schema_fields.slice(0, 8).map((f) => h("button", { key: f.key, type: "button", className: `cantir-chip-btn${lineageField && lineageField.key === f.key ? " is-active" : ""}`, onClick: () => setLineageField(lineageField && lineageField.key === f.key ? null : f) }, f.label_zh || f.key))) : null,
+              h("div", { className: "cantir-filter-pills" }, activeModels.map((m) => h("button", { key: m.entry_id, type: "button", className: `cantir-chip-btn${snap.selectedKbEntryId === m.entry_id ? " is-active" : ""}`, onClick: () => { setLineageField(null); setSelectedLineageNode(null); store.loadKbViewData(m.entry_id); } }, m.entity_name_zh || m.entry_id))),
+              lineageFields.length > 0 ? h("div", { className: "cantir-filter-pills" }, h("span", { className: "cantir-xs cantir-muted" }, "字段血缘高亮："), lineageFields.slice(0, 10).map((f) => h("button", { key: f.key, type: "button", className: `cantir-chip-btn${lineageField && lineageField.key === f.key ? " is-active" : ""}`, onClick: () => setLineageField(lineageField && lineageField.key === f.key ? null : f) }, f.label_zh || f.key))) : null,
               h(LineageGraphSvg, { lineage: vd && vd.lineage, selectedNode: selectedLineageNode, highlightField: lineageField, onSelectNode: setSelectedLineageNode }),
               selectedLineageNode ? h("div", { className: "cantir-card is-compact" },
-                h("div", { className: "cantir-card-head" }, h("strong", null, selectedLineageNode.label_zh || selectedLineageNode.id), h("button", { type: "button", className: "cantir-btn-xs is-ai", onClick: () => store.askAiFromSidecar(`请说明血缘节点「${selectedLineageNode.label_zh || selectedLineageNode.id}」的上下游数据来源与脱敏规则。`) }, "💬 问 AI 此节点")),
-                h("div", { className: "cantir-xs cantir-muted" }, `${selectedLineageNode.table_name ? `表标识：${selectedLineageNode.table_name} · ` : ""}密级：${tierLabelZh(selectedLineageNode.access_tier)}`)) : null)
+                h("div", { className: "cantir-card-head" },
+                  h("div", { className: "cantir-inline-badges" }, h("strong", null, selectedLineageNode.label_zh || selectedLineageNode.id), selectedLineageNode.access_tier ? h(TierBadge, { tier: selectedLineageNode.access_tier }) : null, selectedLineageNode.owner_bu ? h("span", { className: "cantir-chip" }, buLabel(selectedLineageNode.owner_bu)) : null),
+                  h("div", { className: "cantir-btn-group" },
+                    selectedLineageNode.table_name ? h("button", { type: "button", className: "cantir-btn-xs", onClick: () => jumpToTablePreview(selectedLineageNode.table_name) }, "👁 预览源表") : null,
+                    h("button", { type: "button", className: "cantir-btn-xs is-ai", onClick: () => store.askAiFromSidecar(`请说明血缘节点「${selectedLineageNode.label_zh || selectedLineageNode.id}」的上下游数据来源与脱敏规则。`) }, "💬 问 AI 此节点"))),
+                h("div", { className: "cantir-xs cantir-muted" }, [selectedLineageNode.table_name ? `表标识：${selectedLineageNode.table_name}` : "", selectedLineageNode.row_count ? `行数：${selectedLineageNode.row_count.toLocaleString()}` : "", selectedLineageNode.rules_count ? `只读规则：${selectedLineageNode.rules_count} 条` : "", selectedLineageNode.version ? `版本：${selectedLineageNode.version}（${selectedLineageNode.field_count || 0} 字段）` : "", selectedLineageNode.access_label ? `消费范围：${selectedLineageNode.access_label}` : ""].filter(Boolean).join(" · "))) : null)
             : h("div", { className: `cantir-kb-split${railOpen ? "" : " is-collapsed"}` },
                 railOpen ? h("aside", { className: "cantir-kb-catalog", "aria-label": "知识库资产目录" },
                   renderCatalogList(ASSET_KIND_META.data_model, activeModels, "data_model", "entry_id", "entity_name_zh"),
@@ -1608,34 +1756,59 @@ window.__ModuleLoader__.load({
           h("form", { className: "cantir-stack", onSubmit: submitAsset },
             h("input", { className: "cantir-input", required: true, placeholder: "资产标题（如：高价值 VIP 退货豁免口径）", value: assetForm.title, onChange: (e) => setAssetForm({ ...assetForm, title: e.target.value }) }),
             h("div", { className: "cantir-form-row" },
-              h("select", { className: "cantir-select", value: assetForm.kind, onChange: (e) => setAssetForm({ ...assetForm, kind: e.target.value }) }, h("option", { value: "glossary" }, "📖 业务词典"), h("option", { value: "doc_multimodal" }, "🗂 文档与多模态")),
-              h("select", { className: "cantir-select", value: assetForm.scope, onChange: (e) => setAssetForm({ ...assetForm, scope: e.target.value }) }, h("option", { value: "shared" }, "跨部门共享库"), h("option", { value: "fin_bu" }, "财务部知识库"), h("option", { value: "ecom_bu" }, "电商部知识库")),
-              h("select", { className: "cantir-select", value: assetForm.tier, onChange: (e) => setAssetForm({ ...assetForm, tier: e.target.value }) }, Object.entries(ACCESS_TIER_META).map(([k, v]) => h("option", { key: k, value: k }, v.labelZh)))),
+              h("label", { className: "cantir-field-lbl" }, h("span", null, "资产类型"), h("select", { className: "cantir-select", value: assetForm.kind, onChange: (e) => setAssetForm({ ...assetForm, kind: e.target.value }) }, h("option", { value: "glossary" }, "📖 业务词典"), h("option", { value: "doc_multimodal" }, "🗂 文档与多模态"))),
+              h("label", { className: "cantir-field-lbl" }, h("span", null, "所属分库"), h("select", { className: "cantir-select", value: assetForm.scope, onChange: (e) => setAssetForm({ ...assetForm, scope: e.target.value }) }, h("option", { value: "shared" }, "跨部门共享库"), h("option", { value: "fin_bu" }, "财务部知识库"), h("option", { value: "ecom_bu" }, "电商部知识库"))),
+              h("label", { className: "cantir-field-lbl" }, h("span", null, "权限密级"), h("select", { className: "cantir-select", value: assetForm.tier, onChange: (e) => setAssetForm({ ...assetForm, tier: e.target.value }) }, Object.entries(ACCESS_TIER_META).map(([k, v]) => h("option", { key: k, value: k }, v.labelZh))))),
             h("input", { className: "cantir-input", placeholder: "一句话业务摘要", value: assetForm.summary, onChange: (e) => setAssetForm({ ...assetForm, summary: e.target.value }) }),
+            h("div", { className: "cantir-form-row" },
+              h("input", { className: "cantir-input", style: { flex: 1 }, placeholder: "关联源表（逗号分隔，如 fin_recognized_rev_gl）", value: assetForm.tables, onChange: (e) => setAssetForm({ ...assetForm, tables: e.target.value }) }),
+              h("input", { className: "cantir-input", style: { flex: 1 }, placeholder: "检索关键词（逗号分隔，如 VIP, 退货豁免）", value: assetForm.keywords, onChange: (e) => setAssetForm({ ...assetForm, keywords: e.target.value }) })),
             h("textarea", { className: "cantir-textarea", rows: 4, placeholder: "正文内容（支持 Markdown 标题、列表与表格）", value: assetForm.content, onChange: (e) => setAssetForm({ ...assetForm, content: e.target.value }) }),
             h("div", { className: "cantir-btn-group" }, h("button", { type: "submit", className: "cantir-btn is-primary", disabled: snap.busyAction === "create_asset" }, "立即发布上线"), h("button", { type: "button", className: "cantir-btn", onClick: () => setAssetForm({ ...assetForm, open: false }) }, "取消")))));
     }
 
     function KbInboxGovernanceView({ store, snap }) {
       const [connForm, setConnForm] = useState({ open: false, name: "", path: "", bu: "ecom_bu" });
+      const [poolBu, setPoolBu] = useState("all"); const [poolElig, setPoolElig] = useState("all"); const [poolQuery, setPoolQuery] = useState("");
+      const [dragOver, setDragOver] = useState(false); const [uploadTier, setUploadTier] = useState("SHARED_CONTRACT");
+      const [confirmNotes, setConfirmNotes] = useState({});
       const { actorBu, actorRole } = store.getEffectiveActor();
       const personas = (snap.orgOverview && snap.orgOverview.personas) || DEFAULT_PERSONAS;
-      const poolSources = (snap.sources || []).filter((s) => !snap.selectedTables.includes(s.table_name));
+      const srcByName = Object.fromEntries((snap.sources || []).map((s) => [s.table_name, s]));
+      const allPool = (snap.sources || []).filter((s) => !snap.selectedTables.includes(s.table_name));
+      const poolSources = allPool.filter((s) => {
+        const bu = s.owner_bu || s.bu_id; const blocked = s.post_silver_tier === "PRIVATE_NEVER_CROSS";
+        if (poolBu !== "all" && bu !== poolBu) return false;
+        if (poolElig === "eligible" && blocked) return false;
+        if (poolElig === "restricted" && !blocked && s.access_tier !== "ELEVATION_GATED") return false;
+        if (poolQuery.trim()) { const q = poolQuery.trim().toLowerCase(); if (!`${s.table_name} ${tableLabel(s.table_name)} ${tableDescZh(s)}`.toLowerCase().includes(q)) return false; }
+        return true;
+      });
+      const steps = (snap.pipeline && snap.pipeline.steps) || [];
       const uploads = (snap.pipeline && (snap.pipeline.uploads || snap.pipeline.uploaded_files)) || [];
+      const connections = (snap.pipeline && snap.pipeline.connections) || [];
       const draft = snap.pipeline && snap.pipeline.schema_draft;
       const br = (snap.pipeline && snap.pipeline.business_review) || {};
+      const fa = (snap.pipeline && snap.pipeline.final_approval) || {};
       const pushed = Boolean(br.pushed || (draft && ["in_review", "confirmed", "approved", "published"].includes(draft.status)));
       const finDone = Boolean(br.fin_confirmed || (draft && draft.fin_confirmed)); const ecomDone = Boolean(br.ecom_confirmed || (draft && draft.ecom_confirmed));
       const bothConfirmed = finDone && ecomDone;
+      const isKbAdmin = actorRole === "kb_admin";
+      const kbAdminPersona = personas.find((p) => p.actor_role === "kb_admin");
+      const compareCandidates = Array.from(new Set([...(snap.selectedTables || []), ...(snap.sources || []).filter((s) => s.silver_compiled).map((s) => s.table_name)]));
 
       const handleFilePick = (e) => {
         const f = e.target && e.target.files && e.target.files[0]; if (!f) return;
+        const isBin = /\.(xlsx|pdf|png|jpe?g|webp)$/i.test(f.name || "");
         const reader = new FileReader();
         reader.onload = () => {
-          const text = typeof reader.result === "string" ? reader.result : "";
-          store.uploadFile({ filename: f.name, content_text: text, bu_id: actorBu === "fin_bu" ? "fin_bu" : "ecom_bu", kind: "auto", description: `本地导入文件 ${f.name}`, access_tier: "BOUNDARY_AGGREGATE" });
+          const val = typeof reader.result === "string" ? reader.result : "";
+          const payload = { filename: f.name, bu_id: actorBu, kind: "auto", description: `本地导入文件 ${f.name}`, access_tier: uploadTier };
+          if (isBin) payload.content_base64 = val; else payload.content_text = val;
+          store.uploadFile(payload);
         };
-        reader.readAsText(f); e.target.value = "";
+        if (isBin) reader.readAsDataURL(f); else reader.readAsText(f);
+        e.target.value = "";
       };
 
       const moveField = (idx, dir) => {
@@ -1649,42 +1822,96 @@ window.__ModuleLoader__.load({
       const revBridge = wf && (wf.revenue_waterfall || wf.revenue_bridge);
       const liveReady = Boolean(snap.decisionsOverview && snap.decisionsOverview.silver_ready !== false && revBridge && revBridge.length > 0 && (!snap.workspace || snap.workspace.silver_ready !== false));
       const revSummarySteps = liveReady ? (revBridge.filter((st) => ["start", "subtotal", "end"].includes(st.step_kind)).length >= 2 ? revBridge.filter((st) => ["start", "subtotal", "end"].includes(st.step_kind)) : revBridge) : [];
+      const curPreviewSrc = srcByName[snap.previewTable] || null;
+      const deniedOwnerPersona = snap.previewDenied && snap.previewDenied.owner_bu ? findBuPersona(personas, snap.previewDenied.owner_bu) : null;
 
       return h("div", { className: "cantir-stack" },
+        steps.length > 0 ? h("div", { className: "cantir-step-ribbon" }, steps.map((st) => {
+          const targetStage = st.index <= 2 ? 1 : st.index <= 4 ? 2 : 3;
+          const cls = st.status === "done" || st.status === "completed" ? "is-done" : st.status === "in_progress" ? "is-active" : st.status === "blocked" ? "is-blocked" : "";
+          return h("button", { key: st.step_id || st.index, type: "button", className: `cantir-step-pill ${cls}`, title: sanitizeBusinessText(st.summary_zh || st.title_zh), onClick: () => store.setBuilderStage(targetStage) },
+            h("span", { className: "cantir-step-idx" }, st.status === "done" || st.status === "completed" ? "✓" : String(st.index)), h("span", null, st.title_zh));
+        })) : null,
         h("div", { className: "cantir-stage-bar" },
           [[1, "① 选表与预览"], [2, "② 清洗与元数据草案"], [3, "③ 口径核对与入库"]].map(([st, lbl]) => h("button", { key: st, type: "button", className: `cantir-tab-pill${snap.builderStage === st ? " is-active" : ""}`, onClick: () => store.setBuilderStage(st) }, lbl))),
         snap.builderStage === 1 ? h("div", { className: "cantir-stack" },
           h("div", { className: "cantir-two-col" },
-            h(SectionCard, { title: `数据源池 (${poolSources.length})` },
-              poolSources.length === 0 ? h("div", { className: "cantir-empty" }, "全部可见业务源表均已拖入右侧建模画布，可继续导入文件或挂载只读库。")
-                : h("div", { className: "cantir-pool-list" }, poolSources.map((s) => h("div", {
-                    key: s.table_name, className: `cantir-pool-item${snap.aiHighlightTable === s.table_name ? " is-ai-focus" : ""}`,
-                    draggable: true, role: "button", tabIndex: 0,
-                    onDragStart: (e) => { if (e.dataTransfer) e.dataTransfer.setData("text/plain", s.table_name); },
-                    onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); store.updateCanvasTables([...snap.selectedTables, s.table_name], "keyboard_add"); } },
-                    onClick: () => store.loadPreview(s.table_name, "raw"),
-                  },
-                    h("div", null, h("strong", null, tableLabel(s.table_name)), h("div", { className: "cantir-xs cantir-muted" }, `${buLabel(s.owner_bu || s.bu_id)} · ${tierLabelZh(s.access_tier)}`)),
-                    h("button", { type: "button", className: "cantir-btn-xs", onClick: (e) => { e.stopPropagation(); store.updateCanvasTables([...snap.selectedTables, s.table_name], "user_click"); } }, "+ 加入"))))),
+            h(SectionCard, {
+              title: `数据源池 (${poolSources.length}/${allPool.length})`,
+              actions: h("input", { className: "cantir-input", style: { width: 132 }, placeholder: "搜索表名/业务…", value: poolQuery, onChange: (e) => setPoolQuery(e.target.value) }),
+            },
+              h("div", { className: "cantir-toolbar-row" },
+                h("div", { className: "cantir-filter-pills" }, [["all", "全部"], ["ecom_bu", "🛒 电商部"], ["fin_bu", "💼 财务部"]].map(([k, l]) => h("button", { key: k, type: "button", className: `cantir-chip-btn${poolBu === k ? " is-active" : ""}`, onClick: () => setPoolBu(k) }, l))),
+                h("div", { className: "cantir-filter-pills" }, [["all", "全部密级"], ["eligible", "可入画布"], ["restricted", "受限"]].map(([k, l]) => h("button", { key: k, type: "button", className: `cantir-chip-btn${poolElig === k ? " is-active" : ""}`, onClick: () => setPoolElig(k) }, l)))),
+              poolSources.length === 0 ? h("div", { className: "cantir-empty" }, allPool.length === 0 ? "全部可见业务源表均已加入右侧治理画布。" : "当前筛选条件下暂无匹配源表。")
+                : h("div", { className: "cantir-pool-list" }, poolSources.map((s) => {
+                    const blocked = s.post_silver_tier === "PRIVATE_NEVER_CROSS";
+                    const stMeta = ACCESS_STATUS_META[s.access_status];
+                    const piiCnt = (s.pii_columns || []).length;
+                    const isPrev = snap.previewTable === s.table_name;
+                    return h("div", {
+                      key: s.table_name,
+                      className: `cantir-pool-item${isPrev ? " is-previewing" : ""}${blocked ? " is-blocked" : ""}${snap.aiHighlightTable === s.table_name ? " is-ai-focus" : ""}`,
+                      ...(blocked ? { draggable: false } : { draggable: true }),
+                      onDragStart: (e) => { if (!blocked && e.dataTransfer) e.dataTransfer.setData("text/plain", s.table_name); },
+                    },
+                      h("span", { className: "cantir-drag-grip", "aria-hidden": "true" }, blocked ? "🔒" : "⋮⋮"),
+                      h("div", { className: "cantir-pool-body", onClick: () => store.loadPreview(s.table_name, "raw") },
+                        h("div", { className: "cantir-inline-badges" },
+                          h("strong", null, tableLabel(s.table_name)),
+                          h("code", { className: "cantir-mono-tag" }, s.table_name),
+                          s.silver_compiled ? h("span", { className: "cantir-chip is-ok", title: "只读标准清洗视图已就绪" }, "● 已清洗") : null),
+                        h("div", { className: "cantir-pool-desc" }, tableDescZh(s)),
+                        h("div", { className: "cantir-inline-badges" },
+                          h("span", { className: `cantir-tier-pill ${(ACCESS_TIER_META[s.access_tier] || {}).cls || "tier-aggregate"}`, title: s.access_tier }, `${buLabel(s.owner_bu || s.bu_id)} · ${tierLabelZh(s.access_tier)}`),
+                          s.post_silver_tier && s.post_silver_tier !== s.access_tier ? h("span", { className: "cantir-chip is-info" }, `→ 清洗后${tierLabelZh(s.post_silver_tier)}`) : null,
+                          h("span", { className: "cantir-xs cantir-muted" }, `${(s.row_count || 0).toLocaleString()} 行${s.format ? ` · ${String(s.format).toUpperCase()}` : ""}${s.byte_size ? ` ${formatBytes(s.byte_size)}` : ""}`),
+                          piiCnt > 0 ? h("span", { className: "cantir-chip is-warn", title: `敏感列：${s.pii_columns.map(columnLabelZh).join("、")}` }, `🔒 含 ${piiCnt} 敏感列`) : null,
+                          stMeta ? h("span", { className: `cantir-chip ${stMeta.cls}` }, stMeta.labelZh) : null)),
+                      h("div", { className: "cantir-pool-actions" },
+                        h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.loadPreview(s.table_name, "raw") }, blocked || s.access_status === "DENIED" ? "验证 403" : "👁 预览"),
+                        blocked
+                          ? h("button", { type: "button", className: "cantir-btn-xs", disabled: true, title: "绝密不跨境源表严禁加入跨部门治理画布" }, "🔒 绝密禁止入画布")
+                          : h("button", { type: "button", className: "cantir-btn-xs is-primary", onClick: () => store.updateCanvasTables([...snap.selectedTables, s.table_name], "user_drag") }, "+ 加入画布")));
+                  }))),
             h(SectionCard, { title: `治理画布 (${snap.selectedTables.length})`, actions: h("button", { type: "button", className: "cantir-btn-xs is-ai", onClick: () => store.askAiFromSidecar(`请体检画布中已选源表（${snap.selectedTables.map(tableLabel).join("、") || "全部源表"}）的脏数据异常并起草只读清洗方案。`) }, "✨ 让左侧 AI 诊断脏数据并起草方案") },
-              h("div", { className: "cantir-dropzone", onDragOver: (e) => e.preventDefault(), onDrop: (e) => { e.preventDefault(); const tbl = e.dataTransfer && e.dataTransfer.getData("text/plain"); if (tbl && !snap.selectedTables.includes(tbl)) store.updateCanvasTables([...snap.selectedTables, tbl], "user_drag"); } },
-                snap.selectedTables.length === 0 ? h("div", { className: "cantir-empty" }, "将左侧业务源表拖拽或点击加入此画布")
-                  : h("div", { className: "cantir-filter-pills" }, snap.selectedTables.map((t) => h("span", { key: t, className: `cantir-chip${snap.previewTable === t ? " is-active" : ""}` },
-                      h("button", { type: "button", className: "cantir-link-btn", onClick: () => store.loadPreview(t, snap.previewStage) }, tableLabel(t)),
-                      h("button", { type: "button", className: "cantir-x-btn", "aria-label": `移除 ${tableLabel(t)}`, onClick: () => store.updateCanvasTables(snap.selectedTables.filter((x) => x !== t), "user_remove") }, "×"))))))),
+              h("div", {
+                className: `cantir-dropzone${dragOver ? " is-dragover" : ""}`,
+                onDragOver: (e) => { e.preventDefault(); if (!dragOver) setDragOver(true); },
+                onDragLeave: () => setDragOver(false),
+                onDrop: (e) => { e.preventDefault(); setDragOver(false); const tbl = e.dataTransfer && e.dataTransfer.getData("text/plain"); const so = srcByName[tbl]; if (tbl && (!so || so.post_silver_tier !== "PRIVATE_NEVER_CROSS") && !snap.selectedTables.includes(tbl)) store.updateCanvasTables([...snap.selectedTables, tbl], "user_drag"); },
+              },
+                snap.selectedTables.length === 0 ? h("div", { className: "cantir-empty" }, "将左侧可治理业务源表拖拽或点击「+ 加入画布」放入此处")
+                  : h("div", { className: "cantir-filter-pills" }, snap.selectedTables.map((t) => {
+                      const s = srcByName[t]; const bu = BU_BY_ID[(s && (s.owner_bu || s.bu_id)) || ""] || BU_PROFILES[0];
+                      return h("span", { key: t, className: `cantir-chip${snap.previewTable === t ? " is-active" : ""}` },
+                        h("span", { className: "cantir-crumb-dot", style: { background: bu.accent } }),
+                        h("button", { type: "button", className: "cantir-link-btn", onClick: () => store.loadPreview(t, snap.previewStage) }, `${tableLabel(t)}${s && s.row_count ? ` (${s.row_count.toLocaleString()})` : ""}`),
+                        h("button", { type: "button", className: "cantir-x-btn", "aria-label": `移除 ${tableLabel(t)}`, onClick: () => store.updateCanvasTables(snap.selectedTables.filter((x) => x !== t), "user_drag") }, "×"));
+                    }))),
+              h("div", { className: "cantir-toolbar-row" },
+                h("span", { className: "cantir-xs cantir-muted" }, snap.selectedTables.length > 0 ? `已选 ${snap.selectedTables.length} 张表参与只读建模与字段草案` : "拖入源表后可进入下一步清洗与建模"),
+                h("button", { type: "button", className: "cantir-btn-xs is-primary", disabled: snap.selectedTables.length === 0, onClick: () => store.setBuilderStage(2) }, "下一步：清洗与元数据草案 →")))),
           h(SectionCard, {
             title: `只读样本预览：${tableLabel(snap.previewTable)}`,
+            badge: curPreviewSrc ? h(TierBadge, { tier: curPreviewSrc.access_tier }) : null,
             actions: h("div", { className: "cantir-btn-group" },
               [["raw", "原库样例"], ["silver", "标准清洗视图"]].map(([st, l]) => h("button", { key: st, type: "button", className: `cantir-btn-xs${snap.previewStage === st ? " is-primary" : ""}`, onClick: () => store.loadPreview(snap.previewTable, st) }, l))),
           },
             snap.previewDenied ? h("div", { className: "cantir-deny-shield", role: "alert" },
-              h("strong", null, "🔒 权限网关已拦截（403）"),
-              h("div", { className: "cantir-xs" }, sanitizeBusinessText(snap.previewDenied.message_zh || "当前部门身份无权预览该密级源表")),
-              snap.previewDenied.receipt_id ? h("div", { className: "cantir-xs cantir-muted" }, `审计回执：${snap.previewDenied.receipt_id}`) : null)
-              : h(DataTable, { loading: snap.previewLoading, columns: ((snap.previewData && snap.previewData.columns) || []).map((c) => ({ key: typeof c === "string" ? c : c.name, header: columnLabelZh(typeof c === "string" ? c : c.name) })), rows: (snap.previewData && snap.previewData.rows) || [], emptyText: "点击上方源表查看只读样本" })),
+              h("div", { className: "cantir-stack is-tight" },
+                h("strong", null, "🔒 权限网关已拦截（403）"),
+                h("div", { className: "cantir-xs" }, sanitizeBusinessText(snap.previewDenied.message_zh || "当前部门身份无权预览该密级源表")),
+                snap.previewDenied.receipt_id ? h("div", { className: "cantir-xs cantir-muted" }, `审计回执：${snap.previewDenied.receipt_id}`) : null),
+              h("div", { className: "cantir-btn-group" },
+                snap.previewStage === "raw" && curPreviewSrc && curPreviewSrc.post_silver_tier !== "PRIVATE_NEVER_CROSS" ? h("button", { type: "button", className: "cantir-btn-xs is-primary", onClick: () => store.loadPreview(snap.previewTable, "silver") }, "切标准清洗视图") : null,
+                snap.previewDenied.requested_tier === "ELEVATION_GATED" ? h("button", { type: "button", className: "cantir-btn-xs is-primary", onClick: () => store.openSidecar(PANEL_IDS.ORG, { orgTab: "matrix" }) }, "去提权审批 →") : null,
+                deniedOwnerPersona && deniedOwnerPersona.persona_id !== snap.activePersonaId ? h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.selectPersona(deniedOwnerPersona.persona_id) }, `切至${buLabel(snap.previewDenied.owner_bu)}视角（${deniedOwnerPersona.display_name}）`) : null))
+              : h(DirtyPreviewTable, { data: snap.previewData, loading: snap.previewLoading, emptyText: "点击上方源表查看只读样本", maxCols: 7 })),
           h(SectionCard, {
-            title: "文件导入与只读数据库挂载",
+            title: `文件导入与只读数据库挂载 (${uploads.length} 文件 · ${connections.length} 库)`,
             actions: h("div", { className: "cantir-btn-group" },
+              h("select", { className: "cantir-select", "aria-label": "上传文件默认密级", value: uploadTier, onChange: (e) => setUploadTier(e.target.value) }, h("option", { value: "SHARED_CONTRACT" }, "共享口径（可跨部门发布）"), h("option", { value: "BOUNDARY_AGGREGATE" }, "仅聚合可见")),
               h("label", { className: "cantir-btn-xs is-primary", style: { cursor: "pointer" } }, "📤 导入本地文件", h("input", { type: "file", accept: ".csv,.xlsx,.json,.md,.txt,.pdf,.png,.jpg,.jpeg,.webp,.svg", style: { display: "none" }, onChange: handleFilePick })),
               h("button", { type: "button", className: "cantir-btn-xs", onClick: () => setConnForm({ ...connForm, open: !connForm.open }) }, "+ 挂载本地只读库")),
           },
@@ -1692,11 +1919,19 @@ window.__ModuleLoader__.load({
               h("input", { className: "cantir-input", placeholder: "连接名称（如：电商历史归档库）", value: connForm.name, onChange: (e) => setConnForm({ ...connForm, name: e.target.value }) }),
               h("select", { className: "cantir-select", value: "duckdb_local", disabled: true, "aria-label": "只读库引擎类型" }, h("option", { value: "duckdb_local" }, "本地只读分析库（只读挂载）")),
               h("input", { className: "cantir-input", placeholder: "本地只读数据文件路径", value: connForm.path, onChange: (e) => setConnForm({ ...connForm, path: e.target.value }) }),
-              h("button", { type: "submit", className: "cantir-btn-xs is-primary" }, "校验并挂载")) : null,
+              h("button", { type: "submit", className: "cantir-btn-xs is-primary" }, "校验并挂载"),
+              h("button", { type: "button", className: "cantir-btn-xs", onClick: () => setConnForm({ ...connForm, open: false }) }, "取消")) : null,
             uploads.length === 0 ? h("div", { className: "cantir-xs cantir-muted" }, "支持导入表格（CSV/XLSX/JSON）或业务规则/多模态图档（MD/PDF/SVG/PNG），并可一键发布为上线资产。")
-              : h("div", { className: "cantir-stack" }, uploads.map((u) => h("div", { key: u.upload_id, className: "cantir-list-row" },
-                  h("span", null, `${u.filename} · ${buLabel(u.bu_id)}`),
-                  h("button", { type: "button", className: "cantir-btn-xs is-primary", onClick: () => store.promoteUploadToAsset(u) }, "发布为上线资产")))))) : null,
+              : h("div", { className: "cantir-stack is-tight" }, uploads.map((u) => h("div", { key: u.upload_id, className: "cantir-list-row" },
+                  h("div", { className: "cantir-inline-badges" }, h("strong", null, u.filename), u.kind ? h("span", { className: "cantir-chip" }, String(u.kind).toUpperCase()) : null, h(TierBadge, { tier: u.access_tier || "SHARED_CONTRACT" }), h("span", { className: "cantir-xs cantir-muted" }, `${buLabel(u.bu_id)}${u.row_count ? ` · ${u.row_count.toLocaleString()}×${u.column_count || 0}` : ""}${u.byte_size ? ` · ${formatBytes(u.byte_size)}` : ""}`)),
+                  h("div", { className: "cantir-btn-group" },
+                    u.table_name && u.row_count > 0 ? h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.loadPreview(u.table_name, "raw") }, "👁 预览") : null,
+                    h("button", { type: "button", className: "cantir-btn-xs is-primary", onClick: () => store.promoteUploadToAsset(u) }, "发布为上线资产"))))),
+            connections.length > 0 ? h("div", { className: "cantir-stack is-tight", style: { marginTop: 4 } },
+              h("div", { className: "cantir-cat-group-title" }, `已挂载只读库 (${connections.length})`),
+              connections.map((c) => h("div", { key: c.connection_id, className: "cantir-list-row" },
+                h("div", { className: "cantir-inline-badges" }, h("strong", null, c.name), h("code", { className: "cantir-mono-tag" }, c.database), h("span", { className: "cantir-chip" }, buLabel(c.bu_id)), h("span", { className: "cantir-chip is-ok" }, c.status_zh || "只读就绪")),
+                c.health_message_zh ? h("span", { className: "cantir-xs cantir-muted" }, sanitizeBusinessText(c.health_message_zh)) : null))) : null)) : null,
 
         snap.builderStage === 2 ? h("div", { className: "cantir-stack" },
           h(SectionCard, {
@@ -1704,36 +1939,65 @@ window.__ModuleLoader__.load({
             actions: h("button", { type: "button", className: "cantir-btn-xs is-primary", disabled: snap.cleansingBusy, onClick: () => store.runAutoCleansing() }, snap.cleansingBusy ? "正在只读编译…" : "⚡ 一键只读体检并编译标准视图"),
           },
             h(ErrorBanner, { kind: "error", message: snap.cleansingError }),
+            compareCandidates.length > 0 ? h("div", { className: "cantir-filter-pills" }, h("span", { className: "cantir-xs cantir-muted" }, "对比源表："),
+              compareCandidates.map((t) => h("button", { key: t, type: "button", className: `cantir-chip-btn${snap.compareTable === t ? " is-active" : ""}`, onClick: () => store.loadCompare(t) }, tableLabel(t)))) : null,
             h("div", { className: "cantir-two-col" },
-              h("div", null, h("div", { className: "cantir-xs cantir-muted", style: { marginBottom: 4 } }, `清洗前原库：${tableLabel(snap.compareTable)}`),
+              h("div", { className: "cantir-stack is-tight" }, h("div", { className: "cantir-xs cantir-muted" }, `清洗前原库：${tableLabel(snap.compareTable)}`),
                 snap.compareRaw && snap.compareRaw.denied ? h("div", { className: "cantir-warn-banner" }, sanitizeBusinessText(snap.compareRaw.message_zh))
-                  : h(DataTable, { loading: snap.compareLoading, columns: ((snap.compareRaw && snap.compareRaw.columns) || []).slice(0, 5).map((c) => ({ key: typeof c === "string" ? c : c.name, header: columnLabelZh(typeof c === "string" ? c : c.name) })), rows: (snap.compareRaw && snap.compareRaw.rows) || [], emptyText: "暂无原库样本" })),
-              h("div", null, h("div", { className: "cantir-xs cantir-muted", style: { marginBottom: 4 } }, `只读标准视图：${tableLabel(snap.compareTable)}`),
+                  : h(DirtyPreviewTable, { data: snap.compareRaw, loading: snap.compareLoading, emptyText: "暂无原库样本", maxCols: 5 })),
+              h("div", { className: "cantir-stack is-tight" }, h("div", { className: "cantir-xs cantir-muted" }, `只读标准视图：${tableLabel(snap.compareTable)}`),
                 snap.compareSilver && snap.compareSilver.denied ? h("div", { className: "cantir-warn-banner" }, sanitizeBusinessText(snap.compareSilver.message_zh))
-                  : h(DataTable, { loading: snap.compareLoading, columns: ((snap.compareSilver && snap.compareSilver.columns) || []).slice(0, 5).map((c) => ({ key: typeof c === "string" ? c : c.name, header: columnLabelZh(typeof c === "string" ? c : c.name) })), rows: (snap.compareSilver && snap.compareSilver.rows) || [], emptyText: "请先执行只读编译" })))),
+                  : h(DirtyPreviewTable, { data: snap.compareSilver, loading: snap.compareLoading, emptyText: "请先执行只读编译", maxCols: 5 }))),
+            (snap.cleansingPlans || []).length > 0 ? h("div", { className: "cantir-card-grid", style: { marginTop: 4 } }, snap.cleansingPlans.map((pl) => {
+              const sp = pl.spec || {}; const cr = pl.compiled_result || {}; const rep = (snap.cleansingInspectReports || {})[pl.bu_id];
+              return h("div", { key: pl.plan_id, className: "cantir-mini-card" },
+                h("div", { className: "cantir-inline-badges" }, h("strong", null, `${buLabel(pl.bu_id)}只读清洗方案 v${pl.version}`), h("span", { className: `cantir-chip${pl.status === "compiled" ? " is-ok" : " is-warn"}` }, pl.status === "compiled" ? "✓ 已编译" : "待编译"), rep ? h("span", { className: "cantir-chip is-info" }, `体检发现 ${rep.anomaly_count} 类异常`) : null),
+                h("div", { className: "cantir-xs cantir-muted" }, `规则 ${(sp.rules || []).length} 条 · 隔离脏数据 ${(cr.quarantine_row_count ?? sp.quarantine_preview_rows ?? 0).toLocaleString()} 行 · 剥离敏感列 ${(sp.stripped_restricted_columns || []).length} 个`),
+                (sp.dry_run_deltas || []).length > 0 ? h("div", { className: "cantir-inline-badges" }, sp.dry_run_deltas.slice(0, 3).map((d, di) => h("span", { key: di, className: "cantir-chip" }, `${columnLabelZh(d.metric_name)}: ${formatWan(d.naive_value_wan)} → ${formatWan(d.cleaned_value_wan)}`))) : null,
+                (sp.rules || []).length > 0 ? h("details", { className: "cantir-details" }, h("summary", null, `查看 ${(sp.rules || []).length} 条确定性清洗规则与剥离列`),
+                  h("ul", { className: "cantir-md-list" }, sp.rules.map((rl) => h("li", { key: rl.rule_id }, `${tableLabel(rl.table_name)}：${sanitizeBusinessText(rl.description)}`))),
+                  (sp.stripped_restricted_columns || []).length > 0 ? h("div", { className: "cantir-xs cantir-muted" }, `已剥离敏感列：${sp.stripped_restricted_columns.map(columnLabelZh).join("、")}`) : null) : null);
+            })) : null),
           h(SectionCard, {
             title: "知识模型元数据草案",
+            badge: h("span", { className: "cantir-inline-badges" },
+              draft ? h("span", { className: "cantir-chip" }, `v${draft.version} · ${draft.status}`) : null,
+              draft && draft.schema_sha256 ? h("span", { className: "cantir-xs cantir-muted" }, shortSha(draft.schema_sha256)) : null,
+              snap.draftDirty ? h("span", { className: "cantir-chip is-warn" }, "● 未保存修改") : null),
             actions: h("div", { className: "cantir-btn-group" },
               h("button", { type: "button", className: "cantir-btn-xs is-ai", onClick: () => store.askAiFromSidecar(`请检查并优化当前元数据草案「${snap.draftEntityName || "跨部门经营对账模型"}」的字段口径与权限分级。`) }, "✨ AI 优化字段"),
+              h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.setState({ draftFields: [...snap.draftFields, sanitizeSchemaField({ key: `custom_metric_${snap.draftFields.length + 1}`, label_zh: "自定义指标", json_type: "number", access_tier: "BOUNDARY_AGGREGATE" }, snap.draftFields.length)], draftDirty: true }) }, "+ 自定义字段"),
               h("button", { type: "button", className: "cantir-btn-xs", disabled: Boolean(snap.busyAction), onClick: () => store.saveSchemaDraft(false) }, "保存草案"),
               h("button", { type: "button", className: "cantir-btn-xs is-primary", disabled: Boolean(snap.busyAction), onClick: () => store.saveSchemaDraft(true) }, "推送双部门确认 →")),
           },
             h("input", { className: "cantir-input", placeholder: "实体中文名称", value: snap.draftEntityName, onChange: (e) => store.setState({ draftEntityName: e.target.value, draftDirty: true }) }),
-            h("div", { className: "cantir-filter-pills" }, QUICK_FIELD_CHIPS.map((c) => h("button", { key: c.key, type: "button", className: "cantir-chip-btn", onClick: () => { if (!snap.draftFields.some((f) => f.key === c.key)) store.setState({ draftFields: [...snap.draftFields, sanitizeSchemaField(c, snap.draftFields.length)], draftDirty: true }); } }, `+ ${c.label_zh}`))),
-            h("div", { className: "cantir-stack" }, snap.draftFields.map((f, idx) => h("div", { key: `${f.key}_${idx}`, className: "cantir-field-row" },
-              h("input", { className: "cantir-input", value: f.label_zh, "aria-label": "字段中文名", onChange: (e) => { const nx = [...snap.draftFields]; nx[idx] = { ...f, label_zh: e.target.value }; store.setState({ draftFields: nx, draftDirty: true }); } }),
-              h("input", { className: "cantir-input", value: f.formula_zh, "aria-label": "计算口径", onChange: (e) => { const nx = [...snap.draftFields]; nx[idx] = { ...f, formula_zh: e.target.value }; store.setState({ draftFields: nx, draftDirty: true }); } }),
+            h("div", { className: "cantir-filter-pills" }, QUICK_FIELD_CHIPS.map((c) => {
+              const has = snap.draftFields.some((f) => f.key === c.key);
+              return h("button", { key: c.key, type: "button", className: `cantir-chip-btn${has ? " is-active" : ""}`, onClick: () => { if (!has) store.setState({ draftFields: [...snap.draftFields, sanitizeSchemaField(c, snap.draftFields.length)], draftDirty: true }); } }, `${has ? "✓ " : "+ "}${c.label_zh}`);
+            })),
+            h("div", { className: "cantir-stack is-tight" }, snap.draftFields.map((f, idx) => h("div", { key: `${f.key}_${idx}`, className: "cantir-field-row" },
+              h("input", { type: "checkbox", checked: f.selected !== false, "aria-label": "启用字段", onChange: (e) => { const nx = [...snap.draftFields]; nx[idx] = { ...f, selected: e.target.checked }; store.setState({ draftFields: nx, draftDirty: true }); } }),
+              h("input", { className: "cantir-input", style: { flex: "1 1 110px" }, value: f.label_zh, "aria-label": "字段中文名", placeholder: "字段中文名", onChange: (e) => { const nx = [...snap.draftFields]; nx[idx] = { ...f, label_zh: e.target.value }; store.setState({ draftFields: nx, draftDirty: true }); } }),
+              h("input", { className: "cantir-input", style: { flex: "1 1 100px" }, value: f.key, "aria-label": "字段标识", placeholder: "字段标识", onChange: (e) => { const nx = [...snap.draftFields]; nx[idx] = { ...f, key: e.target.value }; store.setState({ draftFields: nx, draftDirty: true }); } }),
+              h("select", { className: "cantir-select", value: f.json_type || "string", "aria-label": "字段类型", onChange: (e) => { const nx = [...snap.draftFields]; nx[idx] = { ...f, json_type: e.target.value }; store.setState({ draftFields: nx, draftDirty: true }); } }, ["string", "number", "integer", "boolean"].map((tp) => h("option", { key: tp, value: tp }, tp))),
+              h("input", { className: "cantir-input", style: { flex: "1 1 130px" }, value: f.source_mapping || "", "aria-label": "来源映射", placeholder: "来源表.字段映射", onChange: (e) => { const nx = [...snap.draftFields]; nx[idx] = { ...f, source_mapping: e.target.value }; store.setState({ draftFields: nx, draftDirty: true }); } }),
+              h("input", { className: "cantir-input", style: { flex: "1 1 140px" }, value: f.formula_zh, "aria-label": "计算口径", placeholder: "业务计算口径说明", onChange: (e) => { const nx = [...snap.draftFields]; nx[idx] = { ...f, formula_zh: e.target.value }; store.setState({ draftFields: nx, draftDirty: true }); } }),
               h("select", { className: "cantir-select", value: f.access_tier, "aria-label": "密级", onChange: (e) => { const nx = [...snap.draftFields]; nx[idx] = { ...f, access_tier: e.target.value }; store.setState({ draftFields: nx, draftDirty: true }); } }, Object.entries(ACCESS_TIER_META).map(([k, v]) => h("option", { key: k, value: k }, v.labelZh))),
               h("button", { type: "button", className: "cantir-btn-xs", "aria-label": "上移字段", disabled: idx === 0, onClick: () => moveField(idx, -1) }, "↑"),
               h("button", { type: "button", className: "cantir-btn-xs", "aria-label": "下移字段", disabled: idx === snap.draftFields.length - 1, onClick: () => moveField(idx, 1) }, "↓"),
               h("button", { type: "button", className: "cantir-btn-xs", "aria-label": "删除字段", onClick: () => store.setState({ draftFields: snap.draftFields.filter((_, j) => j !== idx), draftDirty: true }) }, "×")))))) : null,
 
         snap.builderStage === 3 ? h("div", { className: "cantir-stack" },
+          !pushed ? h("div", { className: "cantir-warn-banner", role: "status" },
+            h("span", null, "当前元数据草案尚未锁定推送，请先在第 ② 步保存并推送双部门独立确认。"),
+            h("button", { type: "button", className: "cantir-btn-xs is-primary", onClick: () => store.setBuilderStage(2) }, "返回第②步推送 →")) : null,
           h(SectionCard, { title: "跨部门对账核验快照", badge: liveReady ? h("span", { className: "cantir-chip is-ok" }, "实时引擎核算") : h("span", { className: "cantir-chip" }, "待编译") },
             !liveReady ? h("div", { className: "cantir-warn-banner" }, "基线清洗表尚未编译完成或正在加载对账数据，暂不展示静态估算数值")
               : h("div", { className: "cantir-kpi-row" }, revSummarySteps.map((st, idx) => h("div", { key: idx, className: "cantir-kpi-box" },
                   h("span", { className: "cantir-xs cantir-muted" }, st.label_zh || st.step_label || `阶段 ${idx + 1}`),
                   h("strong", null, formatWan(st.cumulative_wan ?? st.amount_wan)))))),
+          draft ? h(SectionCard, { title: `待确认草案摘要：${draft.entity_name_zh || "跨部门模型"}`, badge: h("span", { className: "cantir-chip" }, `v${draft.version} · ${(draft.fields || []).length} 字段 · ${shortSha(draft.schema_sha256)}`) },
+            h("div", { className: "cantir-inline-badges" }, (draft.fields || []).map((f) => h("span", { key: f.key, className: "cantir-chip" }, `${f.label_zh} (${tierLabelZh(f.access_tier)})`)))) : null,
           h(SectionCard, { title: "双部门独立口径确认（禁止单方或超管代签）" },
             h("div", { className: "cantir-two-col" }, [
               { buId: "fin_bu", title: "财务部口径确认", done: finDone },
@@ -1741,19 +2005,26 @@ window.__ModuleLoader__.load({
             ].map((it) => {
               const targetP = findBuPersona(personas, it.buId);
               const canConfirm = actorRole !== "super_admin" && actorBu === it.buId;
+              const conf = (br.confirmations || []).find((c) => c.actor_bu === it.buId);
               return h("div", { key: it.buId, className: `cantir-sign-card${it.done ? " is-signed" : ""}` },
                 h("div", { className: "cantir-inline-badges" }, h("strong", null, it.title), h("span", { className: `cantir-chip${it.done ? " is-ok" : ""}` }, it.done ? "✓ 已独立确认" : "待本部门确认")),
                 h("div", { className: "cantir-xs cantir-muted" }, `归属确认人：${targetP ? `${targetP.display_name}（${targetP.title_zh}）` : buLabel(it.buId)}`),
+                conf ? h("div", { className: "cantir-xs cantir-muted" }, `核验时间：${formatTime(conf.confirmed_at)} · 存证 ${shortSha(conf.receipt_hmac_sha256)}${conf.note ? ` · 意见：${sanitizeBusinessText(conf.note)}` : ""}`) : null,
+                canConfirm && !it.done ? h("input", { className: "cantir-input", placeholder: "可选：填写口径核对意见或退回原因…", value: confirmNotes[it.buId] || "", onChange: (e) => setConfirmNotes({ ...confirmNotes, [it.buId]: e.target.value }) }) : null,
                 h("div", { className: "cantir-btn-group" },
-                  h("button", { type: "button", className: "cantir-btn-xs is-primary", "data-cantir-kb-confirm-bu": it.buId, disabled: !canConfirm || !pushed || it.done || Boolean(snap.busyAction), onClick: () => store.confirmBusiness(it.buId, "approved") }, it.done ? "✓ 已确认" : "独立确认口径"),
+                  h("button", { type: "button", className: "cantir-btn-xs is-primary", "data-cantir-kb-confirm-bu": it.buId, disabled: !canConfirm || !pushed || it.done || Boolean(snap.busyAction), onClick: () => store.confirmBusiness(it.buId, "approved", confirmNotes[it.buId]) }, it.done ? "✓ 已确认" : "独立确认口径"),
+                  canConfirm && pushed && !it.done ? h("button", { type: "button", className: "cantir-btn-xs is-danger", disabled: Boolean(snap.busyAction), onClick: () => store.confirmBusiness(it.buId, "rejected", confirmNotes[it.buId] || "需进一步核对字段口径") }, "退回修订") : null,
                   !canConfirm && !it.done && targetP ? h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.selectPersona(targetP.persona_id) }, `切换至 ${buLabel(it.buId)}（${targetP.display_name}）`) : null),
                 !canConfirm && !it.done ? h("div", { className: "cantir-xs cantir-muted" }, actorRole === "super_admin" ? "超管禁止代签业务口径，请切换至对应部门身份独立确认。" : "当前身份属于其他部门，不可代签。") : null);
             })),
             h("div", { className: "cantir-toolbar-row", style: { marginTop: 10 } },
-              h("span", { className: "cantir-xs cantir-muted" }, `当前操作身份：${roleLabelZh(actorRole)}（终审入库需双边确认且由知识库管理员角色执行）`),
-              h("button", { type: "button", className: "cantir-btn is-primary", disabled: !bothConfirmed || Boolean(snap.busyAction), onClick: () => store.finalApproveKb() }, "✅ 终审并正式发布入库")),
+              h("span", { className: "cantir-xs cantir-muted" }, `当前操作身份：${roleLabelZh(actorRole)}（终审入库需双边确认且由知识库管理员执行）`),
+              h("div", { className: "cantir-btn-group" },
+                !isKbAdmin && kbAdminPersona ? h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.selectPersona(kbAdminPersona.persona_id) }, `切换至知识库管理员（${kbAdminPersona.display_name}）`) : null,
+                !isKbAdmin && !kbAdminPersona ? h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.openSidecar(PANEL_IDS.ORG, { orgTab: "members", orgFormPrefill: { mode: "persona", role: "kb_admin", bu: "federation_mediator" } }) }, "去「组织与权限」新增知识库管理员 →") : null,
+                h("button", { type: "button", className: "cantir-btn is-primary", disabled: !bothConfirmed || !isKbAdmin || Boolean(snap.busyAction), onClick: () => store.finalApproveKb() }, "✅ 终审并正式发布入库"))),
             h("details", { className: "cantir-details" }, h("summary", null, "合规存证详情"),
-              h("pre", { className: "cantir-json-pre is-compact" }, JSON.stringify({ version: draft && draft.version, status: draft && draft.status, schema_sha256: draft && draft.schema_sha256, fin_confirmed: finDone, ecom_confirmed: ecomDone }, null, 2))))) : null);
+              h("pre", { className: "cantir-json-pre is-compact" }, JSON.stringify({ version: draft && draft.version, status: draft && draft.status, schema_sha256: draft && draft.schema_sha256, fin_confirmed: finDone, ecom_confirmed: ecomDone, final_approval: fa }, null, 2))))) : null);
     }
 
     function KbSidecarView({ store, snap }) {
@@ -1767,8 +2038,9 @@ window.__ModuleLoader__.load({
     // 7. Sidecar 2: Cross-BU Decision (`BOUND_CONTRACT` Lock + Executive Why + Export)
     // =========================================================================
     function DecisionSidecarView({ store, snap }) {
-      const [expandedScId, setExpandedScId] = useState(null);
+      const [expandedScs, setExpandedScs] = useState({});
       const [pendingSwitchScId, setPendingSwitchScId] = useState(null);
+      const [signComment, setSignComment] = useState("");
       const ov = snap.decisionsOverview;
       const { actorBu, actorRole } = store.getEffectiveActor();
       const personas = (snap.orgOverview && snap.orgOverview.personas) || DEFAULT_PERSONAS;
@@ -1803,6 +2075,9 @@ window.__ModuleLoader__.load({
       const clearedBreach = isBound && driftRawBreached;
       const activeScId = snap.decisionScenarioId || adj.selected_scenario_id || recId || (scenarios[0] && scenarios[0].scenario_id) || "option_a_roi_protect";
       const activeSc = scenarios.find((s) => s.scenario_id === activeScId) || scenarios[0];
+      const pendingGrantCount = (ov.pending_grants || []).filter((g) => !g.status || String(g.status).toLowerCase() === "pending").length;
+      const v6 = wf.v6_t30_exemption_impact;
+      const driftObs = (drift && drift.channel_observations) || [];
 
       const onSelectScenario = (scId) => {
         if (isBound || scId === activeScId) return;
@@ -1813,18 +2088,33 @@ window.__ModuleLoader__.load({
       const renderBridge = (title, steps, maxV, tone) => h("div", { className: "cantir-wf-card" },
         h("div", { className: "cantir-wf-title" }, title),
         steps.map((st, idx) => {
-          const cum = Number(st.cumulative_wan ?? st.amount_wan ?? 0);
-          const dlt = Number(st.delta_wan ?? 0);
+          const cum = Number(st.cumulative_wan ?? st.amount_wan ?? 0); const dlt = Number(st.delta_wan ?? 0);
           const showDelta = st.step_kind ? (st.step_kind === "deduction" || st.step_kind === "addition") : (dlt !== 0 && dlt !== cum);
           const pct = `${Math.max(4, Math.min(100, Math.round((Math.abs(cum) / maxV) * 100)))}%`;
-          return h("div", { key: st.step_id || idx, className: "cantir-wf-row" },
+          return h("div", { key: st.step_id || idx, className: "cantir-wf-row", title: sanitizeBusinessText(st.note_zh || "") || undefined },
             h("div", { className: "cantir-wf-meta" }, h("span", null, st.label_zh || st.step_label || `步骤 ${idx + 1}`),
-              h("span", { className: "cantir-wf-nums" }, showDelta ? h("span", { className: `cantir-wf-delta${dlt < 0 ? " is-neg" : " is-pos"}` }, formatDeltaWan(dlt)) : null, h("strong", null, formatWan(cum)))),
+              h("span", { className: "cantir-wf-nums" },
+                showDelta ? h("span", { className: `cantir-wf-delta${dlt < 0 ? " is-neg" : " is-pos"}` }, formatDeltaWan(dlt)) : null,
+                h("strong", null, formatWan(cum)),
+                st.share_of_start_pct != null ? h("span", { className: "cantir-xs cantir-muted" }, `(${Number(st.share_of_start_pct).toFixed(1)}%)`) : null)),
             h("div", { className: "cantir-wf-track" }, h("div", { className: `cantir-wf-fill is-${tone}`, style: { width: pct } })));
         }));
 
+      const CONSTRAINT_FLAGS = [
+        ["budget_target_met", "压降达标"], ["protect_channels_satisfied", "保护CH4"], ["protect_vip_tiers_satisfied", "保护VIP"],
+        ["single_channel_cap_satisfied", "单渠上限"], ["kol_accrual_accounted", "补计冲回"], ["v6_t30_exemption_accounted", "V6预留"],
+      ];
+
       return h("div", { className: "cantir-stack" },
         h(ErrorBanner, { kind: "error", message: snap.decisionsError, actionLabel: "刷新", onAction: () => store.refreshDecisions(true) }),
+        wf.ecom_gmv_wan != null ? h("div", { className: "cantir-kpi-row" }, [
+          ["支付 GMV", formatWan(wf.ecom_gmv_wan), "电商交易额"],
+          ["有效成交", formatWan(wf.ecom_valid_order_wan), "扣券与售前取消"],
+          ["财务净确收", formatWan(wf.fin_net_recognized_rev_wan), "ASC 606 确收"],
+          ["权责总营销", formatWan(wf.fin_accrued_mktg_wan), `直投 ${formatWan(wf.ecom_direct_ad_spend_wan)} + 补计 ${formatWan(wf.fin_kol_accrual_wan)}`],
+          ["净 ROI / GMV ROI", `${Number(wf.fin_net_roi || 0).toFixed(2)}x / ${Number(wf.ecom_gmv_roi || 0).toFixed(2)}x`, wf.roi_illusion_gap != null ? `口径落差 ${Number(wf.roi_illusion_gap).toFixed(2)}x` : ""],
+          ["贡献毛利 CM2", formatWan(wf.cm2_margin_wan), wf.pre_mktg_gross_margin_wan != null ? `营销前毛利 ${formatWan(wf.pre_mktg_gross_margin_wan)}` : ""],
+        ].map(([k, v, sub], i) => h("div", { key: i, className: "cantir-kpi-box", title: sub }, h("span", { className: "cantir-xs cantir-muted" }, k), h("strong", null, v), sub ? h("span", { className: "cantir-xs cantir-muted" }, sub) : null))) : null,
 
         h(SectionCard, {
           title: "跨部门口径归因瀑布桥（DA）", aiFocus: snap.decisionFocusSection === "waterfall",
@@ -1832,14 +2122,21 @@ window.__ModuleLoader__.load({
           actions: h("button", { type: "button", className: "cantir-btn-xs is-ai", onClick: () => store.askAiFromSidecar("请详细解读 2026-10 收入口径桥与权责营销桥的差异成因，以及各渠道真实净 ROI 排名倒挂原因。") }, "💬 问 AI 归因"),
         },
           h("div", { className: "cantir-wf-grid" }, renderBridge("收入口径桥（GMV → 净确收）", revSteps, maxRev, "rev"), renderBridge("营销口径桥（直投 → 权责总营销）", mktSteps, maxMkt, "mkt")),
-          wf.v6_t30_exemption_impact ? h("div", { className: "cantir-hint-bar" }, sanitizeBusinessText(typeof wf.v6_t30_exemption_impact === "string" ? wf.v6_t30_exemption_impact : (wf.v6_t30_exemption_impact.accounting_treatment_zh || wf.v6_t30_exemption_impact.summary_zh || `V6 T+30 退货豁免预留影响：${formatWan(wf.v6_t30_exemption_impact.estimated_v6_t30_exemption_reserve_wan ?? wf.v6_t30_exemption_impact.reserve_wan)}`))) : null,
+          v6 ? (typeof v6 === "string" ? h("div", { className: "cantir-hint-bar" }, sanitizeBusinessText(v6))
+            : h("div", { className: "cantir-v6-strip" },
+                h("div", { className: "cantir-inline-badges" },
+                  h("span", { className: "cantir-chip is-warn" }, `V6 T+30 豁免预留 ${formatWan(v6.estimated_v6_t30_exemption_reserve_wan ?? v6.reserve_wan)}`),
+                  v6.v6_gmv_wan != null ? h("span", { className: "cantir-chip" }, `V6 GMV ${formatWan(v6.v6_gmv_wan)}`) : null,
+                  v6.v6_sample_count != null ? h("span", { className: "cantir-chip" }, `样本 ${v6.v6_sample_count.toLocaleString()} (k≥10)`) : null,
+                  v6.historical_late_clawback_rate_pct != null ? h("span", { className: "cantir-chip" }, `晚退率 ${Number(v6.historical_late_clawback_rate_pct).toFixed(2)}%`) : null),
+                h("div", { className: "cantir-xs cantir-muted" }, sanitizeBusinessText(v6.accounting_treatment_zh || v6.summary_zh || "")))) : null,
           h(DataTable, {
             rows: channels, emptyText: "暂无渠道明细",
             columns: [
-              { key: "channel_id", header: "渠道", render: (c) => channelLabel(c.channel_id, c.channel_name_zh) },
+              { key: "channel_id", header: "渠道", render: (c) => h("span", { title: c.sample_count ? `样本量 ${c.sample_count.toLocaleString()}（k≥10）` : "" }, channelLabel(c.channel_id, c.channel_name_zh), c.sample_count ? h("span", { className: "cantir-xs cantir-muted" }, ` · k≥10`) : null) },
               { key: "gmv", header: "GMV", render: (c) => formatWan(c.gmv_wan ?? c.gmv_paid_wan ?? c.ecom_gmv_wan) },
               { key: "net_rev", header: "财务净确收", render: (c) => formatWan(c.net_recognized_rev_wan ?? c.fin_net_revenue_wan) },
-              { key: "mktg", header: "权责营销", render: (c) => formatWan(c.accrued_mktg_wan ?? c.fin_total_accrued_mktg_wan) },
+              { key: "mktg", header: "权责营销", render: (c) => h("span", { title: c.direct_ad_spend_wan != null ? `直投 ${formatWan(c.direct_ad_spend_wan)} + 达人补计 ${formatWan(c.kol_accrual_wan)}` : "" }, formatWan(c.accrued_mktg_wan ?? c.fin_total_accrued_mktg_wan), c.kol_accrual_wan > 0 ? h("span", { className: "cantir-xs cantir-muted" }, ` (+补计${formatWan(c.kol_accrual_wan)})`) : null) },
               { key: "ret", header: "退货率", render: (c) => (c.return_rate_pct != null ? `${Number(c.return_rate_pct).toFixed(1)}%` : "—") },
               { key: "cm2", header: "CM2", render: (c) => formatWan(c.cm2_margin_wan ?? c.cm2_wan) },
               { key: "gmv_roi", header: "GMV ROI", render: (c) => (c.gmv_roi != null ? `${Number(c.gmv_roi).toFixed(2)}x` : "—") },
@@ -1850,10 +2147,15 @@ window.__ModuleLoader__.load({
 
         h(SectionCard, {
           title: "预算削减约束仿真器（DS）", aiFocus: snap.decisionFocusSection === "scenarios",
-          badge: isBound ? h("span", { className: "cantir-chip is-lock", "data-cantir-bound-lock": "true" }, "已绑定生效契约 · 需漂移熔断重开") : null,
+          badge: isBound ? h("span", { className: "cantir-chip is-lock", "data-cantir-bound-lock": "true" }, "已绑定生效契约 · 需漂移熔断重开") : (scObj.target_cut_wan != null ? h("span", { className: "cantir-chip" }, `目标压降 ${formatWan(scObj.target_cut_wan)}`) : null),
         },
+          scObj.recommendation_rationale_zh ? h("div", { className: "cantir-v6-strip" }, h("strong", { className: "cantir-xs" }, "💡 推荐策略依据："), h("span", { className: "cantir-xs" }, sanitizeBusinessText(scObj.recommendation_rationale_zh))) : null,
           h("div", { className: "cantir-sim-controls" },
             h("div", { className: "cantir-filter-pills" }, [0.10, 0.15, 0.20, 0.25].map((pct) => h("button", { key: pct, type: "button", disabled: isBound, className: `cantir-chip-btn${Math.abs(snap.decisionTargetCutPct - pct) < 0.005 ? " is-active" : ""}`, onClick: () => store.setState({ decisionTargetCutPct: pct }) }, `削减 ${Math.round(pct * 100)}%`))),
+            h("label", { className: "cantir-check" }, h("span", { className: "cantir-xs cantir-muted" }, `微调 ${Math.round(snap.decisionTargetCutPct * 100)}%`),
+              h("input", { type: "range", min: 10, max: 30, step: 1, disabled: isBound, value: Math.round(snap.decisionTargetCutPct * 100), "aria-label": "预算削减比例滑块", onChange: (e) => store.setState({ decisionTargetCutPct: Number(e.target.value) / 100 }) })),
+            h("label", { className: "cantir-check" }, h("span", { className: "cantir-xs cantir-muted" }, "单渠道削减上限"),
+              h("select", { className: "cantir-select", disabled: isBound, value: String(snap.decisionMaxChannelCutPct || 0.45), onChange: (e) => store.setState({ decisionMaxChannelCutPct: Number(e.target.value) }) }, [0.35, 0.45, 0.55].map((v) => h("option", { key: v, value: String(v) }, `${Math.round(v * 100)}%`)))),
             h("label", { className: "cantir-check" }, h("input", { type: "checkbox", disabled: isBound, checked: snap.decisionProtectCh4, onChange: (e) => store.setState({ decisionProtectCh4: e.target.checked }) }), "保护 CH4 私域"),
             h("label", { className: "cantir-check" }, h("input", { type: "checkbox", disabled: isBound, checked: snap.decisionProtectVip, onChange: (e) => store.setState({ decisionProtectVip: e.target.checked }) }), "保护 V5/V6 VIP"),
             h("button", { type: "button", className: "cantir-btn-xs is-primary", "data-cantir-run-sim": "true", disabled: isBound || snap.busyAction === "simulate_scenarios", onClick: () => store.simulateBudgetScenarios() }, snap.busyAction === "simulate_scenarios" ? "仿真中…" : "⚡ 运行仿真")),
@@ -1864,31 +2166,35 @@ window.__ModuleLoader__.load({
               h("button", { type: "button", className: "cantir-btn-xs", onClick: () => setPendingSwitchScId(null) }, "取消"))) : null,
           h("div", { className: "cantir-scenario-grid" }, scenarios.map((sc) => {
             const isSel = sc.scenario_id === activeScId; const isRec = sc.scenario_id === recId || sc.is_recommended;
-            const dFlat = sc.delta_vs_flat_cut || {}; const isExp = expandedScId === sc.scenario_id;
+            const dFlat = sc.delta_vs_flat_cut || {}; const isExp = Boolean(expandedScs[sc.scenario_id]);
             const allocs = sc.allocations || sc.channel_allocations || [];
-            const viols = (sc.constraints_checked && sc.constraints_checked.violations) || sc.violations || [];
+            const cc = sc.constraints_checked || {}; const viols = cc.violations || sc.violations || [];
             const v6Res = sc.v6_t30_exemption_reserve_wan ?? sc.v6_t30_reserve_wan;
             return h("div", { key: sc.scenario_id, className: `cantir-sc-card${isSel ? " is-selected" : ""}${isBound ? " is-locked" : ""}` },
               h("button", { type: "button", className: "cantir-sc-select-btn", "data-cantir-scenario-btn": sc.scenario_id, disabled: isBound, onClick: () => onSelectScenario(sc.scenario_id) },
                 h("div", { className: "cantir-inline-badges" }, h("strong", null, sc.label_zh || sc.title_zh || sc.scenario_id), isRec ? h("span", { className: "cantir-chip is-ok" }, "推荐") : null, isSel ? h("span", { className: "cantir-chip is-active" }, "当前选用") : null),
                 sc.strategy_summary_zh ? h("div", { className: "cantir-xs cantir-muted" }, sanitizeBusinessText(sc.strategy_summary_zh)) : null,
+                sc.before_total_spend_wan != null ? h("div", { className: "cantir-xs cantir-muted" }, `总预算 ${formatWan(sc.before_total_spend_wan)} → ${formatWan(sc.after_total_spend_wan)}（削减 ${formatWan(sc.total_spend_cut_wan)}）`) : null,
                 h("div", { className: "cantir-sc-metrics" },
                   h("span", null, `净确收 ${formatWan(sc.net_recognized_rev_wan ?? sc.projected_net_rev_wan)}`),
-                  h("span", null, `CM2 ${formatWan(sc.cm2_margin_wan ?? sc.projected_cm2_wan)}`),
+                  h("span", null, `CM2 ${formatWan(sc.cm2_margin_wan ?? sc.projected_cm2_wan)}${sc.delta_cm2_wan != null ? ` (${formatDeltaWan(sc.delta_cm2_wan)})` : ""}`),
                   (sc.projected_net_roi ?? sc.net_roi) != null ? h("span", null, `净 ROI ${Number(sc.projected_net_roi ?? sc.net_roi).toFixed(2)}x`) : null),
                 (dFlat.delta_cm2_wan != null || dFlat.delta_net_rev_wan != null) ? h("div", { className: "cantir-xs cantir-pos" },
-                  `${dFlat.delta_cm2_wan != null ? `${Number(dFlat.delta_cm2_wan) >= 0 ? "+" : ""}${Number(dFlat.delta_cm2_wan).toFixed(2)}万 vs 一刀切` : ""}${dFlat.delta_net_rev_wan != null ? ` · 净确收 ${Number(dFlat.delta_net_rev_wan) >= 0 ? "+" : ""}${Number(dFlat.delta_net_rev_wan).toFixed(2)}万` : ""}`) : null),
+                  `${dFlat.delta_cm2_wan != null ? `${Number(dFlat.delta_cm2_wan) >= 0 ? "+" : ""}${Number(dFlat.delta_cm2_wan).toFixed(2)}万 vs 一刀切` : ""}${dFlat.delta_net_rev_wan != null ? ` · 净确收 ${Number(dFlat.delta_net_rev_wan) >= 0 ? "+" : ""}${Number(dFlat.delta_net_rev_wan).toFixed(2)}万` : ""}`) : null,
+                Object.keys(cc).length > 0 ? h("div", { className: "cantir-inline-badges" }, CONSTRAINT_FLAGS.filter(([k]) => typeof cc[k] === "boolean").map(([k, l]) => h("span", { key: k, className: `cantir-chip${cc[k] ? " is-ok" : " is-danger"}` }, `${cc[k] ? "✓" : "✕"} ${l}`))) : null),
               h("div", { className: "cantir-sc-foot" },
-                h("button", { type: "button", className: "cantir-link-btn cantir-xs", "data-cantir-scenario-expand": sc.scenario_id, onClick: () => setExpandedScId(isExp ? null : sc.scenario_id) }, isExp ? "▴ 收起渠道投放与约束校验" : "▾ 展开渠道投放明细与约束校验")),
+                h("button", { type: "button", className: "cantir-link-btn cantir-xs", "data-cantir-scenario-expand": sc.scenario_id, onClick: () => setExpandedScs({ ...expandedScs, [sc.scenario_id]: !isExp }) }, isExp ? "▴ 收起渠道投放与约束校验" : "▾ 展开渠道投放明细与约束校验")),
               isExp ? h("div", { className: "cantir-sc-detail", "data-cantir-scenario-detail": sc.scenario_id },
                 allocs.length > 0 ? h(DataTable, {
                   rows: allocs, emptyText: "无投放明细",
                   columns: [
-                    { key: "ch", header: "渠道", render: (a) => channelLabel(a.channel_id) },
-                    { key: "base", header: "基准预算", render: (a) => formatWan(a.before_spend_wan ?? a.baseline_budget_wan ?? a.baseline_spend_wan) },
-                    { key: "next", header: "方案预算", render: (a) => formatWan(a.after_spend_wan ?? a.proposed_budget_wan ?? a.new_spend_wan) },
-                    { key: "cut", header: "削减%", render: (a) => (a.cut_pct != null ? `${Math.round(Number(a.cut_pct) > 1 ? Number(a.cut_pct) : Number(a.cut_pct) * 100)}%` : "—") },
-                    { key: "cm2", header: "预计 CM2", render: (a) => formatWan(a.projected_cm2_wan ?? a.cm2_margin_wan) },
+                    { key: "ch", header: "渠道", render: (a) => h("span", null, channelLabel(a.channel_id), a.protected ? h("span", { className: "cantir-chip is-ok", style: { marginLeft: 4 } }, "🛡️保护") : null) },
+                    { key: "base", header: "基准→方案", render: (a) => `${formatWan(a.before_spend_wan ?? a.baseline_budget_wan ?? a.baseline_spend_wan)} → ${formatWan(a.after_spend_wan ?? a.proposed_budget_wan ?? a.new_spend_wan)}` },
+                    { key: "cut", header: "削减(直投/补计)", render: (a) => `${a.cut_pct != null ? `${Math.round(Number(a.cut_pct) > 1 ? Number(a.cut_pct) : Number(a.cut_pct) * 100)}%` : "—"}${a.direct_ad_cut_wan != null ? ` (${formatWan(a.direct_ad_cut_wan)}/${formatWan(a.kol_accrual_cut_wan || 0)})` : ""}` },
+                    { key: "rev", header: "预计净确收", render: (a) => formatWan(a.projected_net_rev_wan) },
+                    { key: "cm2", header: "预计 CM2 (Δ)", render: (a) => `${formatWan(a.projected_cm2_wan ?? a.cm2_margin_wan)}${a.delta_cm2_wan != null ? ` (${formatDeltaWan(a.delta_cm2_wan)})` : ""}` },
+                    { key: "roi", header: "预计净ROI", render: (a) => (a.projected_net_roi != null ? `${Number(a.projected_net_roi).toFixed(2)}x` : "—") },
+                    { key: "beta", header: "弹性β", render: (a) => (a.elasticity_beta != null ? Number(a.elasticity_beta).toFixed(2) : "—") },
                   ],
                 }) : null,
                 h("div", { className: "cantir-xs cantir-muted" }, `${v6Res != null ? `V6 T+30 退货豁免预留：${formatWan(v6Res)} · ` : ""}${sc.kol_accrual_unwound_wan != null ? `KOL 权责冲回：${formatWan(sc.kol_accrual_unwound_wan)} · ` : ""}${viols.length > 0 ? `⚠️ 约束告警：${viols.join("；")}` : "✓ 全部业务约束校验通过"}`)) : null);
@@ -1896,23 +2202,28 @@ window.__ModuleLoader__.load({
 
         h(SectionCard, {
           title: "双部门会签与执行契约", aiFocus: snap.decisionFocusSection === "signoff",
-          badge: isBound ? h("span", { className: "cantir-chip is-ok" }, `✅ 已生效执行契约${adj.contract_id ? ` · ${adj.contract_id}` : ""}`)
-            : isReopened ? h("span", { className: "cantir-chip is-danger" }, "🔴 熔断重开会签")
-              : isHalfSigned ? h("span", { className: "cantir-chip is-warn" }, "单边已签 · 待另一部门会签")
-                : h("span", { className: "cantir-chip" }, "待双部门独立会签"),
+          badge: h("span", { className: "cantir-inline-badges" },
+            isBound ? h("span", { className: "cantir-chip is-ok" }, `✅ 已生效执行契约${adj.contract_id ? ` · ${adj.contract_id}` : ""}`)
+              : isReopened ? h("span", { className: "cantir-chip is-danger" }, "🔴 熔断重开会签")
+                : isHalfSigned ? h("span", { className: "cantir-chip is-warn" }, "单边已签 · 待另一部门会签")
+                  : h("span", { className: "cantir-chip" }, "待双部门独立会签"),
+            pendingGrantCount > 0 ? h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.openSidecar(PANEL_IDS.ORG, { orgTab: "matrix" }) }, `⚠ ${pendingGrantCount} 项提权待审 →`) : null),
         },
+          !isBound ? h("input", { className: "cantir-input", placeholder: "可选：填写本部门会签附注（如：已核验 10 月权责营销与 V6 预留口径）", value: signComment, onChange: (e) => setSignComment(e.target.value) }) : null,
           h("div", { className: "cantir-two-col" }, [
-            { side: "fin_bu", icon: "💼", label: "财务部", name: finName, persona: finPersona, signed: Boolean(adj.fin_signed), signedBy: adj.fin_signed_by, signedAt: adj.fin_signed_at },
-            { side: "ecom_bu", icon: "🛒", label: "电商部", name: ecomName, persona: ecomPersona, signed: Boolean(adj.ecom_signed), signedBy: adj.ecom_signed_by, signedAt: adj.ecom_signed_at },
+            { side: "fin_bu", icon: "💼", label: "财务部", name: finName, persona: finPersona, signed: Boolean(adj.fin_signed), signedBy: adj.fin_signed_by, signedAt: adj.fin_signed_at, comment: adj.fin_comment_zh, receipt: adj.fin_receipt_id },
+            { side: "ecom_bu", icon: "🛒", label: "电商部", name: ecomName, persona: ecomPersona, signed: Boolean(adj.ecom_signed), signedBy: adj.ecom_signed_by, signedAt: adj.ecom_signed_at, comment: adj.ecom_comment_zh, receipt: adj.ecom_receipt_id },
           ].map((s) => {
             const canDirectSign = actorRole !== "super_admin" && actorBu === s.side;
             return h("div", { key: s.side, className: `cantir-sign-card${s.signed ? " is-signed" : ""}` },
               h("div", { className: "cantir-inline-badges" }, h("strong", null, `${s.icon} ${s.label}独立会签`), h("span", { className: `cantir-chip${s.signed ? " is-ok" : ""}` }, s.signed ? "✓ 已会签" : "待会签")),
-              h("div", { className: "cantir-xs cantir-muted" }, s.signed ? `签字人：${s.signedBy || s.name}${s.signedAt ? ` · ${formatTime(s.signedAt)}` : ""}` : `当前拟签方案：${(activeSc && (activeSc.label_zh || activeSc.scenario_id)) || activeScId}`),
+              h("div", { className: "cantir-xs cantir-muted" }, s.signed ? `签字人：${s.signedBy || s.name}${s.signedAt ? ` · ${formatTime(s.signedAt)}` : ""}${s.receipt ? ` · 回执 ${s.receipt}` : ""}` : `当前拟签方案：${(activeSc && (activeSc.label_zh || activeSc.scenario_id)) || activeScId}`),
+              s.signed && s.comment ? h("div", { className: "cantir-xs cantir-muted" }, `附注：${sanitizeBusinessText(s.comment)}`) : null,
               s.signed ? null : canDirectSign
-                ? h("button", { type: "button", className: "cantir-btn-xs is-primary", "data-cantir-sign-side": s.side, disabled: Boolean(snap.busyAction), onClick: () => store.signDecisionContract(adjId, activeScId, s.side) }, `✓ 以${s.label}身份独立会签`)
+                ? h("button", { type: "button", className: "cantir-btn-xs is-primary", "data-cantir-sign-side": s.side, disabled: Boolean(snap.busyAction), onClick: () => store.signDecisionContract(adjId, activeScId, s.side, signComment) }, `✓ 以${s.label}身份独立会签`)
                 : h("button", { type: "button", className: "cantir-btn-xs", "data-cantir-switch-sign-side": s.side, onClick: () => s.persona && store.selectPersona(s.persona.persona_id) }, `切换至 ${s.icon} ${s.label}（${s.name}）会签`));
           })),
+          (adj.evidence_view_hash || adj.contract_bound_at) ? h("div", { className: "cantir-xs cantir-muted" }, `${adj.contract_bound_at ? `契约生效时间：${formatTime(adj.contract_bound_at)} · ` : ""}${adj.evidence_view_hash ? `绑定证据指纹：${shortSha(adj.evidence_view_hash)}` : ""}`) : null,
           h("div", { className: "cantir-export-bar", "data-cantir-decision-export": "true" },
             h("button", { type: "button", className: "cantir-btn-xs is-primary", "data-cantir-export-mode": "brief", disabled: !(isBound || isReopened) || Boolean(snap.busyAction), onClick: () => store.exportDecision(adjId, "brief") }, "📄 导出高管决策简报 (.md)"),
             h("button", { type: "button", className: "cantir-btn-xs", "data-cantir-export-mode": "context_pack", disabled: !(isBound || isReopened) || Boolean(snap.busyAction), onClick: () => store.exportDecision(adjId, "context_pack") }, "📦 导出 AI 执行契约包 (.json)"),
@@ -1923,95 +2234,163 @@ window.__ModuleLoader__.load({
           badge: clearedBreach ? h("span", { className: "cantir-chip is-ok" }, "✅ 熔断已重签解除") : hasActiveBreach ? h("span", { className: "cantir-chip is-danger" }, "🔴 高危漂移熔断") : h("span", { className: "cantir-chip" }, "阈值监控 ≤ 35%"),
           actions: h("button", { type: "button", className: "cantir-btn-xs is-danger", disabled: snap.busyAction === "drift_check", onClick: () => store.runDriftCheck({ observed_month: "2026-11", threshold_pct: 35.0 }) }, "模拟双十一 49.5% 退货率冲击"),
         },
+          drift && drift.baseline_value != null ? h("div", { className: "cantir-kpi-row" }, [
+            [`基线退货率 (${drift.baseline_month || "2026-10"})`, `${Number(drift.baseline_value).toFixed(1)}%`],
+            [`观测退货率 (${drift.observed_month || "2026-11"})`, `${Number(drift.observed_value ?? 0).toFixed(1)}%`],
+            ["偏移幅度", `${Number(drift.delta_pct_pts || 0) >= 0 ? "+" : ""}${Number(drift.delta_pct_pts || 0).toFixed(1)} pp`],
+            ["冻结预算额度", formatWan(drift.freeze_budget_wan || 0)],
+          ].map(([k, v], i) => h("div", { key: i, className: "cantir-kpi-box" }, h("span", { className: "cantir-xs cantir-muted" }, k), h("strong", null, v)))) : null,
           hasActiveBreach ? h("div", { className: "cantir-deny-shield", role: "alert" },
             h("strong", null, `触发高危漂移熔断 · 冻结 ¥${(drift && drift.freeze_budget_wan) || 60}万 预算并重开会签`),
             h("div", { className: "cantir-xs" }, sanitizeBusinessText((drift && (drift.summary_zh || drift.recommended_action_zh || drift.recommended_action)) || "2026-11 退货率突破 35% 阈值，已自动冻结高风险预算并退回双部门重签。")),
             h("button", { type: "button", className: "cantir-btn-xs is-ai", onClick: () => store.askAiFromSidecar("双十一退货率飙升已触发高危漂移熔断并冻结 60 万预算，请分析受影响渠道并制定最新预算重签应对方案。") }, "💬 让 AI 制定熔断应对方案"))
-            : h("div", { className: "cantir-xs cantir-muted" }, clearedBreach ? "历史双十一退货漂移告警已由双部门重新会签解除，新契约正式生效。" : "实时监测大促退货率波动，一旦突破 35% 红线将自动冻结高危渠道预算并重开会签。")));
+            : h("div", { className: "cantir-xs cantir-muted" }, clearedBreach ? "历史双十一退货漂移告警已由双部门重新会签解除，新契约正式生效。" : "实时监测大促退货率波动，一旦突破 35% 红线将自动冻结高危渠道预算并重开会签。"),
+          driftObs.length > 0 ? h(DataTable, {
+            rows: driftObs, emptyText: "暂无渠道漂移观测",
+            columns: [
+              { key: "ch", header: "渠道", render: (o) => channelLabel(o.channel_id, o.channel_label_zh) },
+              { key: "base", header: "基线值", render: (o) => `${Number(o.baseline_value).toFixed(1)}%` },
+              { key: "obs", header: "11月观测", render: (o) => `${Number(o.observed_value).toFixed(1)}%` },
+              { key: "dlt", header: "变化(pp)", render: (o) => `${Number(o.delta_pct_pts) >= 0 ? "+" : ""}${Number(o.delta_pct_pts).toFixed(1)} pp` },
+              { key: "n", header: "样本量", render: (o) => `${(o.sample_count || 0).toLocaleString()} (k≥10)` },
+              { key: "st", header: "守卫状态", render: (o) => h("span", { className: `cantir-chip${o.breached ? " is-danger" : " is-ok"}` }, o.breached ? "🔴 突破红线" : "✓ 正常") },
+            ],
+          }) : null));
     }
 
     // =========================================================================
     // 8. Sidecar 3: Org, Pending Elevation Queue & Audit (`OrgSidecarView`)
     // =========================================================================
     function OrgSidecarView({ store, snap }) {
-      const [form, setForm] = useState({ mode: "", name: "", title: "", bu: "ecom_bu", role: "org_admin", table: "ecom_sku_supplier_cost", grantee: "fin_bu", reason: "" });
+      const [form, setForm] = useState({ mode: "", name: "", title: "", bu: "ecom_bu", role: "org_admin", table: "ecom_sku_supplier_cost", grantee: "fin_bu", reason: "", ttl: 24 });
+      const [grantTtls, setGrantTtls] = useState({});
+      const [rejectReasons, setRejectReasons] = useState({});
+      const [auditSearch, setAuditSearch] = useState("");
       const ov = snap.orgOverview || { departments: DEFAULT_DEPARTMENTS, personas: DEFAULT_PERSONAS, grants: [], pending_grants: [], permission_matrix: [] };
       const { actorBu, actorRole } = store.getEffectiveActor();
+      const canManageOrg = ["super_admin", "org_admin", "kb_admin"].includes(actorRole);
       const matrix = ov.permission_matrix || [];
       const pendingGrants = (ov.pending_grants || []).filter((g) => !g.status || String(g.status).toLowerCase() === "pending");
       const activeGrants = (ov.grants || []).filter((g) => String(g.status || "").toLowerCase() === "active");
-      const filteredAudit = snap.auditFilter === "denied" ? snap.auditReceipts.filter((r) => r.decision === "deny" || r.decision === "suppress_k_anonymity") : snap.auditReceipts;
+      const gatedTables = matrix.filter((r) => r.access_tier === "ELEVATION_GATED").map((r) => r.table_name);
+      const privTestTbl = (matrix.find((r) => r.access_tier === "PRIVATE_NEVER_CROSS") || {}).table_name || "ods_ch_order_events_raw";
+      const qAudit = auditSearch.trim().toLowerCase();
+      const filteredAudit = snap.auditReceipts.filter((r) => {
+        if (snap.auditFilter === "denied" && r.decision !== "deny" && r.decision !== "suppress_k_anonymity") return false;
+        if (snap.auditFilter === "redact" && r.decision !== "redact") return false;
+        if (snap.auditFilter === "allow" && r.decision !== "allow") return false;
+        if (qAudit && !`${r.receipt_id || ""} ${r.resource_label_zh || resourceLabelZh(r.target_resource)} ${r.detail_zh || localizeAuditDetail(r.detail, r.reason_code)}`.toLowerCase().includes(qAudit)) return false;
+        return true;
+      });
+      const shownAudit = filteredAudit.slice(0, 60);
+
+      useEffect(() => {
+        if (snap.orgFormPrefill && canManageOrg) {
+          setForm((f) => ({ ...f, mode: snap.orgFormPrefill.mode || "persona", role: snap.orgFormPrefill.role || "kb_admin", bu: snap.orgFormPrefill.bu || "federation_mediator" }));
+          store.setState({ orgFormPrefill: null });
+        }
+      }, [snap.orgFormPrefill, canManageOrg]);
+
+      const renderPermCell = (row, buKey) => {
+        const cell = row.access_by_bu && row.access_by_bu[buKey];
+        if (!cell) return h("span", { className: "cantir-xs cantir-muted" }, "—");
+        const m = PERM_EFFECT_META[cell.effect] || { cls: "perm-denied", icon: "•" };
+        return h("div", { className: "cantir-perm-cell" },
+          h("span", { className: `cantir-perm-pill ${m.cls}` }, `${m.icon} ${cell.label_zh}`),
+          cell.grant_id ? h("button", { type: "button", className: "cantir-link-btn cantir-xs", onClick: () => store.revokeElevationGrant(cell.grant_id) }, "撤销")
+            : cell.can_grant ? h("button", { type: "button", className: "cantir-link-btn cantir-xs", onClick: () => store.issueElevationGrant(row.table_name, buKey, `权限矩阵快速签发：${tableLabel(row.table_name)}`, 24) }, "签发") : null);
+      };
 
       return h("div", { className: "cantir-stack" },
         h(ErrorBanner, { kind: "error", message: snap.orgError, actionLabel: "重试", onAction: () => store.refreshOrgOverview(true) }),
         h("div", { className: "cantir-subtabs" }, [
-          ["members", "部门与成员"],
-          ["matrix", `4 级权限矩阵 (${matrix.length})`],
-          ["audit", `安全审计与越权演练 (${snap.auditTotalCount || snap.auditReceipts.length})`],
-        ].map(([k, l]) => h("button", { key: k, type: "button", className: `cantir-tab-pill${snap.orgTab === k ? " is-active" : ""}`, onClick: () => store.setOrgTab(k) }, l))),
+          ["members", "部门与成员", 0],
+          ["matrix", `4 级权限矩阵 (${matrix.length})`, pendingGrants.length],
+          ["audit", `安全审计与越权演练 (${snap.auditTotalCount || snap.auditReceipts.length})`, 0],
+        ].map(([k, l, badge]) => h("button", { key: k, type: "button", className: `cantir-tab-pill${snap.orgTab === k ? " is-active" : ""}`, onClick: () => store.setOrgTab(k) },
+          l, badge > 0 ? h("span", { className: "cantir-pill-badge is-warn" }, `待审 ${badge}`) : null))),
         snap.orgLoading && !ov.departments.length ? h("div", { className: "cantir-empty", role: "status" }, "正在加载组织与权限数据…") : null,
 
         snap.orgTab === "members" ? h("div", { className: "cantir-stack" },
           h(SectionCard, {
             title: `组织部门 (${ov.departments.length})`,
-            actions: snap.superAdminMode ? h("button", { type: "button", className: "cantir-btn-xs is-primary", onClick: () => setForm({ ...form, mode: form.mode === "dept" ? "" : "dept" }) }, "+ 新建业务部门") : null,
+            actions: canManageOrg ? h("button", { type: "button", className: "cantir-btn-xs is-primary", onClick: () => setForm({ ...form, mode: form.mode === "dept" ? "" : "dept" }) }, "+ 新建业务部门") : null,
           },
-            form.mode === "dept" && snap.superAdminMode ? h("form", { className: "cantir-inline-form", onSubmit: async (e) => { e.preventDefault(); if (!form.name.trim()) return; const r = await store.createDepartment({ name_zh: form.name.trim(), owner_name: form.title.trim() || "负责人", dsh_bu_scope: form.bu, description_zh: form.reason.trim() || "新建业务部门" }); if (r && r.ok) setForm({ ...form, mode: "", name: "", title: "", reason: "" }); } },
-              h("input", { className: "cantir-input", placeholder: "部门名称", value: form.name, onChange: (e) => setForm({ ...form, name: e.target.value }) }),
-              h("select", { className: "cantir-select", value: form.bu, onChange: (e) => setForm({ ...form, bu: e.target.value }) }, h("option", { value: "ecom_bu" }, "电商部范围"), h("option", { value: "fin_bu" }, "财务部范围"), h("option", { value: "federation_mediator" }, "跨部门协同")),
-              h("button", { type: "submit", className: "cantir-btn-xs is-primary" }, "创建")) : null,
+            form.mode === "dept" && canManageOrg ? h("form", { className: "cantir-inline-form", onSubmit: async (e) => { e.preventDefault(); if (!form.name.trim()) return; const r = await store.createDepartment({ name_zh: form.name.trim(), owner_name: form.title.trim() || "负责人", dsh_bu_scope: form.bu, description_zh: form.reason.trim() || "新建业务部门" }); if (r && r.ok) setForm({ ...form, mode: "", name: "", title: "", reason: "" }); } },
+              h("input", { className: "cantir-input", placeholder: "部门名称（如：供应链中心）", "aria-label": "部门名称", value: form.name, onChange: (e) => setForm({ ...form, name: e.target.value }) }),
+              h("input", { className: "cantir-input", placeholder: "负责人姓名", "aria-label": "负责人姓名", value: form.title, onChange: (e) => setForm({ ...form, title: e.target.value }) }),
+              h("select", { className: "cantir-select", "aria-label": "隔离作用域", value: form.bu, onChange: (e) => setForm({ ...form, bu: e.target.value }) }, h("option", { value: "ecom_bu" }, "电商部范围"), h("option", { value: "fin_bu" }, "财务部范围"), h("option", { value: "federation_mediator" }, "跨部门协同")),
+              h("input", { className: "cantir-input", placeholder: "部门职责说明", "aria-label": "部门职责说明", value: form.reason, onChange: (e) => setForm({ ...form, reason: e.target.value }) }),
+              h("button", { type: "submit", className: "cantir-btn-xs is-primary" }, "创建"),
+              h("button", { type: "button", className: "cantir-btn-xs", onClick: () => setForm({ ...form, mode: "" }) }, "取消")) : null,
             h("div", { className: "cantir-card-grid" }, ov.departments.map((d) => {
               const isCur = d.dept_id === snap.activeDeptId;
-              return h("div", { key: d.dept_id, className: `cantir-mini-card${isCur ? " is-active" : ""}` },
-                h("div", { className: "cantir-inline-badges" }, h("strong", null, `${deptIcon(d)} ${deptDisplayName(d)}`), isCur ? h("span", { className: "cantir-chip is-ok" }, "当前空间") : null),
-                h("div", { className: "cantir-xs cantir-muted" }, `负责人：${d.owner_name || "—"} · 数据表 ${d.table_count || 0}`),
+              const bu = BU_BY_ID[d.dsh_bu_scope] || BU_PROFILES[0];
+              const canEnter = !isCur && isPersonaPermittedInBu(store.getActivePersona(), d.dsh_bu_scope);
+              return h("div", { key: d.dept_id, className: `cantir-mini-card${isCur ? " is-active" : ""}`, style: { borderLeftWidth: 3, borderLeftColor: d.accent_color || bu.accent } },
+                h("div", { className: "cantir-toolbar-row" },
+                  h("div", { className: "cantir-inline-badges" }, h("strong", null, `${deptIcon(d)} ${deptDisplayName(d)}`), isCur ? h("span", { className: "cantir-chip is-ok" }, "当前空间") : null),
+                  canEnter ? h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.switchDepartmentWorkspace(bu.slug, d.dept_id) }, "进入空间") : null),
+                h("div", { className: "cantir-xs cantir-muted" }, `负责人：${d.owner_name || "—"} · 数据表 ${d.table_count || 0} · 知识资产 ${d.kb_count || 0}`),
                 d.description_zh ? h("div", { className: "cantir-xs cantir-muted" }, sanitizeBusinessText(d.description_zh)) : null);
             }))),
           h(SectionCard, {
             title: `本地多部门模拟成员 (${ov.personas.length})`,
-            actions: snap.superAdminMode ? h("button", { type: "button", className: "cantir-btn-xs is-primary", onClick: () => setForm({ ...form, mode: form.mode === "persona" ? "" : "persona" }) }, "+ 新增成员") : null,
+            actions: canManageOrg ? h("button", { type: "button", className: "cantir-btn-xs is-primary", onClick: () => setForm({ ...form, mode: form.mode === "persona" ? "" : "persona" }) }, "+ 新增成员") : null,
           },
-            form.mode === "persona" && snap.superAdminMode ? h("form", { className: "cantir-inline-form", onSubmit: async (e) => { e.preventDefault(); if (!form.name.trim()) return; const r = await store.createPersona({ display_name: form.name.trim(), title_zh: form.title.trim() || roleLabelZh(form.role), dept_id: form.bu, actor_role: form.role }); if (r && r.ok) setForm({ ...form, mode: "", name: "", title: "" }); } },
-              h("input", { className: "cantir-input", placeholder: "姓名", value: form.name, onChange: (e) => setForm({ ...form, name: e.target.value }) }),
-              h("input", { className: "cantir-input", placeholder: "职位（如：电商权限管理员）", value: form.title, onChange: (e) => setForm({ ...form, title: e.target.value }) }),
-              h("select", { className: "cantir-select", value: form.bu, onChange: (e) => setForm({ ...form, bu: e.target.value }) }, h("option", { value: "ecom_bu" }, "电商部"), h("option", { value: "fin_bu" }, "财务部"), h("option", { value: "federation_mediator" }, "跨部门协同")),
-              h("select", { className: "cantir-select", value: form.role, onChange: (e) => setForm({ ...form, role: e.target.value }) }, h("option", { value: "org_admin" }, "部门权限管理员"), h("option", { value: "kb_admin" }, "知识库管理员"), h("option", { value: "bu_analyst" }, "部门分析师"), h("option", { value: "federation_mediator" }, "数据治理官")),
-              h("button", { type: "submit", className: "cantir-btn-xs is-primary" }, "新增")) : null,
+            form.mode === "persona" && canManageOrg ? h("form", { className: "cantir-inline-form", onSubmit: async (e) => { e.preventDefault(); if (!form.name.trim()) return; const r = await store.createPersona({ display_name: form.name.trim(), title_zh: form.title.trim() || roleLabelZh(form.role), dept_id: form.bu, actor_role: form.role }); if (r && r.ok) setForm({ ...form, mode: "", name: "", title: "" }); } },
+              h("input", { className: "cantir-input", placeholder: "成员姓名", "aria-label": "成员姓名", value: form.name, onChange: (e) => setForm({ ...form, name: e.target.value }) }),
+              h("input", { className: "cantir-input", placeholder: "岗位头衔（如：电商权限管理员）", "aria-label": "岗位头衔", value: form.title, onChange: (e) => setForm({ ...form, title: e.target.value }) }),
+              h("select", { className: "cantir-select", "aria-label": "所属部门", value: form.bu, onChange: (e) => setForm({ ...form, bu: e.target.value }) }, ov.departments.map((d) => h("option", { key: d.dept_id, value: d.dept_id }, deptDisplayName(d)))),
+              h("select", { className: "cantir-select", "aria-label": "系统角色", value: form.role, onChange: (e) => setForm({ ...form, role: e.target.value }) }, h("option", { value: "org_admin" }, "部门权限管理员"), h("option", { value: "kb_admin" }, "知识库管理员"), h("option", { value: "bu_analyst" }, "部门分析师"), h("option", { value: "federation_mediator" }, "数据治理官")),
+              h("button", { type: "submit", className: "cantir-btn-xs is-primary" }, "新增"),
+              h("button", { type: "button", className: "cantir-btn-xs", onClick: () => setForm({ ...form, mode: "" }) }, "取消")) : null,
             h("div", { className: "cantir-card-grid" }, ov.personas.map((p) => {
               const isCur = p.persona_id === snap.activePersonaId;
               return h("div", { key: p.persona_id, className: `cantir-mini-card${isCur ? " is-active" : ""}` },
                 h("div", { className: "cantir-inline-badges" }, h("strong", null, `${personaEmoji(p)} ${p.display_name}`), h("span", { className: "cantir-chip" }, p.title_zh || roleLabelZh(p.actor_role)), isCur ? h("span", { className: "cantir-chip is-ok" }, "当前身份") : null),
                 h("div", { className: "cantir-xs cantir-muted" }, cleanBusinessScope(p)),
-                !isCur ? h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.selectPersona(p.persona_id) }, "以此身份体验") : null);
+                !isCur ? h("div", { className: "cantir-card-foot" }, h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.selectPersona(p.persona_id) }, "以此身份体验")) : null);
             })))) : null,
 
         snap.orgTab === "matrix" ? h("div", { className: "cantir-stack" },
           h(SectionCard, { title: `待审批提权队列 (${pendingGrants.length})`, dataAttrs: { "data-cantir-pending-grants": "true" } },
             pendingGrants.length === 0 ? h("div", { className: "cantir-xs cantir-muted" }, "当前暂无待审批的跨部门脱敏提权申请。")
-              : h("div", { className: "cantir-stack" }, pendingGrants.map((g) => {
+              : h("div", { className: "cantir-stack is-tight" }, pendingGrants.map((g) => {
                   const gid = g.request_id || g.grant_id; const tbl = g.table_name || g.target_resource;
                   const ownerBu = g.owner_bu; const granteeBu = g.requester_bu || g.grantee_bu;
                   const canApprove = actorRole === "org_admin" && actorBu === ownerBu && actorBu !== granteeBu;
                   const ownerAdmin = ov.personas.find((p) => p.actor_bu === ownerBu && p.actor_role === "org_admin");
+                  const ttl = grantTtls[gid] || g.duration_hours || 24;
+                  const rejTxt = rejectReasons[gid] || "";
                   return h("div", { key: gid, className: "cantir-grant-row" },
-                    h("div", null,
-                      h("div", { className: "cantir-inline-badges" }, h("strong", null, tableLabel(tbl)), h(TierBadge, { tier: g.access_tier || "ELEVATION_GATED" }), h("span", { className: "cantir-chip" }, `${buLabel(granteeBu)} 申请 · ${g.duration_hours || 24}h`)),
+                    h("div", { className: "cantir-stack is-tight", style: { flex: 1, minWidth: 200 } },
+                      h("div", { className: "cantir-inline-badges" }, h("strong", null, tableLabel(tbl)), h(TierBadge, { tier: g.access_tier || "ELEVATION_GATED" }), h("span", { className: "cantir-chip" }, `${buLabel(granteeBu)} 申请 · ${ttl}h`)),
                       h("div", { className: "cantir-xs cantir-muted" }, sanitizeBusinessText(g.reason_zh || g.reason || "跨部门分析临时脱敏提权申请")),
                       !canApprove ? h("div", { className: "cantir-xs cantir-muted" }, ownerAdmin ? `需归属部门「${buLabel(ownerBu)}」权限管理员（${ownerAdmin.display_name}）审批` : `仅「${buLabel(ownerBu)}」的部门权限管理员可审批（且不可自批）`) : null),
                     h("div", { className: "cantir-btn-group" },
-                      h("button", { type: "button", className: "cantir-btn-xs is-primary", "data-cantir-approve-grant": gid, disabled: !canApprove || Boolean(snap.busyAction), onClick: () => store.approveElevationGrant(gid, g.duration_hours || 24) }, "✅ 批准（24h 脱敏授权）"),
-                      h("button", { type: "button", className: "cantir-btn-xs is-danger", "data-cantir-reject-grant": gid, disabled: !canApprove || Boolean(snap.busyAction), onClick: () => store.rejectElevationGrant(gid) }, "✕ 驳回"),
-                      !canApprove && ownerAdmin ? h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.selectPersona(ownerAdmin.persona_id) }, `切换至 ${ownerAdmin.display_name} 审批`) : null));
+                      canApprove ? h("select", { className: "cantir-select", "aria-label": "授权时长", value: String(ttl), onChange: (e) => setGrantTtls({ ...grantTtls, [gid]: Number(e.target.value) }) }, [12, 24, 72].map((hr) => h("option", { key: hr, value: String(hr) }, `${hr}h`))) : null,
+                      canApprove ? h("input", { className: "cantir-input", style: { width: 120 }, placeholder: "驳回原因（可选）", value: rejTxt, onChange: (e) => setRejectReasons({ ...rejectReasons, [gid]: e.target.value }) }) : null,
+                      h("button", { type: "button", className: "cantir-btn-xs is-primary", "data-cantir-approve-grant": gid, disabled: !canApprove || Boolean(snap.busyAction), onClick: () => store.approveElevationGrant(gid, ttl) }, ttl === 24 ? "✅ 批准（24h 脱敏授权）" : `✅ 批准（${ttl}h 脱敏授权）`),
+                      h("button", { type: "button", className: "cantir-btn-xs is-danger", "data-cantir-reject-grant": gid, disabled: !canApprove || Boolean(snap.busyAction), onClick: () => store.rejectElevationGrant(gid, rejTxt || "暂不批准跨部门脱敏提权") }, "✕ 驳回"),
+                      !canApprove && ownerAdmin ? h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.selectPersona(ownerAdmin.persona_id) }, `切换至 ${ownerAdmin.display_name} 审批`) : null,
+                      !canApprove && !ownerAdmin && canManageOrg ? h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.openSidecar(PANEL_IDS.ORG, { orgTab: "members", orgFormPrefill: { mode: "persona", role: "org_admin", bu: ownerBu } }) }, `新增「${buLabel(ownerBu)}」权限管理员 →`) : null));
                 }))),
           h(SectionCard, {
             title: `生效中临时脱敏授权 (${activeGrants.length})`,
             actions: h("button", { type: "button", className: "cantir-btn-xs is-primary", onClick: () => setForm({ ...form, mode: form.mode === "grant" ? "" : "grant" }) }, "+ 签发临时脱敏授权"),
           },
-            form.mode === "grant" ? h("form", { className: "cantir-inline-form", onSubmit: async (e) => { e.preventDefault(); await store.issueElevationGrant(form.table, form.grantee, form.reason); setForm({ ...form, mode: "", reason: "" }); } },
-              h("select", { className: "cantir-select", value: form.table, onChange: (e) => setForm({ ...form, table: e.target.value }) }, h("option", { value: "ecom_sku_supplier_cost" }, "SKU 采购底价主表（审批脱敏可见）"), h("option", { value: "ods_ch_order_events_raw" }, "电商订单流水原表（验证 403 拦截）")),
-              h("select", { className: "cantir-select", value: form.grantee, onChange: (e) => setForm({ ...form, grantee: e.target.value }) }, h("option", { value: "fin_bu" }, "授权给财务部"), h("option", { value: "ecom_bu" }, "授权给电商部")),
-              h("input", { className: "cantir-input", placeholder: "审批事由", value: form.reason, onChange: (e) => setForm({ ...form, reason: e.target.value }) }),
-              h("button", { type: "submit", className: "cantir-btn-xs is-primary" }, "签发")) : null,
+            form.mode === "grant" ? h("div", { className: "cantir-stack is-tight" },
+              actorRole !== "org_admin" ? h("div", { className: "cantir-xs cantir-muted" }, "提示：仅资源归属部门的「部门权限管理员」可成功签发脱敏授权；以其他身份提交将由权限网关拦截并留存审计。") : null,
+              h("form", { className: "cantir-inline-form", onSubmit: async (e) => { e.preventDefault(); await store.issueElevationGrant(form.table, form.grantee, form.reason, form.ttl); setForm({ ...form, mode: "", reason: "" }); } },
+                h("select", { className: "cantir-select", "aria-label": "目标受控数据表", value: form.table, onChange: (e) => setForm({ ...form, table: e.target.value }) },
+                  (gatedTables.length > 0 ? gatedTables : ["ecom_sku_supplier_cost"]).map((t) => h("option", { key: t, value: t }, `${tableLabel(t)}（审批脱敏可见）`)),
+                  h("option", { value: privTestTbl }, `${tableLabel(privTestTbl)}（验证 403 拦截）`)),
+                h("select", { className: "cantir-select", "aria-label": "授权对象部门", value: form.grantee, onChange: (e) => setForm({ ...form, grantee: e.target.value }) }, h("option", { value: "fin_bu" }, "授权给财务部"), h("option", { value: "ecom_bu" }, "授权给电商部"), h("option", { value: "federation_mediator" }, "授权给跨部门协同")),
+                h("select", { className: "cantir-select", "aria-label": "有效时长", value: String(form.ttl || 24), onChange: (e) => setForm({ ...form, ttl: Number(e.target.value) }) }, [12, 24, 72].map((hr) => h("option", { key: hr, value: String(hr) }, `有效 ${hr}h`))),
+                h("input", { className: "cantir-input", placeholder: "审批事由（如：Q4 成本结构对账）", "aria-label": "审批事由", value: form.reason, onChange: (e) => setForm({ ...form, reason: e.target.value }) }),
+                h("button", { type: "submit", className: "cantir-btn-xs is-primary" }, "签发"),
+                h("button", { type: "button", className: "cantir-btn-xs", onClick: () => setForm({ ...form, mode: "" }) }, "取消"))) : null,
             activeGrants.length === 0 ? h("div", { className: "cantir-xs cantir-muted" }, "暂无生效中的跨部门临时脱敏授权")
               : activeGrants.map((g) => h("div", { key: g.grant_id, className: "cantir-list-row" },
                   h("span", null, `${tableLabel(g.target_table)} → ${buLabel(g.grantee_bu)} · 审批人：${g.granted_by || "—"}`),
@@ -2020,12 +2399,16 @@ window.__ModuleLoader__.load({
             h(DataTable, {
               rows: matrix, emptyText: "暂无权限矩阵记录",
               columns: [
-                { key: "t", header: "业务数据表", render: (r) => tableLabel(r.table_name) },
-                { key: "o", header: "归属部门", render: (r) => buLabel(r.owner_bu) },
+                { key: "t", header: "业务数据表", render: (r) => h("span", null, h("strong", null, tableLabel(r.table_name)), r.row_count ? h("span", { className: "cantir-xs cantir-muted" }, ` (${r.row_count.toLocaleString()})`) : null) },
+                { key: "o", header: "归属", render: (r) => buLabel(r.owner_bu) },
                 { key: "tier", header: "密级", render: (r) => h(TierBadge, { tier: r.access_tier }) },
+                { key: "fin", header: "💼 财务部", render: (r) => renderPermCell(r, "fin_bu") },
+                { key: "ecom", header: "🛒 电商部", render: (r) => renderPermCell(r, "ecom_bu") },
+                { key: "fed", header: "🌐 跨部门协同", render: (r) => renderPermCell(r, "federation_mediator") },
+                { key: "sup", header: "👑 超管", render: (r) => renderPermCell(r, "super_admin") },
                 { key: "act", header: "安全验证", render: (r) => r.access_tier === "PRIVATE_NEVER_CROSS"
                   ? h("button", { type: "button", className: "cantir-btn-xs", onClick: () => store.issueElevationGrant(r.table_name, r.owner_bu === "fin_bu" ? "ecom_bu" : "fin_bu", "验证绝密表不可提权") }, "🔒 绝密不可提权 · 验证 403 拦截")
-                  : h("span", { className: "cantir-xs cantir-muted" }, "按策略受控放行") },
+                  : h("button", { type: "button", className: "cantir-btn-xs", onClick: () => { store.openSidecar(PANEL_IDS.KB, { kbLifecycle: "inbox" }); store.setBuilderStage(1); store.loadPreview(r.table_name, "raw"); } }, "👁 预览") },
               ],
             }))) : null,
 
@@ -2042,21 +2425,26 @@ window.__ModuleLoader__.load({
                 h("div", { className: "cantir-xs cantir-muted" }, p.descZh),
                 h("div", { className: "cantir-inline-badges" },
                   h("button", { type: "button", className: "cantir-btn-xs", disabled: Boolean(snap.busyAction), onClick: () => store.runRedteamProbe(p.kind) }, "验证 403 拦截"),
-                  res ? h("span", { className: `cantir-chip${(res.blocked || res.http_status === 403 || res.leaked_rows === 0) ? " is-ok" : " is-danger"}` }, (res.blocked || res.http_status === 403 || res.leaked_rows === 0) ? "✓ 已拦截（0 行泄露）" : "已记录") : null));
+                  res ? h("span", { className: `cantir-chip${(res.blocked || res.http_status === 403 || res.leaked_rows === 0) ? " is-ok" : " is-danger"}` }, (res.blocked || res.http_status === 403 || res.leaked_rows === 0) ? `✓ 已拦截 · 状态 ${res.http_status || 403}（0 行泄露）` : "已记录") : null),
+                res ? h("div", { className: "cantir-xs cantir-muted" }, [res.receipt && res.receipt.receipt_id ? `回执 ${res.receipt.receipt_id}` : "", res.suppressed_bucket_count > 0 ? `抑制小样本桶 ${res.suppressed_bucket_count} 个` : "", res.summary ? sanitizeBusinessText(res.summary) : ""].filter(Boolean).join(" · ")) : null);
             }))),
           h(SectionCard, {
-            title: `实时审计存证 (${filteredAudit.length})`,
-            actions: h("div", { className: "cantir-filter-pills" }, [["all", "全部"], ["denied", "仅越权拦截"]].map(([k, l]) => h("button", { key: k, type: "button", className: `cantir-chip-btn${snap.auditFilter === k ? " is-active" : ""}`, onClick: () => store.setAuditFilter(k) }, l))),
+            title: `实时审计存证（已展示 ${shownAudit.length} / 共 ${Math.max(snap.auditTotalCount || 0, filteredAudit.length)} 条）`,
+            actions: h("div", { className: "cantir-toolbar-row" },
+              h("input", { className: "cantir-input", style: { width: 140 }, placeholder: "搜索对象/回执/说明…", value: auditSearch, onChange: (e) => setAuditSearch(e.target.value) }),
+              h("div", { className: "cantir-filter-pills" }, [["all", "全部"], ["denied", "已拦截"], ["redact", "脱敏放行"], ["allow", "合规放行"]].map(([k, l]) => h("button", { key: k, type: "button", className: `cantir-chip-btn${snap.auditFilter === k ? " is-active" : ""}`, onClick: () => store.setAuditFilter(k) }, l)))),
           },
             h(DataTable, {
-              rows: filteredAudit.slice(0, 60), emptyText: "暂无审计存证记录",
+              rows: shownAudit, emptyText: "暂无审计存证记录",
               columns: [
                 { key: "t", header: "时间", render: (r) => formatTime(r.created_at) },
                 { key: "a", header: "部门与角色", render: (r) => `${buLabel(r.actor_bu || r.bu_id)} · ${roleLabelZh(r.actor_role)}` },
                 { key: "op", header: "操作", render: (r) => r.tool_label_zh || toolLabelZh(r.tool_name) },
                 { key: "res", header: "对象", render: (r) => r.resource_label_zh || resourceLabelZh(r.target_resource) },
-                { key: "dec", header: "裁决", render: (r) => h("span", { className: `cantir-chip${r.decision === "deny" || r.decision === "suppress_k_anonymity" ? " is-danger" : " is-ok"}` }, decisionLabelZh(r.decision)) },
+                { key: "tier", header: "密级", render: (r) => (r.requested_tier ? h(TierBadge, { tier: r.requested_tier }) : "—") },
+                { key: "dec", header: "裁决", render: (r) => h("span", { className: `cantir-chip${r.decision === "deny" || r.decision === "suppress_k_anonymity" ? " is-danger" : r.decision === "redact" ? " is-warn" : " is-ok"}` }, decisionLabelZh(r.decision)) },
                 { key: "det", header: "业务说明", render: (r) => sanitizeBusinessText(r.detail_zh || localizeAuditDetail(r.detail, r.reason_code)) },
+                { key: "rid", header: "审计回执", render: (r) => h("code", { className: "cantir-mono-tag" }, r.receipt_id || "—") },
               ],
             }))) : null);
     }
@@ -2068,8 +2456,9 @@ window.__ModuleLoader__.load({
       const TITLES = { [PANEL_IDS.KB]: "📚 知识库", [PANEL_IDS.DECISION]: "🧭 跨部门决策", [PANEL_IDS.ORG]: "🏢 组织与权限" };
       return function CantirShellOverlay() {
         const snap = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-        const dragRef = useRef(null);
+        const dragRef = useRef(null); const scrollRef = useRef(null);
         const personas = (snap.orgOverview && snap.orgOverview.personas) || DEFAULT_PERSONAS;
+        useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; }, [snap.sidecarPanel]);
 
         const onResizerDown = (e) => {
           if (e.button !== 0 || snap.sidecarFullscreen) return;
@@ -2100,7 +2489,7 @@ window.__ModuleLoader__.load({
               snap.aiFocusBanner ? h("div", { className: "cantir-ai-banner", role: "status" },
                 h("span", null, `✨ AI 同屏联动：${snap.aiFocusBanner.messageZh}`),
                 h("button", { type: "button", className: "cantir-x-btn", "aria-label": "关闭联动提示", onClick: () => store.clearAiFocusBanner() }, "×")) : null,
-              h("div", { className: "cantir-sidecar-scroll" },
+              h("div", { ref: scrollRef, className: "cantir-sidecar-scroll" },
                 snap.sidecarPanel === PANEL_IDS.KB ? h(KbSidecarView, { store, snap })
                   : snap.sidecarPanel === PANEL_IDS.DECISION ? h(DecisionSidecarView, { store, snap })
                     : h(OrgSidecarView, { store, snap }))) : null,
@@ -2166,10 +2555,10 @@ window.__ModuleLoader__.load({
 
     function createTrailingCount(store, getBadge) {
       return function CantirTrailingCount({ wide = true }) {
-        const key = useStoreSelector(store, (s) => { const v = getBadge(s); return v ? `${v.text}|${v.danger ? 1 : 0}|${v.ok ? 1 : 0}` : ""; });
+        const key = useStoreSelector(store, (s) => { const v = getBadge(s); return v ? `${v.text}|${v.danger ? 1 : 0}|${v.ok ? 1 : 0}|${v.warn ? 1 : 0}` : ""; });
         if (!wide || !key) return null;
-        const [text, d, ok] = key.split("|");
-        return h("span", { className: `cantir-nav-badge${d === "1" ? " is-danger" : ok === "1" ? " is-ok" : ""}` }, text);
+        const [text, d, ok, w] = key.split("|");
+        return h("span", { className: `cantir-nav-badge${d === "1" ? " is-danger" : ok === "1" ? " is-ok" : w === "1" ? " is-warn" : ""}` }, text);
       };
     }
 
@@ -2200,7 +2589,11 @@ window.__ModuleLoader__.load({
           if (st === "REOPENED_DRIFT" || (dr && (dr.status === "DRIFT_BREACH_HIGH" || dr.breached === true))) return { text: "漂移", danger: true };
           return { text: "待签" };
         } },
-        { id: PANEL_IDS.ORG, order: 20, label: "组织与权限", icon: createSidecarNavIcon(store, PANEL_IDS.ORG, renderOrgSvg), trailing: (s) => (s.auditDeniedCount > 0 ? { text: String(s.auditDeniedCount), danger: true } : null) },
+        { id: PANEL_IDS.ORG, order: 20, label: "组织与权限", icon: createSidecarNavIcon(store, PANEL_IDS.ORG, renderOrgSvg), trailing: (s) => {
+          const pg = ((s.orgOverview && s.orgOverview.pending_grants) || []).filter((g) => !g.status || String(g.status).toLowerCase() === "pending").length;
+          if (pg > 0) return { text: `待审 ${pg}`, warn: true };
+          return s.auditDeniedCount > 0 ? { text: String(s.auditDeniedCount), danger: true } : null;
+        } },
       ];
       for (const it of navEntries) {
         ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: it.id, order: it.order, label: it.label }, it.icon));
@@ -2223,24 +2616,18 @@ window.__ModuleLoader__.load({
       return store;
     }
 
-    exports.apply = apply;
-    exports.inject = inject;
-    exports.__createCantirStore = createCantirStore;
-    exports.__computeGraphBaseLayout = computeGraphBaseLayout;
-    exports.__computeVisibleLibraryCounts = computeVisibleLibraryCounts;
-    exports.__getPermittedDepartments = getPermittedDepartments;
-    exports.__getPermittedLibraries = getPermittedLibraries;
-    exports.__isPersonaPermittedInBu = isPersonaPermittedInBu;
-    exports.__createMemoizedSessionsReader = createMemoizedSessionsReader;
-    exports.__ObsidianGraphCanvas = ObsidianGraphCanvas;
-    exports.__LineageGraphSvg = LineageGraphSvg;
-    exports.__buildSvgDataUri = buildSvgDataUri;
-    exports.__applyUiPack = applyUiPack;
-    exports.__getStarterPromptsForBu = getStarterPromptsForBu;
+    Object.assign(exports, {
+      apply, inject, __createCantirStore: createCantirStore, __computeGraphBaseLayout: computeGraphBaseLayout,
+      __computeVisibleLibraryCounts: computeVisibleLibraryCounts, __getPermittedDepartments: getPermittedDepartments,
+      __getPermittedLibraries: getPermittedLibraries, __isPersonaPermittedInBu: isPersonaPermittedInBu,
+      __createMemoizedSessionsReader: createMemoizedSessionsReader, __ObsidianGraphCanvas: ObsidianGraphCanvas,
+      __LineageGraphSvg: LineageGraphSvg, __buildSvgDataUri: buildSvgDataUri, __applyUiPack: applyUiPack,
+      __getStarterPromptsForBu: getStarterPromptsForBu, __DirtyPreviewTable: DirtyPreviewTable,
+    });
     return module.exports;
   },
   // =========================================================================
-  // 11. Tokenized Compact CSS (WCAG >= 4.5:1 Dark Mode + @container Layouts)
+  // 11. Tokenized Complete CSS (All 54 Restored + WCAG >= 4.5:1 + @container)
   // =========================================================================
   meta: () => ({
     stylesheets: {
@@ -2251,153 +2638,132 @@ a[href*="feishu.cn"], a[href*="deepseek.com/feedback"] { display: none !importan
   --cantir-bg: var(--dsw-alias-bg-base, #ffffff); --cantir-bg-subtle: var(--dsw-alias-bg-subtle, #f8fafc);
   --cantir-border: var(--dsw-alias-border-l1, #e2e8f0); --cantir-fg: var(--dsw-alias-label-primary, #0f172a);
   --cantir-muted: var(--dsw-alias-label-secondary, #475569); --cantir-cyan: #0891b2; --cantir-red: #dc2626;
-  --cantir-green: #059669; --cantir-amber: #d97706; --cantir-primary-bg: #0e7490; --cantir-primary-ink: #ffffff;
-  --cantir-sidecar-w: 52vw; --cantir-sidebar-w: 280px;
+  --cantir-green: #059669; --cantir-amber: #d97706; --cantir-indigo: #4f46e5; --cantir-primary-bg: #0e7490;
+  --cantir-primary-ink: #ffffff; --cantir-sidecar-w: 52vw; --cantir-sidebar-w: 280px;
 }
 [data-ds-dark-theme], .dark {
   --cantir-bg: var(--dsw-alias-bg-base, #0f172a); --cantir-bg-subtle: var(--dsw-alias-bg-subtle, #1e293b);
   --cantir-border: var(--dsw-alias-border-l1, #334155); --cantir-fg: var(--dsw-alias-label-primary, #f1f5f9);
-  --cantir-muted: var(--dsw-alias-label-secondary, #94a3b8); --cantir-cyan: #22d3ee;
-  --cantir-primary-bg: #22d3ee; --cantir-primary-ink: #042f2e;
+  --cantir-muted: var(--dsw-alias-label-secondary, #94a3b8); --cantir-cyan: #22d3ee; --cantir-amber: #f59e0b;
+  --cantir-green: #10b981; --cantir-red: #f87171; --cantir-indigo: #818cf8; --cantir-primary-bg: #22d3ee; --cantir-primary-ink: #042f2e;
 }
 .cantir-overlay-root button:focus-visible, .cantir-overlay-root [tabindex]:focus-visible, .cantir-conv-header button:focus-visible, .cantir-hero-layer [tabindex]:focus-visible, .cantir-ws-section button:focus-visible { outline: 2px solid var(--cantir-cyan); outline-offset: 2px; }
 body.cantir-sidecar-open [data-cantir-center-col="true"] { padding-right: var(--cantir-sidecar-w, 52vw); transition: padding-right 160ms ease; }
 body.cantir-sidecar-dragging [data-cantir-center-col="true"] { transition: none; user-select: none; }
 body.cantir-sidecar-fullscreen [data-cantir-center-col="true"] { padding-right: 0; }
-.cantir-mark { display: inline-flex; align-items: center; color: var(--cantir-fg); }
-.cantir-wordmark { display: inline-flex; flex-direction: column; line-height: 1.1; }
-.cantir-wordmark-main { font-weight: 800; font-size: 14px; color: var(--cantir-fg); }
-.cantir-wordmark-sub { font-size: 10px; color: var(--cantir-muted); }
-.cantir-hero-brand { display: inline-flex; align-items: center; gap: 10px; }
-.cantir-hero-brand-text { display: inline-flex; align-items: center; gap: 8px; }
-.cantir-hero-brand-title { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; color: var(--cantir-fg); }
+.cantir-mark, .cantir-nav-icon-wrap { display: inline-flex; align-items: center; color: var(--cantir-fg); } .cantir-wordmark { display: inline-flex; flex-direction: column; line-height: 1.1; }
+.cantir-wordmark-main { font-weight: 800; font-size: 14px; color: var(--cantir-fg); } .cantir-wordmark-sub { font-size: 10px; color: var(--cantir-muted); }
+.cantir-hero-brand, .cantir-hero-brand-text { display: inline-flex; align-items: center; gap: 9px; } .cantir-hero-brand-title { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; color: var(--cantir-fg); }
 .cantir-hero-brand-badge { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); color: var(--cantir-cyan); white-space: nowrap; }
 .BKnynG_titleGroup, .BKnynG_previewBadge, span:has(> [data-cantir-brand="hero-mark"]) + span { display: none !important; }
 .cantir-conv-header { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 44px; min-width: 0; max-width: 100%; overflow: hidden; }
 .cantir-crumb-pill { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: calc(100% - 92px); padding: 4px 10px; border-radius: 999px; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); color: var(--cantir-fg); font-size: 12px; cursor: pointer; }
-.cantir-crumb-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cantir-crumb-dot, .cantir-sync-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--cantir-cyan); }
-.cantir-autosync-dot-btn { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; white-space: nowrap; padding: 4px 8px; border-radius: 999px; border: 1px solid var(--cantir-border); background: var(--cantir-bg); color: var(--cantir-muted); font-size: 11px; cursor: pointer; }
-.cantir-autosync-dot-btn.is-on { color: var(--cantir-cyan); border-color: var(--cantir-cyan); }
-.cantir-ws-section { padding: 8px; display: flex; flex-direction: column; gap: 8px; }
-.cantir-ws-head { display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; color: var(--cantir-muted); padding: 0 4px; }
-.cantir-ws-list, .cantir-sess-list { display: flex; flex-direction: column; gap: 4px; }
-.cantir-ws-item { display: flex; flex-direction: column; gap: 4px; border-radius: 8px; padding: 2px; }
-.cantir-ws-item.is-active { background: var(--cantir-bg-subtle); }
+.cantir-crumb-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .cantir-crumb-caret { font-size: 10px; color: var(--cantir-muted); flex-shrink: 0; }
+.cantir-crumb-dot, .cantir-sync-dot, .cantir-ws-dot, .cantir-legend-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--cantir-cyan); display: inline-block; } .cantir-sync-dot.is-live { background: var(--cantir-green); box-shadow: 0 0 0 3px rgba(5,150,105,0.22); }
+.cantir-autosync-dot-btn { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; white-space: nowrap; padding: 4px 8px; border-radius: 999px; border: 1px solid var(--cantir-border); background: var(--cantir-bg); color: var(--cantir-muted); font-size: 11px; cursor: pointer; } .cantir-autosync-dot-btn.is-on { color: var(--cantir-cyan); border-color: var(--cantir-cyan); }
+.cantir-ws-section { padding: 8px; display: flex; flex-direction: column; gap: 8px; } .cantir-ws-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-weight: 700; color: var(--cantir-muted); padding: 0 4px; }
+.cantir-ws-count { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--cantir-bg-subtle); border: 1px solid var(--cantir-border); color: var(--cantir-muted); } .cantir-ws-list, .cantir-sess-list { display: flex; flex-direction: column; gap: 4px; }
+.cantir-sess-section { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--cantir-border); } .cantir-ws-item { display: flex; flex-direction: column; gap: 4px; border-radius: 8px; padding: 2px; } .cantir-ws-item.is-active { background: var(--cantir-bg-subtle); }
 .cantir-ws-btn, .cantir-sess-item, .cantir-ws-new-btn { display: flex; align-items: center; gap: 7px; width: 100%; border: 0; background: transparent; color: var(--cantir-fg); padding: 6px 8px; border-radius: 7px; font-size: 12.5px; cursor: pointer; text-align: left; }
-.cantir-ws-btn:hover, .cantir-sess-item:hover { background: var(--cantir-bg-subtle); }
-.cantir-ws-name, .cantir-sess-item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.cantir-ws-new-btn { font-size: 11.5px; color: var(--cantir-cyan); font-weight: 600; padding: 4px 10px; }
-.cantir-ws-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
-.cantir-ws-rail { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0; }
-.cantir-ws-rail-btn { width: 32px; height: 32px; border-radius: 8px; border: 1px solid transparent; background: transparent; cursor: pointer; }
-.cantir-ws-rail-btn.is-active { border-color: var(--cantir-cyan); background: var(--cantir-bg-subtle); }
+.cantir-ws-btn:hover, .cantir-sess-item:hover { background: var(--cantir-bg-subtle); } .cantir-ws-icon { flex-shrink: 0; font-size: 13px; } .cantir-ws-name, .cantir-sess-item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.cantir-ws-pill { font-size: 10px; color: var(--cantir-cyan); flex-shrink: 0; } .cantir-ws-new-btn { font-size: 11.5px; color: var(--cantir-cyan); font-weight: 600; padding: 4px 10px; }
+.cantir-ws-rail { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0; } .cantir-ws-rail-btn { width: 32px; height: 32px; border-radius: 8px; border: 1px solid transparent; background: transparent; cursor: pointer; } .cantir-ws-rail-btn.is-active { border-color: var(--cantir-cyan); background: var(--cantir-bg-subtle); }
 .cantir-footer-id-btn { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border-radius: 10px; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); color: var(--cantir-fg); cursor: pointer; text-align: left; }
-.cantir-footer-avatar { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--cantir-cyan); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.cantir-footer-meta { display: flex; flex-direction: column; min-width: 0; }
-.cantir-footer-name { font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cantir-footer-sub { font-size: 11px; color: var(--cantir-muted); }
-.cantir-nav-badge { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--cantir-bg-subtle); color: var(--cantir-muted); border: 1px solid var(--cantir-border); }
-.cantir-nav-badge.is-danger { background: rgba(220,38,38,0.14); color: var(--cantir-red); border-color: var(--cantir-red); }
-.cantir-nav-badge.is-ok { background: rgba(5,150,105,0.14); color: var(--cantir-green); border-color: var(--cantir-green); }
-.cantir-hero-layer { position: relative; display: flex; flex-direction: column; align-items: center; gap: 14px; width: 100%; }
-.cantir-starters-wrap { width: 100%; max-width: 760px; display: flex; flex-direction: column; gap: 10px; }
-.cantir-context-sync-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); font-size: 12px; color: var(--cantir-fg); }
-.cantir-context-sync-info, .cantir-context-sync-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.cantir-hero-bu-pill, .cantir-sync-chip { padding: 3px 9px; border-radius: 999px; border: 1px solid var(--cantir-border); background: var(--cantir-bg); color: var(--cantir-fg); font-size: 11.5px; cursor: pointer; white-space: nowrap; }
-.cantir-starters-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.cantir-starter-card { display: flex; flex-direction: column; gap: 6px; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--cantir-border); background: var(--cantir-bg); cursor: pointer; text-align: left; }
-.cantir-starter-card:hover { border-color: var(--cantir-cyan); }
-.cantir-starter-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.cantir-starter-title { font-size: 13px; font-weight: 700; color: var(--cantir-fg); line-height: 1.35; }
-.cantir-starter-badge { white-space: nowrap; flex-shrink: 0; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: var(--cantir-bg-subtle); color: var(--cantir-cyan); border: 1px solid var(--cantir-border); }
-.cantir-starter-text { margin: 0; font-size: 12px; color: var(--cantir-muted); line-height: 1.45; }
-.cantir-starter-foot { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; margin-top: auto; }
-.cantir-starter-cta { color: var(--cantir-cyan); font-weight: 600; }
-.cantir-starter-fill-btn { border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); color: var(--cantir-fg); border-radius: 6px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
+.cantir-footer-id-btn.is-compact { justify-content: center; padding: 5px; } .cantir-footer-id-btn.is-wide { justify-content: flex-start; } .cantir-footer-avatar { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--cantir-cyan); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.cantir-footer-meta { display: flex; flex-direction: column; min-width: 0; } .cantir-footer-name { font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .cantir-footer-sub { font-size: 11px; color: var(--cantir-muted); }
+.cantir-nav-badge, .cantir-pill-badge { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--cantir-bg-subtle); color: var(--cantir-muted); border: 1px solid var(--cantir-border); margin-left: 4px; }
+.cantir-nav-badge.is-danger { background: rgba(220,38,38,0.14); color: var(--cantir-red); border-color: var(--cantir-red); } .cantir-nav-badge.is-ok { background: rgba(5,150,105,0.14); color: var(--cantir-green); border-color: var(--cantir-green); } .cantir-nav-badge.is-warn, .cantir-pill-badge.is-warn { background: rgba(217,119,6,0.16); color: var(--cantir-amber); border-color: var(--cantir-amber); }
+.cantir-hero-layer { position: relative; display: flex; flex-direction: column; align-items: center; gap: 14px; width: 100%; } .cantir-hero-backdrop { position: absolute; inset: -16px 0 auto 0; height: 140px; pointer-events: none; background: radial-gradient(60% 90% at 50% 0%, rgba(8,145,178,0.10), transparent 72%); z-index: 0; }
+.cantir-starters-wrap { position: relative; z-index: 1; width: 100%; max-width: 760px; display: flex; flex-direction: column; gap: 10px; } .cantir-context-sync-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); font-size: 12px; color: var(--cantir-fg); }
+.cantir-context-sync-info, .cantir-context-sync-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .cantir-hero-bu-pill, .cantir-sync-chip { padding: 3px 9px; border-radius: 999px; border: 1px solid var(--cantir-border); background: var(--cantir-bg); color: var(--cantir-fg); font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+.cantir-starters-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .cantir-starter-card { display: flex; flex-direction: column; gap: 6px; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--cantir-border); background: var(--cantir-bg); cursor: pointer; text-align: left; transition: border-color 140ms ease, box-shadow 140ms ease; }
+.cantir-starter-card:hover { border-color: var(--cantir-cyan); box-shadow: 0 4px 14px rgba(8,145,178,0.10); } .cantir-starter-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; } .cantir-starter-title { font-size: 13px; font-weight: 700; color: var(--cantir-fg); line-height: 1.35; }
+.cantir-starter-badge { white-space: nowrap; flex-shrink: 0; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: var(--cantir-bg-subtle); color: var(--cantir-cyan); border: 1px solid var(--cantir-border); } .cantir-starter-text { margin: 0; font-size: 12px; color: var(--cantir-muted); line-height: 1.45; }
+.cantir-starter-foot { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; margin-top: auto; } .cantir-starter-cta { color: var(--cantir-cyan); font-weight: 600; } .cantir-starter-fill-btn { border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); color: var(--cantir-fg); border-radius: 6px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
 .cantir-sidecar { position: fixed; top: 0; right: 0; bottom: 0; width: var(--cantir-sidecar-w, 52vw); background: var(--cantir-bg); color: var(--cantir-fg); border-left: 1px solid var(--cantir-border); z-index: 60; display: flex; flex-direction: column; container-name: cantir-sidecar; container-type: inline-size; }
-.cantir-sidecar.is-fullscreen { left: var(--cantir-sidebar-w, 280px); width: auto; }
-.cantir-sidecar-resizer { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 65; }
-.cantir-sidecar-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--cantir-border); flex-shrink: 0; }
-.cantir-sidecar-title { font-size: 14px; font-weight: 800; }
-.cantir-ai-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 14px; background: rgba(8,145,178,0.12); color: var(--cantir-fg); font-size: 12px; border-bottom: 1px solid var(--cantir-border); }
-.cantir-sidecar-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px 76px; }
-.cantir-stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.cantir-card { border: 1px solid var(--cantir-border); border-radius: 12px; background: var(--cantir-bg); padding: 11px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.cantir-card.is-ai-focus { border-color: var(--cantir-cyan); box-shadow: 0 0 0 2px rgba(34,211,238,0.28); }
-.cantir-card-head, .cantir-toolbar-row, .cantir-detail-head, .cantir-list-row, .cantir-grant-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.cantir-inline-badges, .cantir-btn-group, .cantir-filter-pills, .cantir-subtabs, .cantir-mode-switch, .cantir-stage-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.cantir-btn, .cantir-btn-xs, .cantir-tab-pill, .cantir-chip-btn { border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); color: var(--cantir-fg); border-radius: 8px; padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.cantir-btn-xs { padding: 3px 8px; font-size: 11.5px; }
-.cantir-btn.is-primary, .cantir-btn-xs.is-primary, .cantir-btn-primary { background: var(--cantir-primary-bg); color: var(--cantir-primary-ink); border-color: var(--cantir-primary-bg); }
-.cantir-btn-xs.is-ai, .cantir-btn-ai { border-color: var(--cantir-cyan); color: var(--cantir-cyan); background: rgba(8,145,178,0.08); }
-.cantir-btn-xs.is-danger { border-color: var(--cantir-red); color: var(--cantir-red); background: rgba(220,38,38,0.08); }
-.cantir-tab-pill.is-active, .cantir-chip-btn.is-active { background: var(--cantir-primary-bg); color: var(--cantir-primary-ink); border-color: var(--cantir-primary-bg); }
-.cantir-chip-btn.is-off { opacity: 0.55; }
-.cantir-btn:disabled, .cantir-btn-xs:disabled, .cantir-chip-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.cantir-chip, .cantir-tier-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); color: var(--cantir-fg); }
-.cantir-chip.is-ok, .tier-shared { color: var(--cantir-green); border-color: var(--cantir-green); }
-.tier-aggregate { color: var(--cantir-cyan); border-color: var(--cantir-cyan); }
-.cantir-chip.is-warn, .cantir-chip.is-lock, .tier-elevation { color: var(--cantir-amber); border-color: var(--cantir-amber); }
-.cantir-chip.is-danger, .tier-private { color: var(--cantir-red); border-color: var(--cantir-red); }
-.cantir-input, .cantir-select, .cantir-textarea { border: 1px solid var(--cantir-border); background: var(--cantir-bg); color: var(--cantir-fg); border-radius: 7px; padding: 5px 8px; font-size: 12px; min-width: 0; }
-.cantir-search-form { display: flex; gap: 6px; flex: 1; min-width: 180px; }
-.cantir-search-form .cantir-input { flex: 1; }
-.cantir-kb-split { display: grid; grid-template-columns: 260px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 10px; min-height: 360px; }
-.cantir-kb-split.is-collapsed { grid-template-columns: minmax(0, 1fr); }
+.cantir-sidecar.is-fullscreen { left: var(--cantir-sidebar-w, 280px); width: auto; } .cantir-sidecar-resizer { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 65; transition: background 140ms ease; } .cantir-sidecar-resizer:hover { background: rgba(8,145,178,0.35); }
+.cantir-sidecar-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--cantir-border); flex-shrink: 0; } .cantir-sidecar-title { font-size: 14px; font-weight: 800; }
+.cantir-ai-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 14px; background: rgba(8,145,178,0.12); color: var(--cantir-fg); font-size: 12px; border-bottom: 1px solid var(--cantir-border); } .cantir-sidecar-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px 76px; }
+.cantir-stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; } .cantir-stack.is-tight { gap: 6px; } .cantir-card { border: 1px solid var(--cantir-border); border-radius: 12px; background: var(--cantir-bg); padding: 11px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.cantir-card.is-compact { padding: 8px 10px; gap: 6px; } .cantir-card.is-ai-focus { border-color: var(--cantir-cyan); box-shadow: 0 0 0 2px rgba(34,211,238,0.28); } .cantir-card-foot { display: flex; justify-content: flex-end; margin-top: auto; padding-top: 2px; }
+.cantir-card-head, .cantir-toolbar-row, .cantir-detail-head, .cantir-list-row, .cantir-grant-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; } .cantir-list-row, .cantir-grant-row { padding: 7px 9px; border-radius: 8px; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); }
+.cantir-inline-badges, .cantir-btn-group, .cantir-filter-pills, .cantir-subtabs, .cantir-mode-switch, .cantir-stage-bar, .cantir-preview-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cantir-btn, .cantir-btn-xs, .cantir-tab-pill, .cantir-chip-btn { border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); color: var(--cantir-fg); border-radius: 8px; padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: border-color 120ms ease, background 120ms ease; }
+.cantir-btn:hover:not(:disabled), .cantir-btn-xs:hover:not(:disabled), .cantir-chip-btn:hover:not(:disabled) { border-color: var(--cantir-cyan); }
+.cantir-btn-xs { padding: 3px 8px; font-size: 11.5px; } .cantir-btn-secondary { background: var(--cantir-bg); } .cantir-btn-ghost { background: transparent; border-color: transparent; color: var(--cantir-muted); } .cantir-btn-ghost:hover { border-color: var(--cantir-border); color: var(--cantir-fg); }
+.cantir-btn.is-primary, .cantir-btn-xs.is-primary, .cantir-btn-primary, .cantir-tab-pill.is-active, .cantir-chip-btn.is-active { background: var(--cantir-primary-bg); color: var(--cantir-primary-ink); border-color: var(--cantir-primary-bg); }
+.cantir-btn-xs.is-ai, .cantir-btn-ai { border-color: var(--cantir-cyan); color: var(--cantir-cyan); background: rgba(8,145,178,0.08); } .cantir-btn-xs.is-danger { border-color: var(--cantir-red); color: var(--cantir-red); background: rgba(220,38,38,0.08); }
+.cantir-chip-btn.is-off { opacity: 0.55; } .cantir-btn:disabled, .cantir-btn-xs:disabled, .cantir-chip-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.cantir-chip, .cantir-tier-pill, .cantir-cell-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); color: var(--cantir-fg); white-space: nowrap; }
+.cantir-chip.is-active { border-color: var(--cantir-cyan); background: rgba(8,145,178,0.12); color: var(--cantir-cyan); } .cantir-chip.is-ok, .tier-shared { color: var(--cantir-green); border-color: var(--cantir-green); background: rgba(5,150,105,0.08); }
+.cantir-chip.is-info, .tier-aggregate { color: var(--cantir-cyan); border-color: var(--cantir-cyan); background: rgba(8,145,178,0.08); } .cantir-chip.is-warn, .cantir-chip.is-lock, .tier-elevation { color: var(--cantir-amber); border-color: var(--cantir-amber); background: rgba(217,119,6,0.10); }
+.cantir-chip.is-danger, .tier-private, .cantir-cell-pill.is-locked { color: var(--cantir-red); border-color: var(--cantir-red); background: rgba(220,38,38,0.08); }
+.cantir-step-ribbon { display: flex; flex-wrap: wrap; gap: 5px; padding: 6px 8px; border-radius: 10px; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); } .cantir-step-pill { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--cantir-border); background: var(--cantir-bg); color: var(--cantir-muted); border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 600; cursor: pointer; }
+.cantir-step-pill.is-done { border-color: var(--cantir-green); color: var(--cantir-green); } .cantir-step-pill.is-active { border-color: var(--cantir-cyan); color: var(--cantir-cyan); } .cantir-step-pill.is-blocked { border-color: var(--cantir-amber); color: var(--cantir-amber); } .cantir-step-idx { width: 16px; height: 16px; border-radius: 50%; background: var(--cantir-bg-subtle); display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; }
+.cantir-pool-list { display: flex; flex-direction: column; gap: 7px; max-height: 340px; overflow-y: auto; padding-right: 2px; } .cantir-pool-item { display: flex; align-items: flex-start; gap: 8px; padding: 8px 9px; border-radius: 9px; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); transition: border-color 120ms ease, background 120ms ease; }
+.cantir-pool-item:hover { border-color: var(--cantir-cyan); background: var(--cantir-bg); } .cantir-pool-item.is-previewing { border-color: var(--cantir-cyan); border-left: 3px solid var(--cantir-cyan); background: rgba(8,145,178,0.06); } .cantir-pool-item.is-blocked { border-style: dashed; opacity: 0.82; } .cantir-pool-item.is-ai-focus { box-shadow: 0 0 0 2px rgba(34,211,238,0.35); }
+.cantir-drag-grip { color: var(--cantir-muted); font-size: 13px; padding-top: 2px; cursor: grab; user-select: none; flex-shrink: 0; } .cantir-pool-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; cursor: pointer; }
+.cantir-pool-desc { font-size: 11.5px; color: var(--cantir-muted); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .cantir-pool-actions { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; align-items: flex-end; }
+.cantir-mono-tag, .cantir-inline-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; padding: 1px 5px; border-radius: 5px; background: var(--cantir-bg); border: 1px solid var(--cantir-border); color: var(--cantir-muted); }
+.cantir-dropzone { min-height: 110px; border: 2px dashed var(--cantir-border); border-radius: 10px; padding: 10px; background: var(--cantir-bg-subtle); display: flex; flex-direction: column; justify-content: center; transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease; } .cantir-dropzone.is-dragover { border-color: var(--cantir-cyan); background: rgba(8,145,178,0.10); box-shadow: 0 0 0 3px rgba(34,211,238,0.22); }
+.cantir-th-wrap { display: inline-flex; align-items: center; gap: 4px; } .cantir-stripped-col { color: var(--cantir-amber); } .cantir-col-tag { font-size: 10px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--cantir-amber); background: rgba(217,119,6,0.12); color: var(--cantir-amber); }
+.cantir-dirty-cell { background: rgba(217,119,6,0.14) !important; } .cantir-dirty-wrap { display: inline-flex; align-items: center; gap: 5px; } .cantir-dirty-badge { font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 999px; background: rgba(217,119,6,0.20); color: var(--cantir-amber); border: 1px solid var(--cantir-amber); white-space: nowrap; }
+.cantir-kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 8px; } .cantir-kpi-box { border: 1px solid var(--cantir-border); border-radius: 10px; padding: 8px 10px; background: var(--cantir-bg-subtle); display: flex; flex-direction: column; gap: 3px; min-width: 0; } .cantir-kpi-box strong { font-size: 14px; font-weight: 800; color: var(--cantir-fg); white-space: nowrap; }
+.cantir-v6-strip { padding: 8px 10px; border-radius: 9px; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); display: flex; flex-direction: column; gap: 5px; } .cantir-perm-cell { display: inline-flex; align-items: center; gap: 4px; }
+.cantir-perm-pill { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; border: 1px solid var(--cantir-border); white-space: nowrap; }
+.cantir-perm-pill.perm-owner, .cantir-perm-pill.perm-shared { color: var(--cantir-green); border-color: var(--cantir-green); background: rgba(5,150,105,0.10); } .cantir-perm-pill.perm-aggregate { color: var(--cantir-cyan); border-color: var(--cantir-cyan); background: rgba(8,145,178,0.10); }
+.cantir-perm-pill.perm-elevated { color: var(--cantir-indigo); border-color: var(--cantir-indigo); background: rgba(79,70,229,0.12); } .cantir-perm-pill.perm-masked { color: var(--cantir-amber); border-color: var(--cantir-amber); background: rgba(217,119,6,0.12); } .cantir-perm-pill.perm-denied { color: var(--cantir-red); border-color: var(--cantir-red); background: rgba(220,38,38,0.10); }
+.cantir-input, .cantir-select, .cantir-textarea { border: 1px solid var(--cantir-border); background: var(--cantir-bg); color: var(--cantir-fg); border-radius: 7px; padding: 5px 8px; font-size: 12px; min-width: 0; } .cantir-field-lbl { display: flex; flex-direction: column; gap: 3px; font-size: 11px; font-weight: 600; color: var(--cantir-muted); flex: 1; min-width: 110px; }
+.cantir-search-form { display: flex; gap: 6px; flex: 1; min-width: 180px; } .cantir-search-form .cantir-input { flex: 1; }
+.cantir-kb-split { display: grid; grid-template-columns: 270px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 10px; min-height: 360px; } .cantir-kb-split.is-collapsed { grid-template-columns: minmax(0, 1fr); }
 .cantir-kb-catalog { border: 1px solid var(--cantir-border); border-radius: 10px; background: var(--cantir-bg-subtle); padding: 8px; min-height: 160px; max-height: calc(100vh - 230px); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-.cantir-kb-main { border: 1px solid var(--cantir-border); border-radius: 10px; padding: 10px; min-height: 0; overflow-y: auto; }
-.cantir-cat-group-title { font-size: 11px; font-weight: 700; color: var(--cantir-muted); margin-bottom: 3px; }
+.cantir-kb-main { border: 1px solid var(--cantir-border); border-radius: 10px; padding: 10px; min-height: 0; overflow-y: auto; } .cantir-kb-detail { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.cantir-cat-group { display: flex; flex-direction: column; gap: 2px; } .cantir-cat-group-title { font-size: 11px; font-weight: 700; color: var(--cantir-muted); margin-bottom: 3px; }
 .cantir-cat-item { display: flex; justify-content: space-between; align-items: center; gap: 6px; width: 100%; border: 0; background: transparent; color: var(--cantir-fg); padding: 5px 7px; border-radius: 7px; font-size: 12px; cursor: pointer; text-align: left; }
-.cantir-cat-item.is-active { background: rgba(8,145,178,0.14); color: var(--cantir-cyan); font-weight: 700; }
-.cantir-table-scroll { width: 100%; overflow-x: auto; border: 1px solid var(--cantir-border); border-radius: 8px; }
-.cantir-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
-.cantir-table th { position: sticky; top: 0; background: var(--cantir-bg-subtle); text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--cantir-border); white-space: nowrap; color: var(--cantir-muted); }
-.cantir-table td { padding: 5px 8px; border-bottom: 1px solid var(--cantir-border); white-space: nowrap; }
+.cantir-cat-item:hover { background: var(--cantir-bg); } .cantir-cat-item.is-active { background: rgba(8,145,178,0.14); color: var(--cantir-cyan); font-weight: 700; } .cantir-cat-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.cantir-board-head { display: flex; justify-content: space-between; align-items: center; padding-bottom: 4px; border-bottom: 1px solid var(--cantir-border); } .cantir-board-card { border: 1px solid var(--cantir-border); border-radius: 8px; background: var(--cantir-bg); padding: 7px 8px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.cantir-search-hit { display: flex; flex-direction: column; gap: 4px; width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); color: var(--cantir-fg); cursor: pointer; } .cantir-search-hit:hover { border-color: var(--cantir-cyan); background: var(--cantir-bg); }
+.cantir-media-box { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px; border-radius: 9px; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); } .cantir-details { border: 1px solid var(--cantir-border); border-radius: 8px; padding: 6px 9px; background: var(--cantir-bg-subtle); font-size: 12px; } .cantir-details > summary { cursor: pointer; font-weight: 600; color: var(--cantir-muted); }
+.cantir-md-body { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; line-height: 1.55; color: var(--cantir-fg); } .cantir-md-h1 { margin: 4px 0 2px; font-size: 15px; font-weight: 800; } .cantir-md-h2 { margin: 4px 0 2px; font-size: 13.5px; font-weight: 700; } .cantir-md-h3 { margin: 3px 0 1px; font-size: 12.5px; font-weight: 700; color: var(--cantir-cyan); }
+.cantir-md-p { margin: 0; } .cantir-md-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; } .cantir-md-quote { margin: 0; padding: 6px 10px; border-left: 3px solid var(--cantir-cyan); background: var(--cantir-bg-subtle); border-radius: 0 6px 6px 0; color: var(--cantir-muted); }
+.cantir-table-scroll { width: 100%; overflow-x: auto; border: 1px solid var(--cantir-border); border-radius: 8px; } .cantir-table { width: 100%; border-collapse: collapse; font-size: 11.5px; } .cantir-table.is-compact th, .cantir-table.is-compact td { padding: 5px 8px; }
+.cantir-table th { position: sticky; top: 0; background: var(--cantir-bg-subtle); text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--cantir-border); white-space: nowrap; color: var(--cantir-muted); } .cantir-table td { padding: 5px 8px; border-bottom: 1px solid var(--cantir-border); white-space: nowrap; }
 .cantir-wf-grid, .cantir-two-col, .cantir-scenario-grid, .cantir-card-grid, .cantir-board-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .cantir-wf-card, .cantir-sign-card, .cantir-mini-card, .cantir-sc-card, .cantir-board-col { border: 1px solid var(--cantir-border); border-radius: 10px; padding: 9px 10px; background: var(--cantir-bg-subtle); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.cantir-sc-card.is-selected { border-color: var(--cantir-cyan); background: rgba(8,145,178,0.06); }
-.cantir-sc-select-btn { border: 0; background: transparent; color: inherit; text-align: left; padding: 0; cursor: pointer; display: flex; flex-direction: column; gap: 5px; width: 100%; }
-.cantir-sc-metrics { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; font-weight: 700; }
-.cantir-wf-meta { display: flex; justify-content: space-between; font-size: 11.5px; }
-.cantir-wf-track { height: 7px; border-radius: 999px; background: var(--cantir-border); overflow: hidden; }
-.cantir-wf-fill { height: 100%; border-radius: 999px; background: var(--cantir-cyan); }
-.cantir-wf-fill.is-mkt { background: var(--cantir-amber); }
-.cantir-wf-delta.is-neg { color: var(--cantir-red); margin-right: 6px; }
-.cantir-wf-delta.is-pos, .cantir-pos { color: var(--cantir-green); margin-right: 6px; }
-.cantir-graph-stage { border: 1px solid var(--cantir-border); border-radius: 10px; background: var(--cantir-bg-subtle); height: clamp(420px, 56vh, 640px); overflow: hidden; }
-.cantir-sidecar.is-fullscreen .cantir-graph-stage { height: calc(100vh - 210px); }
-.cantir-graph-svg, .cantir-lineage-svg { width: 100%; height: 100%; display: block; }
-.cantir-lineage-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--cantir-border); border-radius: 10px; background: var(--cantir-bg-subtle); padding: 6px; }
-.cantir-svg-img { max-width: 100%; border-radius: 8px; border: 1px solid var(--cantir-border); cursor: zoom-in; }
-.cantir-error-banner, .cantir-deny-shield { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--cantir-red); background: rgba(220,38,38,0.08); color: var(--cantir-fg); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
+.cantir-sign-card.is-signed { border-color: var(--cantir-green); background: rgba(5,150,105,0.07); } .cantir-sc-card.is-selected { border-color: var(--cantir-cyan); background: rgba(8,145,178,0.06); } .cantir-sc-card.is-locked { opacity: 0.85; }
+.cantir-sc-select-btn { border: 0; background: transparent; color: inherit; text-align: left; padding: 0; cursor: pointer; display: flex; flex-direction: column; gap: 5px; width: 100%; } .cantir-sc-metrics { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; font-weight: 700; }
+.cantir-sc-foot { padding-top: 4px; border-top: 1px dashed var(--cantir-border); display: flex; justify-content: flex-end; } .cantir-sc-detail { padding-top: 6px; border-top: 1px solid var(--cantir-border); display: flex; flex-direction: column; gap: 6px; }
+.cantir-wf-title { font-size: 12.5px; font-weight: 700; color: var(--cantir-fg); padding-bottom: 3px; border-bottom: 1px solid var(--cantir-border); } .cantir-wf-row { display: flex; flex-direction: column; gap: 3px; }
+.cantir-wf-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 11.5px; } .cantir-wf-nums { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; flex-shrink: 0; }
+.cantir-wf-track { height: 7px; border-radius: 999px; background: var(--cantir-border); overflow: hidden; } .cantir-wf-fill, .cantir-wf-fill.is-rev { height: 100%; border-radius: 999px; background: var(--cantir-cyan); } .cantir-wf-fill.is-mkt { background: var(--cantir-amber); }
+.cantir-wf-delta.is-neg { color: var(--cantir-red); margin-right: 4px; } .cantir-wf-delta.is-pos, .cantir-pos { color: var(--cantir-green); margin-right: 4px; } .cantir-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--cantir-fg); cursor: pointer; white-space: nowrap; }
+.cantir-graph-shell { display: flex; flex-direction: column; gap: 8px; min-width: 0; } .cantir-graph-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 9px; border-radius: 10px; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); }
+.cantir-graph-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 4px 8px; } .cantir-graph-legend > span { display: inline-flex; align-items: center; gap: 4px; } .cantir-graph-edge-label { paint-order: stroke; stroke: var(--cantir-bg); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+.cantir-graph-inspector { border: 1px solid var(--cantir-cyan); border-radius: 10px; padding: 10px 12px; background: var(--cantir-bg-subtle); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.cantir-graph-ins-main { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 220px; } .cantir-graph-ins-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cantir-graph-stage { border: 1px solid var(--cantir-border); border-radius: 10px; background: var(--cantir-bg-subtle); height: clamp(420px, 56vh, 640px); overflow: hidden; } .cantir-sidecar.is-fullscreen .cantir-graph-stage { height: calc(100vh - 210px); }
+.cantir-graph-svg { width: 100%; height: 100%; display: block; } .cantir-lineage-svg { width: 100%; min-width: 720px; height: auto; display: block; } .cantir-lineage-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--cantir-border); border-radius: 10px; background: var(--cantir-bg-subtle); padding: 6px; }
+.cantir-svg-img { max-width: 100%; border-radius: 8px; border: 1px solid var(--cantir-border); cursor: zoom-in; } .cantir-hint-bar, .cantir-empty { font-size: 12px; color: var(--cantir-muted); padding: 10px; text-align: center; }
+.cantir-error-banner, .cantir-deny-shield, .cantir-error-fallback { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--cantir-red); background: rgba(220,38,38,0.08); color: var(--cantir-fg); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
 .cantir-warn-banner { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--cantir-amber); background: rgba(217,119,6,0.1); color: var(--cantir-fg); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
-.cantir-hint-bar, .cantir-empty { font-size: 12px; color: var(--cantir-muted); padding: 10px; text-align: center; }
-.cantir-xs { font-size: 11.5px; } .cantir-muted { color: var(--cantir-muted); }
-.cantir-link-btn, .cantir-x-btn { border: 0; background: transparent; color: var(--cantir-cyan); cursor: pointer; padding: 0 3px; font: inherit; }
-.cantir-json-pre { margin: 4px 0 0; padding: 8px; border-radius: 8px; background: var(--cantir-bg-subtle); font-size: 11px; overflow-x: auto; max-height: 220px; }
+.cantir-xs { font-size: 11.5px; } .cantir-muted { color: var(--cantir-muted); } .cantir-link-btn, .cantir-x-btn { border: 0; background: transparent; color: var(--cantir-cyan); cursor: pointer; padding: 0 3px; font: inherit; }
+.cantir-json-pre { margin: 4px 0 0; padding: 8px; border-radius: 8px; background: var(--cantir-bg); border: 1px solid var(--cantir-border); font-size: 11px; overflow-x: auto; max-height: 220px; } .cantir-json-pre.is-compact { max-height: 170px; }
 .cantir-inline-form, .cantir-field-row, .cantir-form-row, .cantir-sim-controls, .cantir-export-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .cantir-id-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.52); z-index: 120; display: flex; align-items: center; justify-content: center; padding: 16px; }
 .cantir-id-popover { width: min(460px, 94vw); max-height: 84vh; overflow-y: auto; background: var(--cantir-bg); color: var(--cantir-fg); border: 1px solid var(--cantir-border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
-.cantir-lightbox-modal { width: min(920px, 94vw); max-height: 90vh; overflow: auto; background: var(--cantir-bg); border-radius: 14px; padding: 14px; }
-.cantir-lightbox-img { width: 100%; height: auto; display: block; }
-.cantir-id-head { display: flex; justify-content: space-between; align-items: center; }
+.cantir-lightbox-modal { width: min(920px, 94vw); max-height: 90vh; overflow: auto; background: var(--cantir-bg); border-radius: 14px; padding: 14px; } .cantir-lightbox-img { width: 100%; height: auto; display: block; }
+.cantir-id-head { display: flex; justify-content: space-between; align-items: center; } .cantir-id-foot { padding-top: 8px; border-top: 1px solid var(--cantir-border); }
 .cantir-id-row { display: flex; align-items: center; gap: 10px; width: 100%; border: 1px solid var(--cantir-border); background: var(--cantir-bg-subtle); color: var(--cantir-fg); border-radius: 10px; padding: 8px 10px; cursor: pointer; text-align: left; }
-.cantir-id-row.is-active { border-color: var(--cantir-cyan); }
-.cantir-toast { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 9999; max-width: min(540px, 90vw); display: flex; align-items: center; gap: 10px; padding: 9px 13px; border-radius: 10px; background: var(--cantir-fg); color: var(--cantir-bg); font-size: 12px; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,0.22); }
-.cantir-toast-text { min-width: 0; line-height: 1.45; }
-.cantir-toast-close { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 15px; line-height: 1; padding: 0 2px; opacity: 0.8; flex-shrink: 0; }
-.cantir-toast-close:hover { opacity: 1; }
-.cantir-toast.is-warn { background: var(--cantir-amber); color: #111827; }
-.cantir-toast.is-ai { background: var(--cantir-primary-bg); color: var(--cantir-primary-ink); }
-@container cantir-sidecar (max-width: 780px) {
+.cantir-id-row.is-active { border-color: var(--cantir-cyan); } .cantir-id-emoji { font-size: 18px; flex-shrink: 0; } .cantir-id-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cantir-toast { position: fixed; top: 56px; left: 50%; transform: translateX(-50%); z-index: 9999; max-width: min(540px, 90vw); display: flex; align-items: center; gap: 10px; padding: 9px 13px; border-radius: 10px; background: var(--cantir-fg); color: var(--cantir-bg); font-size: 12px; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,0.22); }
+.cantir-toast-text { min-width: 0; line-height: 1.45; } .cantir-toast-close { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 15px; line-height: 1; padding: 0 2px; opacity: 0.8; flex-shrink: 0; } .cantir-toast-close:hover { opacity: 1; }
+.cantir-toast.is-info { background: var(--cantir-fg); color: var(--cantir-bg); } .cantir-toast.is-warn { background: var(--cantir-amber); color: #111827; } .cantir-toast.is-ai { background: var(--cantir-primary-bg); color: var(--cantir-primary-ink); }
+@container cantir-sidecar (max-width: 719px) {
   .cantir-kb-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(180px, 38%) minmax(0, 1fr); }
   .cantir-kb-catalog { min-height: 180px; max-height: 280px; overflow-y: auto; }
   .cantir-two-col, .cantir-scenario-grid, .cantir-card-grid, .cantir-board-grid { grid-template-columns: 1fr; }
 }
-@container cantir-sidecar (max-width: 580px) {
-  .cantir-wf-grid { grid-template-columns: 1fr; }
-}
+@container cantir-sidecar (max-width: 580px) { .cantir-wf-grid { grid-template-columns: 1fr; } }
 `,
       },
     },
