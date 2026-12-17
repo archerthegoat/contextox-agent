@@ -808,10 +808,15 @@ class EnterpriseKbV2Bm25AndGraphTests(unittest.TestCase):
                 sa_read = store.get_kb_asset(ws_id, priv.asset_id, actor_bu="ecom_bu", actor_role="super_admin")
                 self.assertIn("CFO_CONFIDENTIAL_RUNWAY_FLOOR_999", sa_read.content_md)
 
-                # Cross-BU & federation_mediator MUST fail closed with StorePermissionError!
+                # Cross-BU & federation_mediator MUST fail closed with UNIFORM 404 (no existence/owner/tier oracle)!
+                with self.assertRaises(StoreNotFoundError) as cm_missing:
+                    store.get_kb_asset(ws_id, "kba_missing_oracle_probe", actor_bu="ecom_bu", actor_role="bu_analyst")
                 for bad_bu in ("ecom_bu", "federation_mediator"):
-                    with self.assertRaises(StorePermissionError):
+                    with self.assertRaises(StoreNotFoundError) as cm_hidden:
                         store.get_kb_asset(ws_id, priv.asset_id, actor_bu=bad_bu, actor_role="bu_analyst")
+                    self.assertEqual(cm_hidden.exception.code, cm_missing.exception.code)
+                    self.assertNotIn("fin_bu", cm_hidden.exception.message)
+                    self.assertNotIn("PRIVATE_NEVER_CROSS", cm_hidden.exception.message)
 
                 # 3. get_kb_catalog(include_content=False) omits bulky content_md/media_svg while default preserves them
                 cat_full = store.get_kb_catalog(ws_id, actor_bu="federation_mediator", include_content=True)
@@ -847,6 +852,332 @@ class EnterpriseKbV2Bm25AndGraphTests(unittest.TestCase):
                 self.assertEqual(store.get_workspace_revision(ws_id), rev2)
             finally:
                 store.close()
+
+    def test_07_visible_to_cross_bu_uploads_locked_graph_and_unified_kb_approvals(self) -> None:
+        from contextox.data_seed import seed_finance_ecom_v2
+        from contextox.store import (
+            GovernanceStore,
+            StorePermissionError,
+            StoreValidationError,
+        )
+
+        with tempfile.TemporaryDirectory(prefix="cantir_kb_vis_gov_") as td:
+            store = GovernanceStore(Path(td))
+            try:
+                ws = store.create_workspace(name="Visibility & Approval Hardening WS")
+                ws_id = ws.workspace_id
+                ds_dir = store.workspace_dataset_dir(ws_id)
+                manifest = seed_finance_ecom_v2(ds_dir, seed=42)
+                store.register_seed_manifest(ws_id, ds_dir, manifest)
+
+                # 1. Cross-BU private upload isolation + PII masking in snippets + owner-only snippets
+                fin_priv_csv = store.save_uploaded_file(
+                    workspace_id=ws_id,
+                    filename="fin_secret_payroll.csv",
+                    raw_bytes=b"dept,exec_payroll,company_net_income_wan,note\nFIN,987654,123456,internal\n",
+                    bu_id="fin_bu",
+                    access_tier="PRIVATE_NEVER_CROSS",
+                )
+                self.assertNotIn("987654", fin_priv_csv.snippet)
+                self.assertNotIn("123456", fin_priv_csv.snippet)
+                self.assertIn("[绝密脱敏]", fin_priv_csv.snippet)
+
+                fin_priv_svg = store.save_uploaded_file(
+                    workspace_id=ws_id,
+                    filename="fin_secret_chart.svg",
+                    raw_bytes=b'<svg xmlns="http://www.w3.org/2000/svg"><text>FIN_TOP_SECRET</text></svg>',
+                    bu_id="fin_bu",
+                    access_tier="PRIVATE_NEVER_CROSS",
+                )
+                fin_shared_csv = store.save_uploaded_file(
+                    workspace_id=ws_id,
+                    filename="fin_shared_calendar.csv",
+                    raw_bytes=b"month,quarter\n2026-10,Q4\n",
+                    bu_id="fin_bu",
+                    access_tier="SHARED_CONTRACT",
+                )
+
+                # ecom_bu MUST see ZERO trace of fin_bu's PRIVATE_NEVER_CROSS uploads in pipeline, catalog, sources, graph!
+                ecom_pipe = store.get_kb_pipeline_state(ws_id, actor_bu="ecom_bu", actor_role="bu_analyst")
+                ecom_upl_by_id = {u.upload_id: u for u in ecom_pipe.uploads}
+                self.assertNotIn(fin_priv_csv.upload_id, ecom_upl_by_id)
+                self.assertNotIn(fin_priv_svg.upload_id, ecom_upl_by_id)
+                # Shared upload IS visible to ecom_bu, but its snippet is OMITTED for non-owners!
+                self.assertIn(fin_shared_csv.upload_id, ecom_upl_by_id)
+                self.assertEqual(ecom_upl_by_id[fin_shared_csv.upload_id].snippet, "")
+
+                fin_pipe = store.get_kb_pipeline_state(ws_id, actor_bu="fin_bu", actor_role="bu_analyst")
+                fin_upl_by_id = {u.upload_id: u for u in fin_pipe.uploads}
+                self.assertIn(fin_priv_csv.upload_id, fin_upl_by_id)
+                self.assertIn("2026-10", fin_upl_by_id[fin_shared_csv.upload_id].snippet)
+
+                ecom_cat = store.get_kb_catalog(ws_id, actor_bu="ecom_bu", actor_role="bu_analyst")
+                self.assertNotIn(fin_priv_csv.table_name, {t.table_name for t in ecom_cat.inbox_tables})
+                self.assertNotIn(fin_priv_csv.upload_id, {u.upload_id for u in ecom_cat.inbox_uploads})
+                self.assertNotIn(
+                    fin_priv_csv.table_name,
+                    {s.table_name for s in store.annotate_sources_for_bu(ws_id, "ecom_bu")},
+                )
+
+                # create_kb_asset(source_upload_id=...) blocks cross-BU theft AND tier downgrade!
+                with self.assertRaises(StorePermissionError):
+                    store.create_kb_asset(
+                        workspace_id=ws_id,
+                        title_zh="盗取财务密图",
+                        asset_kind="doc_multimodal",
+                        library_scope="ecom_bu",
+                        summary_zh="尝试引用财务绝密上传",
+                        content_md="stolen",
+                        access_tier="SHARED_CONTRACT",
+                        owner_bu="ecom_bu",
+                        source_upload_id=fin_priv_svg.upload_id,
+                        caller_bu="ecom_bu",
+                    )
+                with self.assertRaises(StorePermissionError):
+                    store.create_kb_asset(
+                        workspace_id=ws_id,
+                        title_zh="降级发布财务密图",
+                        asset_kind="doc_multimodal",
+                        library_scope="shared",
+                        summary_zh="尝试降级为共享",
+                        content_md="downgrade",
+                        access_tier="SHARED_CONTRACT",
+                        owner_bu="fin_bu",
+                        source_upload_id=fin_priv_svg.upload_id,
+                        caller_bu="fin_bu",
+                    )
+
+                # 2. Locked graph strips row_count from metadata_json and blocks locked field expansion!
+                g_fin = store.build_kb_graph(
+                    ws_id,
+                    actor_bu="fin_bu",
+                    actor_role="bu_analyst",
+                    expand_node_id="table:ods_ch_order_events_raw",
+                )
+                g_nodes = {n.id: n for n in g_fin.nodes}
+                locked_node = g_nodes["table:ods_ch_order_events_raw"]
+                self.assertTrue(locked_node.locked)
+                self.assertNotIn("row_count", locked_node.metadata_json)
+                self.assertEqual(locked_node.bound_fields, [])
+                self.assertEqual(g_fin.stats.field_count, 0)
+                # ecom_bu graph MUST NOT show fin_bu's PRIVATE_NEVER_CROSS upload!
+                g_ecom = store.build_kb_graph(ws_id, actor_bu="ecom_bu", actor_role="bu_analyst")
+                self.assertNotIn(f"table:{fin_priv_csv.table_name}", {n.id for n in g_ecom.nodes})
+
+                # 3. Unified KB approval enforcement: no super_admin shortcut, no cross-BU proxy confirm
+                self.assertFalse(hasattr(store, "super_admin_quick_confirm_kb"))
+                draft = store.get_or_create_kb_schema_draft(ws_id)
+                pushed = store.push_kb_schema_for_review(workspace_id=ws_id, schema_sha256=draft.schema_sha256)
+
+                with self.assertRaises(StorePermissionError):
+                    store.confirm_kb_schema_business(
+                        workspace_id=ws_id,
+                        actor_bu="fin_bu",
+                        decision="approved",
+                        version=pushed.version,
+                        schema_sha256=pushed.schema_sha256,
+                        caller_bu="ecom_bu",
+                        caller_role="bu_analyst",
+                    )
+                with self.assertRaises(StorePermissionError):
+                    store.confirm_kb_schema_business(
+                        workspace_id=ws_id,
+                        actor_bu="fin_bu",
+                        decision="approved",
+                        version=pushed.version,
+                        schema_sha256=pushed.schema_sha256,
+                        caller_bu="fin_bu",
+                        caller_role="super_admin",
+                    )
+
+                store.confirm_kb_schema_business(
+                    workspace_id=ws_id,
+                    actor_bu="fin_bu",
+                    decision="approved",
+                    version=pushed.version,
+                    schema_sha256=pushed.schema_sha256,
+                    caller_bu="fin_bu",
+                    caller_role="bu_analyst",
+                )
+                store.confirm_kb_schema_business(
+                    workspace_id=ws_id,
+                    actor_bu="ecom_bu",
+                    decision="approved",
+                    version=pushed.version,
+                    schema_sha256=pushed.schema_sha256,
+                    caller_bu="ecom_bu",
+                    caller_role="bu_analyst",
+                )
+                with self.assertRaises(StoreValidationError):
+                    store.final_approve_kb_merge(
+                        workspace_id=ws_id,
+                        actor_role="super_admin",
+                        approver_name="超管越权",
+                        version=pushed.version,
+                        schema_sha256=pushed.schema_sha256,
+                    )
+
+                # Canvas blocks tables whose post_silver_tier is PRIVATE_NEVER_CROSS with 403 StorePermissionError!
+                with self.assertRaises(StorePermissionError):
+                    store.update_workspace_canvas_tables(workspace_id=ws_id, tables=["fin_company_pnl"])
+            finally:
+                store.close()
+
+    def test_08_fts5_pep_starvation_pagination_ego_graph_svg_xlsx_and_scenario_packs(self) -> None:
+        import io
+        import warnings
+        import zipfile
+        from pydantic import ValidationError
+
+        from contextox.scenarios import list_scenario_packs, load_scenario_pack
+        from contextox.scenarios.pack import CleansingOpSpec
+        from contextox.store import GovernanceStore, StoreValidationError, _sanitize_svg_text
+
+        # 1. ScenarioPack loads qinglan + ai_finops cleanly and rejects raw SQL!
+        packs = list_scenario_packs()
+        self.assertIn("qinglan", packs)
+        self.assertIn("ai_finops", packs)
+        ql = load_scenario_pack("qinglan")
+        af = load_scenario_pack("ai_finops")
+        self.assertEqual(ql.pack_id, "qinglan_outdoor_v1")
+        self.assertEqual(af.pack_id, "ai_finops_v04")
+        with self.assertRaises((ValidationError, ValueError)):
+            CleansingOpSpec(
+                op_id="bad_sql",
+                table_name="orders",
+                op="trim",
+                column="order_id",
+                params={"expr": "SELECT * FROM fin_company_pnl"},
+            )
+
+        # 2. Hardened XML AST SVG sanitizer blocks namespaced script, nested script, and entity JS URIs!
+        ns_svg = (
+            '<svg:svg xmlns:svg="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+            "<svg:script>alert(1)</svg:script>"
+            '<svg:foreignObject><div xmlns="http://www.w3.org/1999/xhtml">bad</div></svg:foreignObject>'
+            '<svg:a xlink:href="&#x6a;avascript:alert(2)"><svg:rect width="10" height="10"/></svg:a>'
+            '<svg:defs><svg:linearGradient id="g1"><svg:stop offset="0%" stop-color="#000"/></svg:linearGradient></svg:defs>'
+            '<svg:rect width="20" height="20" fill="url(#g1)"/>'
+            '<svg:use href="#g1"/>'
+            '<svg:use href="https://evil.example/x.svg#p"/>'
+            "</svg:svg>"
+        )
+        cleaned_svg = _sanitize_svg_text(ns_svg)
+        self.assertNotIn("script", cleaned_svg.lower())
+        self.assertNotIn("foreignobject", cleaned_svg.lower())
+        self.assertNotIn("javascript", cleaned_svg.lower())
+        self.assertNotIn("evil.example", cleaned_svg.lower())
+        self.assertIn("url(#g1)", cleaned_svg)
+        self.assertIn('href="#g1"', cleaned_svg)
+
+        with self.assertRaises(ValueError):
+            _sanitize_svg_text("<svg><scr<script/>ipt>alert(1)</script></svg>")
+
+        # 3. Hardened XLSX parser: >256 col cap, DTD/ENTITY rejection, ParseError -> ValueError/400, forged ZIP bomb
+        def _make_xlsx(sheet_xml: bytes, *, shared_xml: bytes | None = None, forge_size: bool = False) -> bytes:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
+                if shared_xml is not None:
+                    zf.writestr("xl/sharedStrings.xml", shared_xml)
+            raw = bytearray(buf.getvalue())
+            if forge_size:
+                # Zero out uncompressed size fields in local & central headers to prove we don't trust header metadata
+                raw[22:26] = b"\x01\x00\x00\x00"
+            return bytes(raw)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", ResourceWarning)
+            with tempfile.TemporaryDirectory(prefix="cantir_kb_scale_") as td:
+                store = GovernanceStore(Path(td))
+                try:
+                    ws = store.create_workspace(name="Scale & Ingest Hardening WS")
+                    ws_id = ws.workspace_id
+
+                    # >256 columns (ZZZZZ1 -> StoreValidationError / ValueError, zero OOM!)
+                    wide_xlsx = _make_xlsx(
+                        b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                        b'<sheetData><row><c r="A1" t="inlineStr"><is><t>ok</t></is></c>'
+                        b'<c r="ZZZZZ1" t="inlineStr"><is><t>boom</t></is></c></row></sheetData></worksheet>'
+                    )
+                    with self.assertRaises((StoreValidationError, ValueError)):
+                        store.save_uploaded_file(workspace_id=ws_id, filename="wide.xlsx", raw_bytes=wide_xlsx, bu_id="ecom_bu")
+
+                    # DTD / ENTITY inside XLSX -> rejected
+                    xxe_xlsx = _make_xlsx(b'<!DOCTYPE worksheet [<!ENTITY x "y">]><worksheet/>')
+                    with self.assertRaises((StoreValidationError, ValueError)):
+                        store.save_uploaded_file(workspace_id=ws_id, filename="xxe.xlsx", raw_bytes=xxe_xlsx, bu_id="ecom_bu")
+
+                    # Corrupt XML -> ET.ParseError mapped to StoreValidationError/ValueError (HTTP 400)
+                    corrupt_xlsx = _make_xlsx(b"<worksheet><broken")
+                    with self.assertRaises((StoreValidationError, ValueError)):
+                        store.save_uploaded_file(workspace_id=ws_id, filename="corrupt.xlsx", raw_bytes=corrupt_xlsx, bu_id="ecom_bu")
+
+                    # Streaming unzip cap blocks >10MiB entry even if compressed tightly (<20KB zip)
+                    huge_sheet = b'<worksheet><sheetData><row><c r="A1"><v>' + (b"A" * (11 * 1024 * 1024)) + b"</v></c></row></sheetData></worksheet>"
+                    bomb_xlsx = _make_xlsx(huge_sheet)
+                    self.assertLess(len(bomb_xlsx), 200_000)  # tiny compressed bomb!
+                    with self.assertRaises((StoreValidationError, ValueError)):
+                        store.save_uploaded_file(workspace_id=ws_id, filename="bomb.xlsx", raw_bytes=bomb_xlsx, bu_id="ecom_bu")
+
+                    # 4. FTS5 PEP starvation fix + catalog pagination + focused ego-graph cap (max_nodes)
+                    for i in range(120):
+                        store.create_kb_asset(
+                            workspace_id=ws_id,
+                            title_zh=f"财务绝密文档 STARVEKEY99 #{i}",
+                            asset_kind="glossary",
+                            library_scope="fin_bu",
+                            summary_zh="STARVEKEY99 财务绝密条款",
+                            content_md="STARVEKEY99 STARVEKEY99 仅财务部可见",
+                            access_tier="PRIVATE_NEVER_CROSS",
+                            owner_bu="fin_bu",
+                            keywords=["STARVEKEY99"],
+                        )
+                    shared_needle = store.create_kb_asset(
+                        workspace_id=ws_id,
+                        title_zh="跨部门共享口径 STARVEKEY99",
+                        asset_kind="glossary",
+                        library_scope="shared",
+                        summary_zh="STARVEKEY99 共享术语",
+                        content_md="STARVEKEY99 公开共享规范",
+                        access_tier="SHARED_CONTRACT",
+                        owner_bu="federation_mediator",
+                        keywords=["STARVEKEY99"],
+                    )
+
+                    # Without SQL-level PEP filter before LIMIT, 120 fin_bu private rows would starve ecom_bu to 0 hits!
+                    ecom_hits = store.search_kb_bm25(ws_id, query="STARVEKEY99", actor_bu="ecom_bu", limit=5)
+                    self.assertEqual([h.asset_id for h in ecom_hits], [shared_needle.asset_id])
+
+                    # Paginated get_kb_catalog(limit, cursor)
+                    p1 = store.get_kb_catalog(ws_id, actor_bu="fin_bu", include_content=False, limit=5, cursor="0")
+                    p2 = store.get_kb_catalog(ws_id, actor_bu="fin_bu", include_content=False, limit=5, cursor="5")
+                    ids1 = [a.asset_id for a in p1.glossary_assets + p1.doc_multimodal_assets]
+                    ids2 = [a.asset_id for a in p2.glossary_assets + p2.doc_multimodal_assets]
+                    self.assertEqual(len(ids1), 5)
+                    self.assertEqual(len(ids2), 5)
+                    self.assertTrue(set(ids1).isdisjoint(set(ids2)))
+                    with self.assertRaises(StoreValidationError):
+                        store.get_kb_catalog(ws_id, actor_bu="fin_bu", cursor="-1")
+
+                    # Focused ego-graph caps >120 assets cleanly to <= max_nodes with zero dangling edges!
+                    g_capped = store.build_kb_graph(
+                        ws_id,
+                        actor_bu="fin_bu",
+                        actor_role="bu_analyst",
+                        max_nodes=35,
+                        focus_node_id=f"asset:{shared_needle.asset_id}",
+                    )
+                    self.assertLessEqual(len(g_capped.nodes), 35)
+                    kept_ids = {n.id for n in g_capped.nodes}
+                    self.assertIn(f"asset:{shared_needle.asset_id}", kept_ids)
+                    for edge in g_capped.edges:
+                        self.assertIn(edge.source, kept_ids)
+                        self.assertIn(edge.target, kept_ids)
+                finally:
+                    store.close()
+            res_warns = [w for w in caught if issubclass(w.category, ResourceWarning)]
+            self.assertEqual(res_warns, [], msg=f"Unexpected ResourceWarnings: {res_warns}")
 
 
 if __name__ == "__main__":
