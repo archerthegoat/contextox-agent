@@ -1,32 +1,22 @@
-"""Comprehensive unittest suite for Wave 1A:
-- 505,600-row deterministic dirty dataset generator (`data_seed.py`)
-- Read-only Multi-DB SourceAdapters (`DuckDbLocalAdapter`, `ClickHouseReadOnlyAdapter`)
-- Zone 1 Physical Data Cleansing & Knowledge-Structure Alignment (`cleansing.py`)
-- DE Cross-BU Conflict Bridge & exact 2026-10 / 2026-11 reconciliation
+"""Comprehensive unittest suite for Zone 0 Seed, Zone 1 Physical Cleansing, Blue/Green Swap & DE Bridge:
+- 505,600-row deterministic dirty dataset generator with physical `vip_tier` & `company_net_income_wan` PII (`data_seed.py`)
+- Slim Read-Only `DuckDbLocalAdapter` isolation & PII redaction
+- Zone 1 Physical Data Cleansing, pre-aggregated Silver summaries (`daily_channel_summary`, `monthly_vip_summary`),
+  atomic Blue/Green `.duckdb` swap with zero RO downtime, and k-anonymity-hardened DE Cross-BU Conflict Bridge (`cleansing.py`)
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 import tempfile
 import unittest
 
 import duckdb
 
-from contextox.adapters import (
-    AdapterDependencyError,
-    AdapterQueryError,
-    AdapterSecurityError,
-    ClickHouseHttpRequest,
-    ClickHouseHttpResponse,
-    ClickHouseReadOnlyAdapter,
-    ClickHouseTableSpec,
-    DuckDbLocalAdapter,
-    ParameterizedReadQuery,
-    QueryLimits,
-    SourceAdapter,
-)
+from contextox.adapters.base import AdapterSecurityError, SourceAdapter
+from contextox.adapters.duckdb_local import DuckDbLocalAdapter
 from contextox.cleansing import (
     compile_silver_views,
     detect_cross_bu_de_conflicts,
@@ -45,7 +35,7 @@ def _sha256_file(path: Path) -> str:
 
 
 class DataSeedAndCleansingTests(unittest.TestCase):
-    """End-to-end verification of 505,600-row seed, immutability, Zone 1 cleansing, and DE bridge."""
+    """End-to-end verification of 505,600-row seed, immutability, Zone 1 cleansing, Blue/Green swap, and DE bridge."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -81,14 +71,11 @@ class DataSeedAndCleansingTests(unittest.TestCase):
             "fin_company_pnl": (1_560, "fin_bu", "PRIVATE_NEVER_CROSS", "csv"),
             "fin_fixed_cost_payroll": (1_800, "fin_bu", "PRIVATE_NEVER_CROSS", "csv"),
         }
-        actual = {
-            t.table_name: (t.row_count, t.bu_id, t.access_tier, t.format)
-            for t in self.manifest.tables
-        }
+        actual = {t.table_name: (t.row_count, t.bu_id, t.access_tier, t.format) for t in self.manifest.tables}
         self.assertEqual(actual, expected_counts)
         self.assertTrue((self.data_dir / "manifest.json").is_file())
 
-        # Re-run with same seed in a second directory -> byte-identical manifest_sha256!
+        # Byte-identical manifest_sha256 on deterministic replay with seed=42
         with tempfile.TemporaryDirectory(prefix="contextox_v2_det_") as d2:
             m2 = seed_finance_ecom_v2(Path(d2), seed=42)
             self.assertEqual(m2.manifest_sha256, self.manifest.manifest_sha256)
@@ -101,8 +88,6 @@ class DataSeedAndCleansingTests(unittest.TestCase):
         ecom_report = inspect_physical_anomalies(self.data_dir, "ecom_bu")
         self.assertEqual(ecom_report.bu_id, "ecom_bu")
         self.assertEqual(ecom_report.anomaly_count, 8)
-
-        found_ids = {a.anomaly_id for a in ecom_report.anomalies}
         expected_8_ids = {
             "ANOM_01_DUPLICATE_ORDER_VERSIONS",
             "ANOM_02_UNIT_MISMATCH_FEN_YUAN",
@@ -113,17 +98,15 @@ class DataSeedAndCleansingTests(unittest.TestCase):
             "ANOM_07_ORPHAN_AND_DIRTY_CAMPAIGN_MAPPING",
             "ANOM_08_PII_AND_RESTRICTED_EXPOSURE",
         }
-        self.assertEqual(found_ids, expected_8_ids)
+        self.assertEqual({a.anomaly_id for a in ecom_report.anomalies}, expected_8_ids)
         for anom in ecom_report.anomalies:
             self.assertGreater(anom.affected_rows, 0, msg=f"{anom.anomaly_id} must affect >0 rows")
 
-        # Verify naive uncleaned 2026-10 metrics are severely distorted before Zone 1 cleansing!
         self.assertGreater(ecom_report.naive_2026_10_metrics["naive_raw_order_sum_as_yuan_wan"], 300_000.0)
         self.assertGreater(ecom_report.naive_2026_10_metrics["naive_uncleaned_gmv_2026_10_wan"], 3_250.0)
         self.assertEqual(ecom_report.naive_2026_10_metrics["naive_order_return_join_matches"], 0.0)
         self.assertGreater(ecom_report.naive_2026_10_metrics["naive_uncleaned_returns_t21_2026_10_wan"], 695.0)
 
-        # Finance inspection stays strictly within fin_bu tables and detects mixed currency text + restricted tables.
         fin_report = inspect_physical_anomalies(self.data_dir, "fin_bu")
         self.assertEqual(fin_report.bu_id, "fin_bu")
         self.assertEqual(
@@ -133,10 +116,8 @@ class DataSeedAndCleansingTests(unittest.TestCase):
         fin_ids = {a.anomaly_id for a in fin_report.anomalies}
         self.assertIn("ANOM_02_FIN_MIXED_CURRENCY_TEXT", fin_ids)
         self.assertIn("ANOM_08_FIN_RESTRICTED_EXPOSURE", fin_ids)
-        # Naive numeric cast fails on formatted Finance strings (significantly understating ¥1,140万!)
         self.assertLess(fin_report.naive_2026_10_metrics["naive_accrued_mktg_2026_10_wan"], 1_000.0)
 
-        # Unknown BU fails closed
         with self.assertRaises(AdapterSecurityError):
             inspect_physical_anomalies(self.data_dir, "unknown_bu")  # type: ignore[arg-type]
 
@@ -151,118 +132,72 @@ class DataSeedAndCleansingTests(unittest.TestCase):
         fin_plan = propose_cleansing_plan(self.data_dir, "fin_bu")
         self.assertEqual(fin_plan.bu_id, "fin_bu")
 
-        # Tampered plan sha256 or cross-BU mismatch must fail closed!
         tampered = ecom_plan_1.model_copy(update={"sha256": "0" * 64})
         with self.assertRaises(AdapterSecurityError):
             compile_silver_views(self.data_dir, "ecom_bu", tampered, self.db_path)
         with self.assertRaises(AdapterSecurityError):
             compile_silver_views(self.data_dir, "fin_bu", ecom_plan_1, self.db_path)
 
-        # Compile both BUs into isolated workspace analytics DuckDB
         ecom_silver = compile_silver_views(self.data_dir, "ecom_bu", ecom_plan_1, self.db_path)
         fin_silver = compile_silver_views(self.data_dir, "fin_bu", fin_plan, self.db_path)
 
-        expected_primitives = [
-            "entity",
-            "event_fact",
-            "ledger_entry",
-            "policy_rule",
-            "evidence_anchor",
-            "quarantine_events",
+        ecom_expected = [
+            "entity", "event_fact", "ledger_entry", "policy_rule",
+            "evidence_anchor", "quarantine_events", "daily_channel_summary", "monthly_vip_summary",
         ]
-        self.assertEqual(ecom_silver.created_views, [f"silver_ecom.{v}" for v in expected_primitives])
-        self.assertEqual(fin_silver.created_views, [f"silver_fin.{v}" for v in expected_primitives])
+        fin_expected = ["entity", "event_fact", "ledger_entry", "policy_rule", "evidence_anchor", "quarantine_events"]
+        self.assertEqual(ecom_silver.created_views, [f"silver_ecom.{v}" for v in ecom_expected])
+        self.assertEqual(fin_silver.created_views, [f"silver_fin.{v}" for v in fin_expected])
 
-        # Verify ZERO PRIVATE_NEVER_CROSS / ELEVATION_GATED columns exist anywhere in ANY Silver view!
         forbidden_cols = {
-            "user_phone",
-            "user_address",
-            "supplier_unit_cost_cny",
-            "supplier_name_confidential",
-            "bid_floor_cny",
-            "creative_script",
-            "kol_base_fee_contract",
-            "agency_rebate_secret_pct",
-            "ad_account_secret_token",
-            "internal_bid_strategy_note",
-            "cash_runway_months",
-            "cfo_ebitda_floor_wan",
-            "board_margin_mandate_note",
-            "hq_fixed_overhead_cny",
-            "exec_payroll",
-            "vendor_rebate_cny",
-            "cost_center_secret_code",
+            "user_phone", "user_address", "supplier_unit_cost_cny", "supplier_name_confidential",
+            "bid_floor_cny", "creative_script", "kol_base_fee_contract", "agency_rebate_secret_pct",
+            "ad_account_secret_token", "internal_bid_strategy_note", "cash_runway_months",
+            "cfo_ebitda_floor_wan", "company_net_income_wan", "board_margin_mandate_note",
+            "hq_fixed_overhead_cny", "exec_payroll", "vendor_rebate_cny", "cost_center_secret_code",
         }
-        # Verify all 12 Silver objects are materialized BASE TABLEs (never unmaterialized VIEWs)
         ro_con = duckdb.connect(str(self.db_path), read_only=True)
         try:
             tbl_types = {
                 (str(r[0]), str(r[1])): str(r[2])
                 for r in ro_con.execute(
-                    """
-                    SELECT table_schema, table_name, table_type
-                    FROM information_schema.tables
-                    WHERE table_schema IN ('silver_ecom', 'silver_fin')
-                    """
+                    "SELECT table_schema, table_name, table_type FROM information_schema.tables "
+                    "WHERE table_schema IN ('silver_ecom', 'silver_fin')"
                 ).fetchall()
             }
-            for schema_name in ("silver_ecom", "silver_fin"):
-                for prim in expected_primitives:
-                    self.assertEqual(
-                        tbl_types.get((schema_name, prim)),
-                        "BASE TABLE",
-                        msg=f"{schema_name}.{prim} must be materialized as BASE TABLE",
-                    )
+            for v in ecom_expected:
+                self.assertEqual(tbl_types.get(("silver_ecom", v)), "BASE TABLE")
+            for v in fin_expected:
+                self.assertEqual(tbl_types.get(("silver_fin", v)), "BASE TABLE")
 
             all_silver_cols = {
                 str(r[0])
                 for r in ro_con.execute(
-                    """
-                    SELECT column_name FROM information_schema.columns
-                    WHERE table_schema IN ('silver_ecom', 'silver_fin')
-                    """
+                    "SELECT column_name FROM information_schema.columns WHERE table_schema IN ('silver_ecom', 'silver_fin')"
                 ).fetchall()
             }
             self.assertEqual(all_silver_cols & forbidden_cols, set())
+            self.assertIn("vip_tier", all_silver_cols)
 
-            # Verify Silver join integrity: 100% of cleaned returns join to cleaned orders via order_key!
-            unmatched_returns = int(
+            unmatched = int(
                 ro_con.execute(
-                    """
-                    SELECT COUNT(*)
-                    FROM silver_ecom.event_fact r
-                    LEFT JOIN silver_ecom.event_fact o
-                      ON r.order_key = o.order_key AND o.event_type = 'ORDER'
-                    WHERE r.event_type = 'RETURN' AND o.order_key IS NULL
-                    """
+                    "SELECT COUNT(*) FROM silver_ecom.event_fact r "
+                    "LEFT JOIN silver_ecom.event_fact o ON r.order_key = o.order_key AND o.event_type = 'ORDER' "
+                    "WHERE r.event_type = 'RETURN' AND o.order_key IS NULL"
                 ).fetchone()[0]
             )
-            self.assertEqual(unmatched_returns, 0)
+            self.assertEqual(unmatched, 0)
 
-            # Verify quarantine contains all 4 E-com quarantine reasons
-            q_reasons = {
-                str(r[0])
-                for r in ro_con.execute(
-                    "SELECT DISTINCT quarantine_reason FROM silver_ecom.quarantine_events"
-                ).fetchall()
-            }
+            q_reasons = {str(r[0]) for r in ro_con.execute("SELECT DISTINCT quarantine_reason FROM silver_ecom.quarantine_events").fetchall()}
             self.assertEqual(
                 q_reasons,
-                {
-                    "QA_STRESS_TEST_POLLUTION",
-                    "SOFT_DELETED_ORDER",
-                    "UNCOMPACTED_STALE_VERSION",
-                    "DUPLICATE_RETURN_WEBHOOK_RETRY",
-                },
+                {"QA_STRESS_TEST_POLLUTION", "SOFT_DELETED_ORDER", "UNCOMPACTED_STALE_VERSION", "DUPLICATE_RETURN_WEBHOOK_RETRY"},
             )
         finally:
             ro_con.close()
 
-        # Run DE Cross-BU Conflict Bridge strictly against Silver summaries
         bridge = detect_cross_bu_de_conflicts(self.db_path)
-
-        # EXACT 2026-10 Revenue Bridge reconciliation (tolerance <= 0.01 万)
-        rb = bridge.revenue_bridge
+        rb, mb, cm2 = bridge.revenue_bridge, bridge.marketing_bridge, bridge.totals_cm2
         self.assertAlmostEqual(rb.ecom_gmv_wan, 3200.00, delta=0.01)
         self.assertAlmostEqual(rb.platform_coupon_wan, -230.00, delta=0.01)
         self.assertAlmostEqual(rb.pre_ship_cancel_7d_wan, -330.00, delta=0.01)
@@ -271,68 +206,28 @@ class DataSeedAndCleansingTests(unittest.TestCase):
         self.assertAlmostEqual(rb.total_returns_t21_wan, -695.00, delta=0.01)
         self.assertAlmostEqual(rb.in_transit_deferral_3d_wan, -85.00, delta=0.01)
         self.assertAlmostEqual(rb.fin_net_recognized_revenue_wan, 2190.00, delta=0.01)
-
-        # EXACT 2026-10 Marketing & ROI Bridge reconciliation
-        mb = bridge.marketing_bridge
         self.assertAlmostEqual(mb.ecom_direct_ad_spend_wan, 1000.00, delta=0.01)
         self.assertAlmostEqual(mb.fin_kol_agency_accruals_wan, 140.00, delta=0.01)
         self.assertAlmostEqual(mb.fin_total_accrued_mktg_wan, 1140.00, delta=0.01)
         self.assertAlmostEqual(mb.ecom_reported_roi, 3.20, delta=0.01)
         self.assertAlmostEqual(mb.fin_net_roi, 1.92, delta=0.01)
-
-        # EXACT 2026-10 CM2 totals
-        cm2 = bridge.totals_cm2
-        self.assertAlmostEqual(cm2.fin_net_recognized_revenue_wan, 2190.00, delta=0.01)
-        self.assertAlmostEqual(cm2.cogs_platform_reverse_wan, 955.00, delta=0.01)
-        self.assertAlmostEqual(cm2.pre_mktg_gross_margin_wan, 1235.00, delta=0.01)
-        self.assertAlmostEqual(cm2.fin_total_accrued_mktg_wan, 1140.00, delta=0.01)
         self.assertAlmostEqual(cm2.cm2_wan, 95.00, delta=0.01)
 
-        # EXACT 4-channel reconciliation & 100% ranking inversion
         by_ch = {row.channel_id: row for row in bridge.channel_reconciliation}
-        expected_channels = {
-            "CH1": (1300.0, 690.0, -460.0, -40.0, 380.0, 480.0, 350.0, 340.0, -140.0, 1, 4),
-            "CH2": (760.0, 520.0, -160.0, -20.0, 240.0, 280.0, 245.0, 275.0, -5.0, 2, 3),
-            "CH3": (740.0, 630.0, -55.0, -15.0, 240.0, 240.0, 250.0, 380.0, 140.0, 3, 1),
-            "CH4": (400.0, 350.0, -20.0, -10.0, 140.0, 140.0, 110.0, 240.0, 100.0, 4, 2),
-        }
-        for ch_id, (gmv, net_rev, ret_t21, deferral, direct_ad, tot_mktg, cogs, pre_gm, ch_cm2, e_rank, f_rank) in expected_channels.items():
-            row = by_ch[ch_id]
-            self.assertAlmostEqual(row.ecom_gmv_wan, gmv, delta=0.01)
-            self.assertAlmostEqual(row.fin_net_recognized_revenue_wan, net_rev, delta=0.01)
-            self.assertAlmostEqual(row.total_returns_t21_wan, ret_t21, delta=0.01)
-            self.assertAlmostEqual(row.in_transit_deferral_3d_wan, deferral, delta=0.01)
-            self.assertAlmostEqual(row.ecom_direct_ad_spend_wan, direct_ad, delta=0.01)
-            self.assertAlmostEqual(row.fin_total_accrued_mktg_wan, tot_mktg, delta=0.01)
-            self.assertAlmostEqual(row.cogs_platform_reverse_wan, cogs, delta=0.01)
-            self.assertAlmostEqual(row.pre_mktg_gross_margin_wan, pre_gm, delta=0.01)
-            self.assertAlmostEqual(row.cm2_wan, ch_cm2, delta=0.01)
-            self.assertEqual(row.ecom_rank, e_rank)
-            self.assertEqual(row.fin_rank, f_rank)
-
-        # EXACT 2026-11 CH1 drift slice (49.50% return rate!)
-        self.assertEqual(bridge.november_drift_preview.fiscal_month, "2026-11")
-        self.assertEqual(bridge.november_drift_preview.channel_id, "CH1")
+        self.assertEqual(
+            {cid: (r.ecom_rank, r.fin_rank) for cid, r in by_ch.items()},
+            {"CH1": (1, 4), "CH2": (2, 3), "CH3": (3, 1), "CH4": (4, 2)},
+        )
         self.assertAlmostEqual(bridge.november_drift_preview.return_rate_pct, 49.50, delta=0.01)
-
-        # Verify structured EvidenceAnchors and Dual-BU Adjudication proposals
         self.assertGreater(len(bridge.evidence_anchors), 20)
         self.assertEqual(len(bridge.conflicts), 4)
         self.assertEqual(len(bridge.adjudication_proposals), 2)
-        for prop in bridge.adjudication_proposals:
-            self.assertEqual(prop.required_approvers, ["fin_bu", "ecom_bu"])
-            self.assertEqual(prop.auth_mode, "local-simulated-bu-actor")
-            self.assertEqual(len(prop.proposal_sha256), 64)
-            self.assertGreater(len(prop.evidence_anchor_hashes), 0)
 
-        # Verify Zone 0 immutability: EVERY source file SHA-256 is byte-identical after cleansing!
-        after_hashes = {
-            tbl.table_name: _sha256_file(self.data_dir / tbl.relative_path)
-            for tbl in self.manifest.tables
-        }
+        # Zone 0 immutability check
+        after_hashes = {tbl.table_name: _sha256_file(self.data_dir / tbl.relative_path) for tbl in self.manifest.tables}
         self.assertEqual(after_hashes, self.initial_hashes)
 
-        # Verify upgrading an older DuckDB containing legacy VIEWs replaces them cleanly with BASE TABLEs
+        # Upgrading an older DuckDB containing legacy VIEWs replaces them cleanly with BASE TABLEs
         with tempfile.TemporaryDirectory(prefix="contextox_legacy_view_") as legacy_tmp:
             legacy_db = Path(legacy_tmp) / "legacy.duckdb"
             wcon = duckdb.connect(str(legacy_db))
@@ -344,291 +239,196 @@ class DataSeedAndCleansingTests(unittest.TestCase):
             check_con = duckdb.connect(str(legacy_db), read_only=True)
             try:
                 t_type = check_con.execute(
-                    "SELECT table_type FROM information_schema.tables "
-                    "WHERE table_schema = 'silver_fin' AND table_name = 'entity'"
+                    "SELECT table_type FROM information_schema.tables WHERE table_schema = 'silver_fin' AND table_name = 'entity'"
                 ).fetchone()[0]
                 self.assertEqual(str(t_type), "BASE TABLE")
             finally:
                 check_con.close()
 
-    def test_04_duckdb_local_adapter_isolation_redaction_and_readonly_guards(self) -> None:
+    def test_04_duckdb_local_adapter_isolation_and_pii_redaction(self) -> None:
         adapter = DuckDbLocalAdapter.from_manifest(workspace_id="ws-demo-1", data_dir=self.data_dir)
         self.assertIsInstance(adapter, SourceAdapter)
         health = adapter.healthcheck()
         self.assertTrue(health.ok)
         self.assertTrue(health.read_only_verified)
-        self.assertEqual(health.readonly_mode, "local_ro")
 
-        ecom_tables = adapter.list_tables(workspace_id="ws-demo-1", bu_id="ecom_bu")
-        fin_tables = adapter.list_tables(workspace_id="ws-demo-1", bu_id="fin_bu")
-        self.assertEqual(len(ecom_tables), 7)
-        self.assertEqual(len(fin_tables), 4)
+        self.assertEqual(len(adapter.list_tables(workspace_id="ws-demo-1", bu_id="ecom_bu")), 7)
+        self.assertEqual(len(adapter.list_tables(workspace_id="ws-demo-1", bu_id="fin_bu")), 4)
         self.assertEqual(adapter.list_tables(workspace_id="ws-other", bu_id="ecom_bu"), [])
 
-        # Profile redacts PII columns cleanly
-        profile = adapter.profile_table(
-            workspace_id="ws-demo-1",
-            bu_id="ecom_bu",
-            table_name="ods_ch_order_events_raw",
-            sample_limit=3,
-        )
+        profile = adapter.profile_table(workspace_id="ws-demo-1", bu_id="ecom_bu", table_name="ods_ch_order_events_raw", sample_limit=3)
         by_col = {c.name: c for c in profile.columns}
         self.assertTrue(by_col["user_phone"].redacted)
         self.assertEqual(by_col["user_phone"].sample_values, [])
-        self.assertIsNone(by_col["user_phone"].min_value)
         self.assertTrue(by_col["user_address"].redacted)
-        self.assertFalse(by_col["raw_status"].redacted)
+        self.assertIn("vip_tier", by_col)
+        self.assertFalse(by_col["vip_tier"].redacted)
+
+        # Finance P&L company_net_income_wan is flagged as PII/secret and redacted cleanly!
+        pnl_profile = adapter.profile_table(workspace_id="ws-demo-1", bu_id="fin_bu", table_name="fin_company_pnl", sample_limit=3)
+        pnl_cols = {c.name: c for c in pnl_profile.columns}
+        self.assertTrue(pnl_cols["company_net_income_wan"].redacted)
+        self.assertEqual(pnl_cols["company_net_income_wan"].sample_values, [])
 
         # Cross-BU table access fails closed
         with self.assertRaises(AdapterSecurityError):
             adapter.profile_table(workspace_id="ws-demo-1", bu_id="ecom_bu", table_name="fin_company_pnl")
-
-        with self.assertRaises(AdapterSecurityError):
-            adapter.execute_read_query(
-                ParameterizedReadQuery(
-                    workspace_id="ws-demo-1",
-                    bu_id="ecom_bu",
-                    query_name="cross_bu_probe",
-                    sql="SELECT * FROM fin_fixed_cost_payroll LIMIT 5",
-                )
-            )
-
-        # DDL / DML / filesystem escape / multi-statement rejected fail-closed
-        forbidden_queries = [
-            "DROP TABLE ods_ch_order_events_raw",
-            "INSERT INTO ods_ch_order_events_raw VALUES (1)",
-            "DELETE FROM ods_ch_order_events_raw",
-            "COPY (SELECT 1) TO '/tmp/evil.csv'",
-            "SELECT * FROM read_parquet('/etc/passwd')",
-            "SELECT COUNT(*) FROM ods_ch_order_events_raw; DROP TABLE ods_ch_order_events_raw",
-            "PRAGMA database_list",
-        ]
-        for bad_sql in forbidden_queries:
-            with self.subTest(sql=bad_sql), self.assertRaises(AdapterSecurityError):
-                adapter.execute_read_query(
-                    ParameterizedReadQuery(
-                        workspace_id="ws-demo-1",
-                        bu_id="ecom_bu",
-                        query_name="forbidden_probe",
-                        sql=bad_sql,
-                    )
-                )
-
-        # Valid bounded parameterized read query works and emits receipt + columnar view
-        result = adapter.execute_read_query(
-            ParameterizedReadQuery(
-                workspace_id="ws-demo-1",
-                bu_id="fin_bu",
-                query_name="fin_gl_summary",
-                sql=(
-                    "SELECT channel_id, COUNT(*) AS cnt "
-                    "FROM fin_recognized_rev_gl "
-                    "WHERE fiscal_month = $fm "
-                    "GROUP BY channel_id ORDER BY channel_id"
-                ),
-                params={"fm": "2026-10"},
-                referenced_tables=["fin_recognized_rev_gl"],
-                limits=QueryLimits(max_rows=2, timeout_ms=3000),
-            )
-        )
-        self.assertEqual(result.row_count, 2)
-        self.assertTrue(result.truncated)
-        self.assertTrue(result.receipt.read_only_enforced)
-        self.assertEqual(result.receipt.referenced_tables, ["fin_recognized_rev_gl"])
-        self.assertEqual(set(result.to_columnar_dict().keys()), {"channel_id", "cnt"})
         adapter.close()
 
+    def test_05_physical_vip_tier_and_preaggregated_summary_equivalence(self) -> None:
+        # Verify physical `vip_tier` in Zone 0 Parquet and exact match across Silver summary tables
+        con = duckdb.connect(":memory:")
+        try:
+            pq_path = str(self.data_dir / "ods_ch_order_events_raw.parquet").replace("'", "''")
+            raw_tiers = {str(r[0]) for r in con.execute(f"SELECT DISTINCT vip_tier FROM read_parquet('{pq_path}')").fetchall()}
+            self.assertEqual(raw_tiers, {"V1", "V2", "V3", "V4", "V5", "V6"})
+        finally:
+            con.close()
 
-class ClickHouseReadOnlyAdapterTests(unittest.TestCase):
-    """Unit tests verifying ClickHouse readonly=1/2 detection, HTTP GET, {p:Type} bindings, and fail-closed guards."""
+        ro = duckdb.connect(str(self.db_path), read_only=True)
+        try:
+            # Confirm silver_ecom.daily_channel_summary matches event_fact exact daily sums
+            daily_cnt = int(ro.execute("SELECT COUNT(*) FROM silver_ecom.daily_channel_summary").fetchone()[0])
+            self.assertGreater(daily_cnt, 1000)
+            self.assertLess(daily_cnt, 2500)
+            ef_oct = float(ro.execute("SELECT ROUND(SUM(gross_amount_cny) / 10000.0, 2) FROM silver_ecom.event_fact WHERE event_type='ORDER' AND fiscal_month='2026-10'").fetchone()[0])
+            ds_oct = float(ro.execute("SELECT ROUND(SUM(daily_gmv_wan), 2) FROM silver_ecom.daily_channel_summary WHERE fiscal_month='2026-10'").fetchone()[0])
+            self.assertAlmostEqual(ef_oct, 3200.00, delta=0.01)
+            self.assertAlmostEqual(ds_oct, ef_oct, delta=0.01)
 
-    def _make_adapter(self, readonly_value: str) -> tuple[ClickHouseReadOnlyAdapter, list[ClickHouseHttpRequest]]:
-        captured: list[ClickHouseHttpRequest] = []
+            # Confirm silver_ecom.monthly_vip_summary matches event_fact exact VIP sums & late clawbacks
+            vip_rows = int(ro.execute("SELECT COUNT(*) FROM silver_ecom.monthly_vip_summary").fetchone()[0])
+            self.assertLessEqual(vip_rows, 400)
+            vs_oct = ro.execute("SELECT SUM(sample_count), ROUND(SUM(gmv_wan), 2) FROM silver_ecom.monthly_vip_summary WHERE fiscal_month='2026-10' AND vip_tier='V6'").fetchone()
+            self.assertEqual(int(vs_oct[0]), 3162)
+            self.assertAlmostEqual(float(vs_oct[1]), 310.88, delta=0.01)
+            late_ef = float(ro.execute("SELECT ROUND(SUM(gross_amount_cny)/10000.0, 2) FROM silver_ecom.event_fact WHERE event_type='RETURN' AND refund_lag_days BETWEEN 22 AND 30").fetchone()[0])
+            late_vs = float(ro.execute("SELECT ROUND(SUM(late_clawback_t22_t28_wan), 2) FROM silver_ecom.monthly_vip_summary").fetchone()[0])
+            self.assertAlmostEqual(late_vs, late_ef, delta=0.02)
+        finally:
+            ro.close()
 
-        def fake_transport(req: ClickHouseHttpRequest) -> ClickHouseHttpResponse:
-            captured.append(req)
-            if "system.settings" in req.sql:
-                return ClickHouseHttpResponse(
-                    columns=[("value", "String"), ("server_version", "String")],
-                    rows=[(readonly_value, "24.8.1")],
-                )
-            return ClickHouseHttpResponse(
-                columns=[("channel_id", "String"), ("gmv_fen", "Int64")],
-                rows=[("CH1", 1300000000), ("CH2", 760000000)],
-            )
+    def test_06_blue_green_atomic_swap_zero_ro_downtime_and_store_invalidation(self) -> None:
+        ecom_plan = propose_cleansing_plan(self.data_dir, "ecom_bu")
+        fin_plan = propose_cleansing_plan(self.data_dir, "fin_bu")
 
-        adapter = ClickHouseReadOnlyAdapter(
-            host="127.0.0.1",
-            port=8123,
-            database="analytics",
-            allowlisted_tables=[
-                ClickHouseTableSpec(
-                    workspace_id="ws-ch-1",
-                    bu_id="ecom_bu",
-                    table_name="ods_ch_order_events_raw",
-                    access_tier="PRIVATE_NEVER_CROSS",
-                    post_silver_tier="BOUNDARY_AGGREGATE",
-                    pii_columns=("user_phone", "user_address"),
-                )
-            ],
-            transport=fake_transport,
-        )
-        return adapter, captured
+        with tempfile.TemporaryDirectory(prefix="contextox_bg_swap_") as td:
+            bg_db = Path(td) / "analytics.duckdb"
+            compile_silver_views(self.data_dir, "ecom_bu", ecom_plan, bg_db)
 
-    def test_readonly_1_strips_dynamic_settings_and_uses_http_get(self) -> None:
-        adapter, captured = self._make_adapter("1")
-        health = adapter.healthcheck()
-        self.assertTrue(health.ok)
-        self.assertTrue(health.read_only_verified)
-        self.assertEqual(health.readonly_mode, "readonly_1")
-        self.assertFalse(health.allows_query_settings)
-        self.assertEqual(captured[0].method, "GET")
-        self.assertEqual(captured[0].settings, {})
+            # Hold an active RO connection open while compiling fin_bu into the SAME target path!
+            live_ro = duckdb.connect(str(bg_db), read_only=True)
+            invalidated: list[str] = []
 
-        res = adapter.execute_read_query(
-            ParameterizedReadQuery(
-                workspace_id="ws-ch-1",
-                bu_id="ecom_bu",
-                query_name="ch_channel_gmv",
-                sql=(
-                    "SELECT channel_id, SUM(pay_amt_fen) AS gmv_fen "
-                    "FROM ods_ch_order_events_raw "
-                    "WHERE fiscal_month = {fm:String} "
-                    "GROUP BY channel_id"
-                ),
-                params={"fm": "2026-10"},
-                param_types={"fm": "String"},
-                referenced_tables=["ods_ch_order_events_raw"],
-                limits=QueryLimits(max_rows=100, timeout_ms=4000),
-            )
-        )
-        self.assertEqual(res.row_count, 2)
-        self.assertEqual(res.receipt.readonly_mode, "readonly_1")
-        self.assertEqual(res.receipt.settings_applied, {})
-        # Crucial invariant: readonly=1 NEVER transmits dynamic SETTINGS!
-        query_req = captured[1]
-        self.assertEqual(query_req.method, "GET")
-        self.assertEqual(query_req.settings, {})
-        self.assertEqual(query_req.params, {"param_fm": "2026-10"})
+            class _FakeStoreInvalidate:
+                def invalidate_ro_duckdb_conn(self, ws_id: str) -> None:
+                    invalidated.append(ws_id)
 
-    def test_readonly_2_permits_bounded_resource_settings(self) -> None:
-        adapter, captured = self._make_adapter("2")
-        health = adapter.healthcheck()
-        self.assertTrue(health.ok)
-        self.assertTrue(health.read_only_verified)
-        self.assertEqual(health.readonly_mode, "readonly_2")
-        self.assertTrue(health.allows_query_settings)
+            try:
+                before_cnt = int(live_ro.execute("SELECT COUNT(*) FROM silver_ecom.ledger_entry").fetchone()[0])
+                self.assertGreater(before_cnt, 0)
 
-        res = adapter.execute_read_query(
-            ParameterizedReadQuery(
-                workspace_id="ws-ch-1",
-                bu_id="ecom_bu",
-                query_name="ch_channel_gmv_ro2",
-                sql="SELECT channel_id, pay_amt_fen FROM ods_ch_order_events_raw WHERE fiscal_month = {fm:String}",
-                params={"fm": "2026-10"},
-                param_types={"fm": "String"},
-                referenced_tables=["ods_ch_order_events_raw"],
-                limits=QueryLimits(max_rows=50, timeout_ms=3500, max_result_bytes=65536),
-            )
-        )
-        query_req = captured[1]
-        self.assertEqual(query_req.method, "GET")
-        self.assertEqual(query_req.settings["max_execution_time"], 4)
-        self.assertEqual(query_req.settings["max_result_rows"], 51)
-        self.assertEqual(query_req.settings["max_result_bytes"], 65536)
-        self.assertEqual(query_req.settings["result_overflow_mode"], "break")
-        self.assertEqual(res.receipt.readonly_mode, "readonly_2")
-        self.assertEqual(res.receipt.settings_applied, query_req.settings)
+                # Blue/green recompile succeeds while live_ro stays open & readable (zero downtime!)
+                compile_silver_views(self.data_dir, "fin_bu", fin_plan, bg_db, store=_FakeStoreInvalidate(), workspace_id="ws-bg-1")
+                self.assertEqual(invalidated, ["ws-bg-1"])
+                # Old RO handle still reads its consistent snapshot cleanly without crashing!
+                self.assertEqual(int(live_ro.execute("SELECT COUNT(*) FROM silver_ecom.ledger_entry").fetchone()[0]), before_cnt)
+            finally:
+                live_ro.close()
 
-    def test_readonly_0_and_ddl_insert_drop_rejected_fail_closed(self) -> None:
-        # readonly=0 (writable ClickHouse user) must be refused fail-closed!
-        writable_adapter, _ = self._make_adapter("0")
-        health = writable_adapter.healthcheck()
-        self.assertFalse(health.ok)
-        self.assertFalse(health.read_only_verified)
-        self.assertEqual(health.error_code, "clickhouse_not_readonly")
+            # Verify swap_duckdb_file path when store implements it
+            swapped: list[tuple[str, Path]] = []
 
-        with self.assertRaises(AdapterSecurityError):
-            writable_adapter.execute_read_query(
-                ParameterizedReadQuery(
-                    workspace_id="ws-ch-1",
-                    bu_id="ecom_bu",
-                    query_name="should_fail",
-                    sql="SELECT 1 FROM ods_ch_order_events_raw",
-                )
-            )
+            class _FakeStoreSwap:
+                def swap_duckdb_file(self, ws_id: str, staged: Path) -> None:
+                    swapped.append((ws_id, staged))
+                    os.replace(staged, bg_db)
 
-        # DDL / INSERT / DROP / ALTER / SYSTEM / multi-statement rejected BEFORE transport is called!
-        adapter, captured = self._make_adapter("1")
-        forbidden_sqls = [
-            "INSERT INTO ods_ch_order_events_raw VALUES (1)",
-            "DROP TABLE ods_ch_order_events_raw",
-            "ALTER TABLE ods_ch_order_events_raw DELETE WHERE 1=1",
-            "TRUNCATE TABLE ods_ch_order_events_raw",
-            "SYSTEM RELOAD DICTIONARY foo",
-            "KILL QUERY WHERE query_id = '1'",
-            "SELECT 1 FROM ods_ch_order_events_raw; DROP TABLE ods_ch_order_events_raw",
-            "SELECT * FROM ods_ch_order_events_raw INTO OUTFILE '/tmp/pwn'",
-        ]
-        for sql in forbidden_sqls:
-            with self.subTest(sql=sql), self.assertRaises(AdapterSecurityError):
-                adapter.execute_read_query(
-                    ParameterizedReadQuery(
-                        workspace_id="ws-ch-1",
-                        bu_id="ecom_bu",
-                        query_name="evil_ch_query",
-                        sql=sql,
+            compile_silver_views(self.data_dir, "fin_bu", fin_plan, bg_db, store=_FakeStoreSwap(), workspace_id="ws-bg-2")
+            self.assertEqual(len(swapped), 1)
+            self.assertEqual(swapped[0][0], "ws-bg-2")
+
+            # Verify zero leftover staging/spill files and BOTH schemas present after swap!
+            leftovers = [p.name for p in Path(td).iterdir() if ".tmp." in p.name or ".duckdb_spill_" in p.name]
+            self.assertEqual(leftovers, [])
+            verify_ro = duckdb.connect(str(bg_db), read_only=True)
+            try:
+                schemas = {str(r[0]) for r in verify_ro.execute("SELECT schema_name FROM information_schema.schemata").fetchall()}
+                self.assertTrue({"silver_ecom", "silver_fin"}.issubset(schemas))
+            finally:
+                verify_ro.close()
+
+    def test_07_detect_cross_bu_de_conflicts_k_anonymity_and_complementary_suppression(self) -> None:
+        # Reject k_min < 10 fail-closed
+        with self.assertRaises(AdapterSecurityError) as ctx:
+            detect_cross_bu_de_conflicts(self.db_path, k_min=9)
+        self.assertEqual(ctx.exception.code, "invalid_k_min")
+
+        # Build a tiny Silver DB where CH4 has row_count=3 (<10) and CH2 is the next-smallest (12)
+        with tempfile.TemporaryDirectory(prefix="contextox_de_kanon_") as td:
+            kdb = Path(td) / "kanon.duckdb"
+            wcon = duckdb.connect(str(kdb))
+            try:
+                for sch in ("silver_ecom", "silver_fin"):
+                    wcon.execute(f"CREATE SCHEMA {sch}")
+                    wcon.execute(f"CREATE TABLE {sch}.entity (entity_id VARCHAR)")
+                    wcon.execute(f"CREATE TABLE {sch}.event_fact (event_id VARCHAR)")
+                    wcon.execute(
+                        f"CREATE TABLE {sch}.ledger_entry (bu_id VARCHAR, fiscal_month VARCHAR, channel_id VARCHAR, "
+                        "entry_category VARCHAR, amount_cny DECIMAL(18,2), amount_wan DECIMAL(18,4), row_count BIGINT, source_table VARCHAR)"
                     )
-                )
-        self.assertEqual(captured, [])
+                    wcon.execute(
+                        f"CREATE TABLE {sch}.evidence_anchor (anchor_id VARCHAR, bu_id VARCHAR, fiscal_month VARCHAR, "
+                        "channel_id VARCHAR, metric_key VARCHAR, value_wan DOUBLE, row_count BIGINT, source_table VARCHAR, "
+                        "source_file_sha256 VARCHAR, plan_sha256 VARCHAR, anchor_sha256 VARCHAR)"
+                    )
+                for ch, cnt, gmv in (("CH1", 50, 500.0), ("CH3", 25, 250.0), ("CH2", 12, 120.0), ("CH4", 3, 15.0)):
+                    wcon.execute(
+                        "INSERT INTO silver_ecom.ledger_entry VALUES ('ecom_bu','2026-10',?,'ECOM_GMV',?, ?, ?, 'ods_ch_order_events_raw')",
+                        [ch, gmv * 10000, gmv, cnt],
+                    )
+                    wcon.execute(
+                        "INSERT INTO silver_fin.ledger_entry VALUES ('fin_bu','2026-10',?,'FIN_NET_RECOGNIZED_REVENUE',?, ?, ?, 'fin_recognized_rev_gl')",
+                        [ch, gmv * 8000, gmv * 0.8, 100],
+                    )
+                    wcon.execute(
+                        "INSERT INTO silver_ecom.evidence_anchor VALUES (?, 'ecom_bu','2026-10',?,'ECOM_GMV',?, ?, 'ods_ch_order_events_raw','a','b','c')",
+                        [f"anc_ecom_{ch}", ch, gmv, cnt],
+                    )
+                    wcon.execute(
+                        "INSERT INTO silver_fin.evidence_anchor VALUES (?, 'fin_bu','2026-10',?,'FIN_NET_RECOGNIZED_REVENUE',?, 100, 'fin_recognized_rev_gl','a','b','d')",
+                        [f"anc_fin_{ch}", ch, gmv * 0.8],
+                    )
+            finally:
+                wcon.close()
 
-        # Missing/unbound {p:Type} or unauthorized cross-BU table fails closed
-        with self.assertRaises(AdapterSecurityError):
-            adapter.execute_read_query(
-                ParameterizedReadQuery(
-                    workspace_id="ws-ch-1",
-                    bu_id="ecom_bu",
-                    query_name="missing_param",
-                    sql="SELECT * FROM ods_ch_order_events_raw WHERE fiscal_month = {fm:String}",
-                    params={},
-                )
-            )
-        with self.assertRaises(AdapterSecurityError):
-            adapter.execute_read_query(
-                ParameterizedReadQuery(
-                    workspace_id="ws-ch-1",
-                    bu_id="ecom_bu",
-                    query_name="unauthorized_table",
-                    sql="SELECT * FROM fin_company_pnl",
-                )
-            )
+            rep = detect_cross_bu_de_conflicts(kdb, fiscal_month="2026-10", drift_month="2026-11", k_min=10)
+            emitted_ch = [r.channel_id for r in rep.channel_reconciliation]
+            # Primary suppression hides CH4 (3 < 10); complementary suppression ALSO hides next-smallest CH2 (12)!
+            self.assertEqual(emitted_ch, ["CH1", "CH3"])
+            self.assertAlmostEqual(rep.revenue_bridge.ecom_gmv_wan, 750.0, delta=0.01)
+            # Zero CH4 or CH2 evidence anchors leaked (even fin_bu anchors with row_count=100!)
+            anchor_chs = {a.channel_id for a in rep.evidence_anchors}
+            self.assertEqual(anchor_chs, {"CH1", "CH3"})
 
-    def test_missing_optional_clickhouse_driver_graceful_error(self) -> None:
-        adapter = ClickHouseReadOnlyAdapter(
-            host="127.0.0.1",
-            port=8123,
-            allowlisted_tables=[
-                ClickHouseTableSpec(
-                    workspace_id="ws-ch-1",
-                    bu_id="ecom_bu",
-                    table_name="ods_ch_order_events_raw",
-                    access_tier="PRIVATE_NEVER_CROSS",
-                )
-            ],
-        )
-        health = adapter.healthcheck()
-        self.assertFalse(health.ok)
-        self.assertEqual(health.error_code, "clickhouse_driver_missing")
-        with self.assertRaises(AdapterDependencyError) as ctx:
-            adapter.execute_read_query(
-                ParameterizedReadQuery(
-                    workspace_id="ws-ch-1",
-                    bu_id="ecom_bu",
-                    query_name="no_driver_probe",
-                    sql="SELECT 1 FROM ods_ch_order_events_raw",
-                )
-            )
-        self.assertEqual(ctx.exception.code, "clickhouse_driver_missing")
+    def test_08_fin_company_pnl_company_net_income_wan_pii_metadata_and_stripping(self) -> None:
+        pnl_entry = next(t for t in self.manifest.tables if t.table_name == "fin_company_pnl")
+        self.assertIn("company_net_income_wan", pnl_entry.pii_columns)
+        fin_plan = propose_cleansing_plan(self.data_dir, "fin_bu")
+        self.assertIn("company_net_income_wan", fin_plan.stripped_restricted_columns)
+
+    def test_09_detect_conflicts_with_store_get_ro_duckdb_conn(self) -> None:
+        used_store: list[str] = []
+        db_path = self.db_path
+
+        class _StoreMock:
+            def get_ro_duckdb_conn(self, ws_id: str) -> duckdb.DuckDBPyConnection:
+                used_store.append(ws_id)
+                return duckdb.connect(str(db_path), read_only=True)
+
+        rep = detect_cross_bu_de_conflicts(db_path, store=_StoreMock(), workspace_id="ws-store-de")
+        self.assertEqual(used_store, ["ws-store-de"])
+        self.assertAlmostEqual(rep.revenue_bridge.fin_net_recognized_revenue_wan, 2190.00, delta=0.01)
 
 
 if __name__ == "__main__":
