@@ -41,9 +41,13 @@
   simulation (`local-simulated-bu-actor`), never enterprise SSO.
 - Cantir owns Workspace/BU Context, Unified Metadata JSON + SQLite FTS5 BM25
   search + Obsidian Knowledge Graph + 4-column Lineage, Materialized Silver
-  DuckDB Tables, Cross-BU Decision Adjudications (`DecisionStateStore` + strict
-  Dual-BU `/decisions/sign` contract binding & Double-11 Drift Guard), data
-  policy/permissions, evidence, persistence, audit, and completion semantics.
+  DuckDB Tables (including pre-aggregated `daily_channel_summary` and
+  `monthly_vip_summary` with atomic Blue/Green `.duckdb` swap), declarative
+  `ScenarioPack` configs (zero raw SQL), unified SQLite `access_grants` and
+  SQLite-backed Cross-BU Decision Adjudications (`DecisionStateStore` + strict
+  Dual-BU `/decisions/sign` contract binding, Dual-Mode Export & Double-11
+  Drift Guard), data policy/permissions, evidence, persistence, audit, and
+  completion semantics.
   The Execution Harness runs via `deepseek-harness-sdk==0.2.3a3` (+ bundled
   `deepseek-harness-runtime-bin==0.2.3a3`) using `dsh --profile web` + mandatory
   declarative Lockdown Patch (disabling 95 web plugins including ALL 5 telemetry
@@ -55,13 +59,16 @@
   `federation-mediator`) behind a pure-stdlib loopback HTTP/WS reverse proxy,
   with isolated `dsh_home` and ephemeral `HMAC-SHA256` capability tokens in
   `env` calling the loopback Python MCP Gateway (`127.0.0.1/mcp/{bu_scope}`,
-  `streamable-http`, exposing 24 PEP-guarded MCP tools and 3 repo-local skills:
-  `de-semantic-profiler`, `da-variance-attribution`, `ds-whatif-sandbox`).
+  `streamable-http`, exposing 26 PEP-guarded MCP tools scoped per BU — 26 on
+  `bu-finance`/`bu-ecommerce` and 22 on `federation-mediator`, each `<6,000`
+  chars — plus 3 repo-local skills: `de-semantic-profiler`,
+  `da-variance-attribution`, `ds-whatif-sandbox`).
 - Authorized v2 core dependencies (subject to dependency gate and locked
   `uv.lock`) are `deepseek-harness-sdk==0.2.3a3` (+
   `deepseek-harness-runtime-bin==0.2.3a3`), `duckdb`, official Python `mcp` SDK,
-  and read-only multi-DB adapters (e.g., ClickHouse/Postgres via
-  `SourceAdapter`). Hard bans remain strictly in force: never enable `bash`,
+  and future reviewed read-only DB adapters via the slim `SourceAdapter`
+  protocol (unwired ClickHouse/Postgres stubs retired until approved live
+  wiring). Hard bans remain strictly in force: never enable `bash`,
   `read/write/edit`, arbitrary file access, LLM-generated arbitrary SQL or
   Python/code execution, source DB writes/mutations, customer private data,
   vector DB/embedding RAG, external graph DB, standalone memory service, queue,
@@ -169,7 +176,8 @@
   syntax check (`node --check plugins/cantir-ui/{index,client}.js`); canonical
   OpenAPI JSON schema export check (`cantir openapi` / `/openapi.json`); an
   outside-repository temporary-data runtime smoke for health, OpenAPI, SSE,
-  loopback 24-tool MCP PEP, and Dual-BU `/decisions/*`; showcase & doc-link
+  loopback 26-tool scoped MCP PEP (`<6,000` chars), and Dual-BU `/decisions/*`
+  (incl. Dual-Mode Export); showcase & doc-link
   validation (`python3 scripts/check_showcase.py`); `git diff --check`; a
   sensitive-pattern scan; and an explicit scope check.
 - Human Workbench acceptance remains `PENDING` until a human records `PASS` for
