@@ -25,26 +25,38 @@
 
 ## Product and runtime boundaries
 
-- ContextOx v2 is a local Python service with a React/TypeScript Workbench
-  acting as a Cross-BU Federated Coordination Harness (DE + DA + DS, replacing
-  the cross-BU governance, diagnostic attribution, and constraint simulation
-  functions of a centralized data middle platform). CLI commands are limited to
-  `doctor`, `start`, reproducible local dataset initialization, and necessary
-  local automation entrypoints; the browser Workbench is the primary surface.
+- Cantir (ContextOx v2) is a local Python service (`cantir` / `contextox`)
+  with a 100% native `dsh --profile web` Cordis UI plugin
+  (`plugins/cantir-ui/client.js`, Direction B same-screen Sidecar with `知识库`,
+  `跨部门决策`, and `组织与权限`; zero outer shell, zero iframe, and zero
+  standalone `web/` SPA) acting as a Cross-BU Federated Coordination Harness
+  (DE + DA + DS, replacing the cross-BU governance, diagnostic attribution, and
+  constraint simulation functions of a centralized data middle platform). CLI
+  commands are limited to `doctor`, `start`, `data seed`, `openapi`, and
+  necessary local automation entrypoints; the browser Workbench is the primary
+  surface.
 - Bind the local server and loopback Python MCP Gateway to `127.0.0.1` only. Do
   not add cloud hosting, SSO, remote multi-user collaboration, remote sync,
   deployment, or release behavior. Local Demo BU-role switching is single-host
   simulation (`local-simulated-bu-actor`), never enterprise SSO.
-- ContextOx owns Workspace/BU Context, Physical Cleansing Plans, Mission and
-  Adjudication state, Dual-BU approvals, data policy/permissions, evidence,
-  persistence, audit, and completion semantics. The Execution Harness runs via
-  `deepseek-harness-sdk` (`profile="sdk"` + mandatory declarative Lockdown
-  Patch disabling ALL shell/fs/web/office/subagent/telemetry plugins AND
-  explicitly disabling `session-log-deepseek` and `otel`) across 3 OS-isolated
-  `dsh` subprocesses (`bu-finance`, `bu-ecommerce`, `federation-mediator`) with
-  isolated `dsh_home` and ephemeral `HMAC-SHA256` capability tokens in `env`
-  calling the loopback Python MCP Gateway (`127.0.0.1/mcp/{bu_scope}`,
-  `streamable-http`).
+- Cantir owns Workspace/BU Context, Unified Metadata JSON + SQLite FTS5 BM25
+  search + Obsidian Knowledge Graph + 4-column Lineage, Materialized Silver
+  DuckDB Tables, Cross-BU Decision Adjudications (`DecisionStateStore` + strict
+  Dual-BU `/decisions/sign` contract binding & Double-11 Drift Guard), data
+  policy/permissions, evidence, persistence, audit, and completion semantics.
+  The Execution Harness runs via `deepseek-harness-sdk==0.2.3a3` (+ bundled
+  `deepseek-harness-runtime-bin==0.2.3a3`) using `dsh --profile web` + mandatory
+  declarative Lockdown Patch (disabling 95 web plugins including ALL 5 telemetry
+  plugins `session-log-deepseek`, `otel`, `session-telemetry-otel`,
+  `desktop-product-telemetry`, and `product-analytics`, unsafe presets
+  `preset-ptc`/`preset-minimal`/`preset-cordis`, `includeDefaultRoots: false`,
+  and zero coding/shell/fs/web/office/subagent tools) across 3 lazy OS-isolated
+  `dsh --profile web` subprocesses (`bu-finance`, `bu-ecommerce`,
+  `federation-mediator`) behind a pure-stdlib loopback HTTP/WS reverse proxy,
+  with isolated `dsh_home` and ephemeral `HMAC-SHA256` capability tokens in
+  `env` calling the loopback Python MCP Gateway (`127.0.0.1/mcp/{bu_scope}`,
+  `streamable-http`, exposing 24 PEP-guarded MCP tools and 3 repo-local skills:
+  `de-semantic-profiler`, `da-variance-attribution`, `ds-whatif-sandbox`).
 - Authorized v2 core dependencies (subject to dependency gate and locked
   `uv.lock`) are `deepseek-harness-sdk==0.2.3a3` (+
   `deepseek-harness-runtime-bin==0.2.3a3`), `duckdb`, official Python `mcp` SDK,
@@ -52,9 +64,9 @@
   `SourceAdapter`). Hard bans remain strictly in force: never enable `bash`,
   `read/write/edit`, arbitrary file access, LLM-generated arbitrary SQL or
   Python/code execution, source DB writes/mutations, customer private data,
-  vector search/RAG, knowledge graph, standalone memory service, queue, workflow
-  engine, ORM, Redux, CSS/UI framework, or speculative extension points without
-  a new human decision backed by a concrete need.
+  vector DB/embedding RAG, external graph DB, standalone memory service, queue,
+  workflow engine, ORM, Redux, CSS/UI framework, or speculative extension points
+  without a new human decision backed by a concrete need.
 - The Authoritative Policy Enforcement Point (PEP) lives in Python/SQLite/DuckDB
   outside the LLM prompt (never relying on `dsh` `ctx.approval` for MCP tools).
   Every persisted object and object-level operation must enforce
@@ -68,7 +80,9 @@
   connects read-only via `SourceAdapter` without rebuilding collection pipelines
   (optional collection reconstruction is deferred to V1+/V2). Before cross-BU
   semantic alignment, apply deterministic, auditable Physical Data Cleansing &
-  Knowledge-Structure Alignment views (never mutating source DBs). Keep parsing,
+  Knowledge-Structure Alignment compiled into Materialized Silver DuckDB
+  `TABLE`s (`silver_ecom.*` / `silver_fin.*`, strictly read-only toward source
+  DBs and never mutating source tables). Keep parsing,
   profiling, cleansing, source revisions, evidence references, and failure
   states deterministic and bounded; never enumerate arbitrary paths or cross
   Workspace/BU boundaries. Enterprise-scale Demo datasets (100k–500k+ rows) are
@@ -85,17 +99,20 @@
   and reviewed read-only DB adapters) only at the exact reviewed versions in the
   active checkpoint manifest and locked `uv.lock`.
 - Pydantic models are the single source of truth for HTTP JSON, SSE envelopes,
-  forms, events, errors, and Contract objects. Generate OpenAPI/JSON Schema,
-  TypeScript types, and the typed frontend client from that source; generated
-  files are not hand-edited. A drift check must fail when regeneration differs.
-- Use React + TypeScript for a local static SPA served by the Python process in
-  delivery builds. Keep UI states explicit and accessible: loading, empty,
-  partial, blocked, failed, cancelled, stale, conflict, and not implemented.
-- Keep frontend dependencies to the approved exact set. Before changing a
-  lockfile or installing anything, review exact versions, transitive packages,
-  licenses, release notes, lifecycle scripts, integrity, and lockfile diff.
-  Install npm packages with `--ignore-scripts`; never run a lifecycle script
-  unless separately approved.
+  forms, events, errors, and Contract/Decision objects. Export the canonical
+  OpenAPI JSON Schema via `cantir openapi` / `/openapi.json` without hand-edited
+  schema duplicates.
+- The primary Workbench UI is the zero-build, zero-extra-npm-dependency native
+  `dsh --profile web` Cordis UI plugin (`plugins/cantir-ui/index.js` +
+  `plugins/cantir-ui/client.js`, pure `React.createElement`; standalone legacy
+  `web/` SPA and Vite/npm build pipeline retired). Keep UI states explicit and
+  accessible: loading, empty, partial, blocked, failed, cancelled, stale,
+  conflict, and not implemented.
+- Keep frontend/plugin runtime dependencies at zero beyond the host `dsh` React
+  runtime. If any npm dependency or lockfile change is ever proposed in the
+  future, review exact versions, transitive packages, licenses, release notes,
+  lifecycle scripts, integrity, and lockfile diff first, and install with
+  `--ignore-scripts`; never run a lifecycle script unless separately approved.
 - Prefer Python standard library and small explicit modules. Use standard
   library tests (`unittest`) unless a test dependency is explicitly approved; do
   not introduce unapproved Agent frameworks.
@@ -105,17 +122,19 @@
 - Fail closed on unknown Workspace, BU scope, capability token, tier/elevation
   grant, identity, source freshness, cleansing plan version, proposal/contract
   version/hash, terminal receipt, or side-effect outcome.
-- `agent_end`, single-BU reply, and single-side approval are not Mission or
-  Cross-BU Contract completion. Only the approved transition with required
-  Dual-BU cryptographic approval receipts and evidence can complete a Mission or
-  publish a Cross-BU Contract.
+- `agent_end`, single-BU reply, single-side approval, and single-actor or
+  `super_admin` signing are never Cross-BU Contract completion. Only independent
+  Dual-BU sign-off (`/decisions/sign` -> `BOUND_CONTRACT`, with HTTP 409 rebind
+  guard and immutable `PolicyAuditReceipt` evidence, reopenable only via Drift
+  Guard `REOPENED_DRIFT`) can bind a Cross-BU Contract.
 - Keep `partial`, `blocked`, `failed`, `cancelled`, `NOT RUN`, `PENDING`, and
   `PASS` distinct. Never infer a higher-level PASS from a lower-level check.
 - Never write secrets, customer/company private data, raw provider payloads,
   private evaluator data, or sensitive log bodies to Git, prompts, normal logs,
   tests, or audit exports. Do not read `.env` contents. Upstream `dsh` telemetry
-  (`session-log-deepseek`, `otel`) must remain disabled so session logs never
-  upload to external providers.
+  (`session-log-deepseek`, `otel`, `session-telemetry-otel`,
+  `desktop-product-telemetry`, `product-analytics`) must remain disabled so
+  session logs and product analytics never upload to external providers.
 - Do not copy legacy or fixture files unless the publication manifest marks the
   exact file `allow` and source/destination hashes are verified.
 - Do not retry an external side effect when its outcome is unknown; reconcile
@@ -138,16 +157,21 @@
   value evidence as separate lanes. Tests and builds do not prove product
   behavior; browser inspection does not prove real-model behavior.
 - v2 Federated Harness delivery checkpoints must verify, at minimum: locked UV
-  sync; Python compile and nonzero standard-library tests; `contextox doctor`
-  (including `dsh` binary, `duckdb`, `mcp`, and SQLite readiness); declarative
-  Lockdown Patch checks (`session-log-deepseek` and `otel` disabled, zero
-  coding/shell/fs tools exposed); cross-BU zero-leakage and token-spoofing
-  negative tests, k-anonymity guards, and deterministic read-only cleansing view
-  checks; OpenAPI-to-TypeScript generation and drift; npm clean install with
-  `--ignore-scripts`; TypeScript typecheck; nonzero frontend tests; Vite build;
-  an outside-repository temporary-data runtime smoke for health, OpenAPI, SSE,
-  loopback MCP PEP, and root assets; diff checks; a sensitive-pattern scan; and
-  an explicit scope check.
+  sync (`uv sync --frozen`); Python compile (`compileall`) and nonzero
+  standard-library `unittest` suite (including `test_da_ds_sandbox.py` and
+  `test_cantir_ui_plugin.py`); `cantir doctor --json` (including `dsh` binary,
+  `duckdb`, `mcp`, SQLite, and 3 local skill bundles readiness); declarative
+  `dsh --profile web` Lockdown Patch checks (95 disabled web plugins, all 5
+  telemetry plugins OFF, `includeDefaultRoots: false`, zero coding/shell/fs
+  tools exposed); cross-BU zero-leakage, token-spoofing, and strict Dual-BU
+  `/decisions/sign` negative tests, k-anonymity guards, and deterministic
+  read-only Materialized Silver DuckDB table checks; native Cordis UI plugin
+  syntax check (`node --check plugins/cantir-ui/{index,client}.js`); canonical
+  OpenAPI JSON schema export check (`cantir openapi` / `/openapi.json`); an
+  outside-repository temporary-data runtime smoke for health, OpenAPI, SSE,
+  loopback 24-tool MCP PEP, and Dual-BU `/decisions/*`; showcase & doc-link
+  validation (`python3 scripts/check_showcase.py`); `git diff --check`; a
+  sensitive-pattern scan; and an explicit scope check.
 - Human Workbench acceptance remains `PENDING` until a human records `PASS` for
   the exact commit/build. Automated checks may report evidence and limits but
   must not record human acceptance.
