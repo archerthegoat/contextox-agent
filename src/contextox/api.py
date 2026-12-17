@@ -16,7 +16,7 @@ from uuid import uuid4
 
 import duckdb
 from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from contextox import __version__
@@ -44,8 +44,7 @@ from contextox.ds_sandbox import (
     ds_register_drift_guard,
     ds_simulate_budget_scenarios,
 )
-from contextox.local_install import data_directory, static_directory
-from contextox.local_settings import install_settings_routes
+from contextox.local_install import data_directory
 from contextox.mcp_gateway import McpGateway, execute_pep_guarded_preview
 from contextox.models import (
     AdjudicationSignRequest,
@@ -153,6 +152,7 @@ from contextox.runtime import (
     WEB_LOCKDOWN_DISABLED_PLUGINS,
     build_lockdown_patch,
     build_web_lockdown_patch,
+    default_cantir_plugin_entry_path,
     default_skill_directory,
     render_lockdown_patch_yaml,
     resolve_dsh_launch_args,
@@ -364,7 +364,6 @@ def _not_modified_response(etag: str, rev: int) -> Response:
 def build_doctor_report(
     *,
     data_dir: Path,
-    static_dir: Path | None = None,
     skill_dir: Path | None = None,
     store: GovernanceStore | None = None,
     refresh: bool = False,
@@ -553,20 +552,21 @@ def build_doctor_report(
         )
     )
 
-    # Frontend build status (non-blocking during backend-only dev)
-    dist_dir = static_dir or static_directory()
-    index_html = dist_dir / "index.html"
+    # Native dsh --profile web Cordis UI plugin readiness check
+    plugin_index = default_cantir_plugin_entry_path().resolve()
+    plugin_client = plugin_index.parent / "client.js"
+    plugin_ready = plugin_index.is_file() and plugin_client.is_file()
     checks.append(
         DoctorCheckItem(
-            check_id="workbench_assets",
-            label="Cantir Workbench Static Assets",
-            status="PASS" if index_html.is_file() else "WARN",
+            check_id="cantir_ui_plugin",
+            label="Cantir Native Cordis UI Plugin",
+            status="PASS" if plugin_ready else "FAIL",
             detail=(
-                f"Static SPA bundle present in {dist_dir}."
-                if index_html.is_file()
-                else f"Static SPA not built yet at {dist_dir}; run npm run build in web/."
+                f"Native Cordis UI plugin ready at {plugin_index.parent} (index.js & client.js present)."
+                if plugin_ready
+                else f"Missing native Cordis UI plugin assets under {plugin_index.parent} (expected index.js and client.js)."
             ),
-            blocking=False,
+            blocking=True,
         )
     )
 
@@ -597,7 +597,6 @@ def create_app(
     *,
     data_dir: Path | str | None = None,
     port: int = 8765,
-    static_dir: Path | str | None = None,
     skill_dir: Path | str | None = None,
     dsh_web_pool: DshWebPool | None = None,
     default_model: str = DEFAULT_WEB_MODEL,
@@ -605,7 +604,6 @@ def create_app(
 ) -> FastAPI:
     """Create the Cantir v2 FastAPI application with mounted loopback MCP Gateway."""
     resolved_data_dir = Path(data_dir).expanduser().resolve() if data_dir else data_directory().resolve()
-    resolved_static_dir = Path(static_dir).expanduser().resolve() if static_dir else static_directory().resolve()
     resolved_skill_dir = Path(skill_dir).expanduser().resolve() if skill_dir else default_skill_directory().resolve()
 
     store = GovernanceStore(resolved_data_dir)
@@ -681,13 +679,10 @@ def create_app(
     app.state.dsh_web_pool = dsh_web_pool
     app.state.mcp_gateway = mcp_gateway
     app.state.data_dir = resolved_data_dir
-    app.state.static_dir = resolved_static_dir
     app.state.skill_dir = resolved_skill_dir
     app.state.default_model = default_model
     app.state.reasoning_effort = reasoning_effort
     app.state.front_port = port
-    # Compatibility binding for `local_settings.py`
-    app.state.path2_runtime = harness_pool
 
     def ensure_default_workspace(*, auto_seed: bool = True) -> Workspace:
         """Idempotently ensure a default workspace exists (and optionally seeds the 505,600-row dataset)."""
@@ -771,9 +766,6 @@ def create_app(
 
     app.state.ensure_default_workspace = ensure_default_workspace
 
-    # Mount local macOS Keychain settings boundary cleanly
-    install_settings_routes(app, agent_profile="v2-federated")
-
     # Mount 3 loopback MCP Gateway endpoints (`/mcp/bu-finance`, `/mcp/bu-ecommerce`, `/mcp/federation-mediator`)
     mcp_gateway.mount_on_fastapi(app)
 
@@ -852,7 +844,6 @@ def create_app(
     def get_doctor(refresh: bool = Query(default=False)) -> DoctorReport:
         report = build_doctor_report(
             data_dir=resolved_data_dir,
-            static_dir=resolved_static_dir,
             skill_dir=resolved_skill_dir,
             store=store,
             refresh=refresh,
@@ -872,7 +863,6 @@ def create_app(
         if doctor_cache["ok"] is None:
             doctor_cache["ok"] = build_doctor_report(
                 data_dir=resolved_data_dir,
-                static_dir=resolved_static_dir,
                 skill_dir=resolved_skill_dir,
                 store=store,
             ).ok
@@ -3296,36 +3286,5 @@ def create_app(
                 "X-Accel-Buffering": "no",
             },
         )
-
-    # -----------------------------------------------------------------------
-    # Static SPA Serving (`web/dist`) with Safe Fallback
-    # -----------------------------------------------------------------------
-
-    def _serve_spa_index() -> Any:
-        index_file = resolved_static_dir / "index.html"
-        if index_file.is_file():
-            return FileResponse(index_file, media_type="text/html")
-        return HTMLResponse(
-            status_code=503,
-            content=(
-                "<!doctype html><html><head><title>Cantir Workbench</title></head>"
-                "<body><h1>Cantir Workbench assets not built</h1>"
-                "<p>Run <code>npm run build</code> in <code>web/</code> to build the static SPA.</p>"
-                "</body></html>"
-            ),
-        )
-
-    @app.get("/", include_in_schema=False)
-    def serve_root() -> Any:
-        return _serve_spa_index()
-
-    @app.get("/{asset_path:path}", include_in_schema=False)
-    def serve_static_or_spa(asset_path: str) -> Any:
-        if asset_path.startswith("api/") or asset_path == "api" or asset_path.startswith("mcp/") or asset_path == "mcp":
-            return _error_json(404, "not_found", f"Endpoint /{asset_path} not found.")
-        candidate = (resolved_static_dir / asset_path).resolve()
-        if resolved_static_dir in candidate.parents and candidate.is_file():
-            return FileResponse(candidate)
-        return _serve_spa_index()
 
     return app

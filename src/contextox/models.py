@@ -1929,42 +1929,6 @@ class DecisionDriftCheckResponse(BaseModel):
     audit_receipt_id: str
 
 
-# ---------------------------------------------------------------------------
-# Compatibility Models for `contextox.local_settings` (Keychain settings)
-# ---------------------------------------------------------------------------
-
-
-class WorkspaceError(BaseModel):
-    """Structured error envelope used by `local_settings.py`."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    code: str
-    message: str
-    request_id: str
-
-
-class DeepSeekSettings(BaseModel):
-    """Non-secret snapshot of DeepSeek Keychain credential state."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    source: Literal["environment", "env_file", "keychain", "missing", "unavailable"]
-    configured: bool
-    busy: bool
-    agent_profile: str
-    thinking: Literal["enabled", "disabled"]
-    session_token: str
-
-
-class DeepSeekKeyRequest(BaseModel):
-    """Bounded secret input for local macOS Keychain storage."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    api_key: SecretStr = Field(min_length=16, max_length=512)
-
-
 __all__ = [
     "AccessTier",
     "ActorMode",
@@ -2014,8 +1978,6 @@ __all__ = [
     "DecisionSimulateRequest",
     "DecisionSimulateResponse",
     "DecisionWaterfallPayload",
-    "DeepSeekKeyRequest",
-    "DeepSeekSettings",
     "DirtyCellHighlight",
     "DoctorCheckItem",
     "DoctorReport",
@@ -2137,6 +2099,5 @@ __all__ = [
     "UploadedFileRecord",
     "Workspace",
     "WorkspaceCreateRequest",
-    "WorkspaceError",
     "WorkspaceListResponse",
 ]

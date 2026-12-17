@@ -1,13 +1,12 @@
 """Local CLI entrypoints (`cantir` and `contextox`) for Cantir v2.
 
 Permitted CLI scope:
-- `doctor`: local readiness checks (Python, SQLite, DuckDB, MCP, dsh binary & sdk/web Lockdown Patch, skills)
+- `doctor`: local readiness checks (Python, SQLite, DuckDB, MCP, dsh binary & web Lockdown Patch, skills, native Cordis UI plugin)
 - `start`: launch local Cantir Workbench strictly bound to `127.0.0.1`
-  - default `--mode dsh-web`: Lazy 3-BU OS-Isolated `dsh --profile web` Host + Pure-Stdlib
+  - Lazy 3-BU OS-Isolated `dsh --profile web` Host + Pure-Stdlib
     Loopback HTTP/WebSocket Prefix Proxy + Internal FastAPI Control Plane & MCP Gateway
-  - `--mode legacy-spa`: Legacy standalone FastAPI serving `web/dist`
 - `data seed`: deterministically generate the 505,600-row dirty Qinglan Outdoor dataset
-- `openapi`: emit canonical OpenAPI JSON schema for TypeScript contract generation
+- `openapi`: emit canonical OpenAPI JSON schema
 """
 
 from __future__ import annotations
@@ -56,7 +55,6 @@ class DshWebStack:
         *,
         data_dir: Path,
         front_port: int = 8765,
-        static_dir: Path | None = None,
         skill_dir: Path | None = None,
         plugin_entry_path: Path | None = None,
         default_model: str = DEFAULT_WEB_MODEL,
@@ -73,7 +71,6 @@ class DshWebStack:
         self.app = create_app(
             data_dir=self.data_dir,
             port=self.front_port,
-            static_dir=static_dir,
             skill_dir=skill_dir,
             default_model=default_model,
             reasoning_effort=reasoning_effort,
@@ -218,30 +215,12 @@ def _cmd_start(args: argparse.Namespace) -> int:
 
     target_dir = Path(args.data_dir).expanduser().resolve() if args.data_dir else data_directory().resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
-    static_dir = Path(args.static_dir).expanduser().resolve() if args.static_dir else None
 
     try:
         with own_instance(target_dir, args.port):
-            if args.mode == "legacy-spa":
-                app = create_app(
-                    data_dir=target_dir,
-                    port=args.port,
-                    static_dir=static_dir,
-                    default_model=args.model,
-                )
-                print(f"Cantir Workbench (legacy-spa) listening on http://{LOOPBACK_HOST}:{args.port}")
-                uvicorn.run(
-                    app,
-                    host=LOOPBACK_HOST,
-                    port=args.port,
-                    log_level=args.log_level,
-                )
-                return 0
-
             stack = DshWebStack(
                 data_dir=target_dir,
                 front_port=args.port,
-                static_dir=static_dir,
                 default_model=args.model,
                 log_level=args.log_level,
             )
@@ -293,20 +272,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_start.add_argument("--host", type=str, default=LOOPBACK_HOST, help="Bind address (must be 127.0.0.1).")
     p_start.add_argument("--port", type=int, default=8765, help="Loopback TCP port (default: 8765).")
     p_start.add_argument(
-        "--mode",
-        type=str,
-        default="dsh-web",
-        choices=["dsh-web", "legacy-spa"],
-        help="Runtime UI mode: 'dsh-web' (default, 3-BU isolated dsh web proxy) or 'legacy-spa'.",
-    )
-    p_start.add_argument(
         "--model",
         type=str,
         default=DEFAULT_WEB_MODEL,
         help=f"Default DeepSeek model ID for dsh sessions (default: {DEFAULT_WEB_MODEL}).",
     )
     p_start.add_argument("--data-dir", type=str, default=None, help="Override local Cantir data directory.")
-    p_start.add_argument("--static-dir", type=str, default=None, help="Override static SPA directory (legacy-spa).")
     p_start.add_argument("--env-file", type=str, default=None, help="Optional explicit env file for DEEPSEEK_API_KEY.")
     p_start.add_argument("--log-level", type=str, default="info", choices=["critical", "error", "warning", "info", "debug"])
     p_start.set_defaults(func=_cmd_start)

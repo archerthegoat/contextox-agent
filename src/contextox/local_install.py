@@ -6,11 +6,6 @@ import os
 from pathlib import Path
 
 
-def static_directory() -> Path:
-    bundled = Path(__file__).resolve().parent / "static"
-    return bundled if bundled.is_dir() else Path(__file__).resolve().parents[2] / "web" / "dist"
-
-
 def data_directory() -> Path:
     return Path.home() / "Library" / "Application Support" / "ContextOx"
 
