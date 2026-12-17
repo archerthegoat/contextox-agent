@@ -616,7 +616,8 @@ class EnterpriseKbV2Bm25AndGraphTests(unittest.TestCase):
                     workspace_id=ws_id, bu_id="ecom_bu", actor_role="super_admin"
                 )
 
-                # 1. kb_search_knowledge over /mcp/bu-ecommerce finds V5/V6 VIP + metadata_json!
+                # 1. kb_search_knowledge over /mcp/bu-ecommerce returns compact hits (no inline metadata_json, <6,000 chars)
+                #    while REST GET /kb/search preserves full metadata_json + bound_tables!
                 r_search = client.post(
                     "/mcp/bu-ecommerce",
                     headers=_mcp_headers(ecom_tok),
@@ -631,15 +632,29 @@ class EnterpriseKbV2Bm25AndGraphTests(unittest.TestCase):
                     },
                 )
                 self.assertEqual(r_search.status_code, 200)
-                s_body = json.loads(r_search.json()["result"]["content"][0]["text"])
+                s_raw = r_search.json()["result"]["content"][0]["text"]
+                self.assertLess(len(s_raw), 6000)
+                s_body = json.loads(s_raw)
                 self.assertTrue(s_body["ok"])
                 self.assertEqual(s_body["engine"], "sqlite_fts5_bm25")
                 self.assertEqual(s_body["verified_bu_id"], "ecom_bu")
                 self.assertTrue(s_body["audit_receipt_id"].startswith("aud_"))
                 self.assertGreater(s_body["total_hits"], 0)
-                self.assertEqual(s_body["hits"][0]["asset_id"], "kba_glossary_vip_v5_v6")
-                self.assertIn("schema_version", s_body["hits"][0]["metadata_json"])
-                self.assertIn("ods_ch_order_events_raw", s_body["hits"][0]["bound_tables"])
+                top_hit = s_body["hits"][0]
+                self.assertEqual(top_hit["asset_id"], "kba_glossary_vip_v5_v6")
+                self.assertNotIn("metadata_json", top_hit)
+                for req_key in ("asset_id", "title_zh", "asset_kind", "library_scope", "snippet", "bm25_score", "version"):
+                    self.assertIn(req_key, top_hit)
+
+                # REST GET /kb/search still returns full metadata_json + bound_tables
+                rest_search = client.get(
+                    f"/api/workspaces/{ws_id}/kb/search?q=V5+V6+VIP&actor_bu=ecom_bu&actor_role=bu_analyst&limit=5"
+                )
+                self.assertEqual(rest_search.status_code, 200)
+                rest_top = rest_search.json()["hits"][0]
+                self.assertEqual(rest_top["asset_id"], "kba_glossary_vip_v5_v6")
+                self.assertIn("schema_version", rest_top["metadata_json"])
+                self.assertIn("ods_ch_order_events_raw", rest_top["bound_tables"])
 
                 # 2. Parameter spoofing on kb_search_knowledge -> BLOCKED!
                 r_spoof = client.post(
