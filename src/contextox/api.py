@@ -28,7 +28,6 @@ from contextox.analytics_duckdb import (
 )
 from contextox.cleansing import (
     compile_silver_views,
-    detect_cross_bu_de_conflicts,
     inspect_physical_anomalies,
     propose_cleansing_plan,
 )
@@ -36,7 +35,6 @@ from contextox.credentials import (
     CredentialUnavailableError,
     MacKeychain,
     external_key_source,
-    provider_key_safe,
 )
 from contextox.data_seed import seed_finance_ecom_v2
 from contextox.ds_sandbox import (
@@ -47,8 +45,6 @@ from contextox.ds_sandbox import (
 from contextox.local_install import data_directory
 from contextox.mcp_gateway import McpGateway, execute_pep_guarded_preview
 from contextox.models import (
-    AdjudicationSignRequest,
-    AdjudicationSignResponse,
     AuditReceiptListResponse,
     BU_TO_MCP_SCOPE,
     BuId,
@@ -59,13 +55,10 @@ from contextox.models import (
     CleansingPlanListResponse,
     CleansingPlanRecord,
     CleansingProposeRequest,
-    ContractListResponse,
     DbConnectionCreateRequest,
     DbConnectionListResponse,
     DbConnectionRecord,
     DbConnectionStatus,
-    DeMissionRecord,
-    DeMissionRunRequest,
     DecisionAdjudicationRecord,
     DecisionDriftCheckRequest,
     DecisionDriftCheckResponse,
@@ -106,7 +99,6 @@ from contextox.models import (
     KbSearchResponse,
     KbSuperAdminQuickConfirmRequest,
     KbSuperAdminQuickConfirmResponse,
-    MissionListResponse,
     ModelSettingsResponse,
     ModelSettingsUpdateRequest,
     OrgAccessGrantCreateRequest,
@@ -143,20 +135,17 @@ from contextox.policy import (
 from contextox.runtime import (
     DEFAULT_WEB_MODEL,
     DEFAULT_WEB_REASONING_EFFORT,
-    DshHarnessPool,
     DshWebBootError,
     DshWebPool,
     EventBroker,
     REQUIRED_LOCAL_SKILL_BUNDLES,
     SLUG_TO_BU_ID,
     WEB_LOCKDOWN_DISABLED_PLUGINS,
-    build_lockdown_patch,
     build_web_lockdown_patch,
     default_cantir_plugin_entry_path,
     default_skill_directory,
     render_lockdown_patch_yaml,
     resolve_dsh_launch_args,
-    verify_dsh_lockdown_with_binary,
     verify_dsh_web_lockdown_with_binary,
 )
 from contextox.store import (
@@ -239,12 +228,8 @@ def _detect_api_key_source() -> tuple[bool, str]:
         return False, "unavailable"
 
 
-def _safe_provider_key() -> str | None:
-    return provider_key_safe()
-
-
 _doctor_cache_lock = threading.Lock()
-_doctor_binary_cache: dict[tuple[str, int, str, str], tuple[bool, str, bool, str]] = {}
+_doctor_binary_cache: dict[tuple[str, int, str, str], tuple[bool, str]] = {}
 _doctor_duckdb_version_cache: str | None = None
 
 
@@ -269,13 +254,10 @@ def _compute_doctor_lockdown_cache_key(resolved_skills: Path) -> tuple[str, int,
         bin_path = "unavailable"
         bin_mtime_ns = 0
     skills_digest = _compute_skills_digest(resolved_skills)
-    sdk_yaml = render_lockdown_patch_yaml(
-        build_lockdown_patch("fin_bu", resolved_skills, "http://127.0.0.1:8765/mcp/bu-finance")
-    )
     web_yaml = render_lockdown_patch_yaml(
         build_web_lockdown_patch("federation_mediator", resolved_skills)
     )
-    patch_hash = hashlib.sha256((sdk_yaml + "\n---\n" + web_yaml).encode("utf-8")).hexdigest()[:16]
+    patch_hash = hashlib.sha256(web_yaml.encode("utf-8")).hexdigest()[:16]
     return (bin_path, bin_mtime_ns, skills_digest, patch_hash)
 
 
@@ -482,29 +464,19 @@ def build_doctor_report(
             )
         )
 
-    # DeepSeek Harness bundled dsh binary + declarative Lockdown Patch check (memoized by binary+skill+patch digest)
+    # DeepSeek Harness bundled dsh binary + declarative Web Lockdown Patch check (memoized by binary+skill+patch digest)
     resolved_skills = skill_dir or default_skill_directory()
     cache_key = _compute_doctor_lockdown_cache_key(resolved_skills)
-    cached_binary: tuple[bool, str, bool, str] | None = None
+    cached_binary: tuple[bool, str] | None = None
     if not refresh:
         with _doctor_cache_lock:
             cached_binary = _doctor_binary_cache.get(cache_key)
     if cached_binary is not None:
-        dsh_ok, dsh_detail, web_ok, web_detail = cached_binary
+        web_ok, web_detail = cached_binary
     else:
-        dsh_ok, dsh_detail = verify_dsh_lockdown_with_binary(resolved_skills)
         web_ok, web_detail = verify_dsh_web_lockdown_with_binary(resolved_skills)
         with _doctor_cache_lock:
-            _doctor_binary_cache[cache_key] = (dsh_ok, dsh_detail, web_ok, web_detail)
-    checks.append(
-        DoctorCheckItem(
-            check_id="dsh_lockdown",
-            label="DeepSeek Harness (dsh) & Lockdown Patch",
-            status="PASS" if dsh_ok else "FAIL",
-            detail=dsh_detail,
-            blocking=True,
-        )
-    )
+            _doctor_binary_cache[cache_key] = (web_ok, web_detail)
     checks.append(
         DoctorCheckItem(
             check_id="dsh_web_lockdown",
@@ -629,14 +601,6 @@ def create_app(
 
     policy = PolicyEngine(store, on_receipt=_publish_policy_receipt)
     decision_store = DecisionStateStore(resolved_data_dir)
-    harness_pool = DshHarnessPool(
-        store=store,
-        policy=policy,
-        events=events,
-        mcp_base_url=f"http://{LOOPBACK_HOST}:{port}",
-        skill_dir=resolved_skill_dir,
-        api_key_provider=_safe_provider_key,
-    )
     mcp_gateway = McpGateway(
         store=store,
         policy=policy,
@@ -658,7 +622,6 @@ def create_app(
             finally:
                 if app.state.dsh_web_pool is not None:
                     app.state.dsh_web_pool.shutdown_all()
-                harness_pool.close()
                 store.close()
 
     app = FastAPI(
@@ -675,7 +638,6 @@ def create_app(
     app.state.policy = policy
     app.state.decision_store = decision_store
     app.state.events = events
-    app.state.harness_pool = harness_pool
     app.state.dsh_web_pool = dsh_web_pool
     app.state.mcp_gateway = mcp_gateway
     app.state.data_dir = resolved_data_dir
@@ -2304,6 +2266,17 @@ def create_app(
                 detail={"audit_receipt_id": deny_receipt.receipt_id},
             )
 
+        _, dec_adjs, _, _, _ = decision_store.get_snapshot(ws_id)
+        bound_ids = sorted(
+            a.contract_id
+            for a in dec_adjs
+            if a.status == "BOUND_CONTRACT" and a.contract_id
+        )
+        bound_contract_sha = (
+            hashlib.sha256("|".join(bound_ids).encode("utf-8")).hexdigest()
+            if bound_ids
+            else None
+        )
         resp = store.final_approve_kb_merge(
             workspace_id=ws_id,
             actor_role=payload.actor_role,
@@ -2311,6 +2284,7 @@ def create_app(
             version=payload.version,
             schema_sha256=payload.schema_sha256,
             note=payload.note,
+            contract_sha256=bound_contract_sha,
         )
         if not resp.idempotent_replay:
             policy._emit_receipt(resp.audit_receipt)
@@ -2471,250 +2445,6 @@ def create_app(
             },
         )
         return resp
-
-    # -----------------------------------------------------------------------
-    # DE Alignment Missions, Dual-BU Adjudication & Semantic Contracts
-    # -----------------------------------------------------------------------
-
-    @app.post(
-        "/api/workspaces/{ws_id}/missions/de-alignment",
-        response_model=DeMissionRecord,
-        status_code=201,
-        responses=error_responses,
-        tags=["missions"],
-    )
-    def run_de_alignment_mission(
-        ws_id: str,
-        payload: DeMissionRunRequest | None = None,
-    ) -> DeMissionRecord:
-        req = payload or DeMissionRunRequest()
-        ws = store.get_workspace(ws_id)
-        if not ws.seeded or not ws.dataset_dir:
-            raise StoreConflictError(
-                "workspace_not_seeded",
-                "Workspace must be seeded before running a Cross-BU DE Alignment Mission.",
-            )
-
-        bu_map = {b.bu_id: b for b in ws.business_units}
-        ecom_bu = bu_map.get("ecom_bu")
-        fin_bu = bu_map.get("fin_bu")
-        if not (
-            ecom_bu
-            and ecom_bu.silver_compiled
-            and ecom_bu.silver_plan_sha256
-            and fin_bu
-            and fin_bu.silver_compiled
-            and fin_bu.silver_plan_sha256
-        ):
-            missing = []
-            if not (ecom_bu and ecom_bu.silver_compiled):
-                missing.append("ecom_bu")
-            if not (fin_bu and fin_bu.silver_compiled):
-                missing.append("fin_bu")
-            raise StoreConflictError(
-                "silver_views_not_compiled",
-                f"Cannot run Cross-BU DE alignment before both BUs compile Zone 1 Silver views (missing: {', '.join(missing)}).",
-            )
-
-        # Never conflate deterministic_local with dsh_live!
-        live_summary: str | None = None
-        if req.execution_mode == "dsh_live":
-            key_ok, key_source = _detect_api_key_source()
-            if not key_ok:
-                raise StoreConflictError(
-                    "live_model_not_configured",
-                    f"dsh_live execution requested, but no API key is configured (source={key_source}). "
-                    "Configure an API key or explicitly run execution_mode='deterministic_local'.",
-                )
-
-        # Authoritative PEP check for mediator cross-BU Silver aggregate bridge
-        mediator_token = policy.mint_token(
-            workspace_id=ws_id,
-            bu_id="federation_mediator",
-            actor_role="federation_mediator_mission_runner",
-        )
-        auth = policy.authorize(
-            token=mediator_token,
-            tool_name="de_detect_cross_bu_conflicts",
-            target_resource="silver_cross_bu_bridge",
-            requested_tier="BOUNDARY_AGGREGATE",
-            raw_row_access=False,
-            expected_bu_id="federation_mediator",
-            expected_workspace_id=ws_id,
-        )
-        if not auth.allowed:
-            raise PolicyDeniedError(auth.receipt, http_status=auth.http_status)
-
-        events.publish(
-            workspace_id=ws_id,
-            bu_id="federation_mediator",
-            execution_mode=req.execution_mode,
-            event_type="mission_started",
-            phase="de_bridge",
-            title=f"DE Cross-BU Alignment Mission started ({req.execution_mode})",
-            detail=f"Reconciling {req.fiscal_month} Revenue & Marketing ROI across compiled Silver views.",
-            payload={"fiscal_month": req.fiscal_month, "execution_mode": req.execution_mode},
-        )
-
-        analytics_db = store.workspace_analytics_db(ws_id)
-        report = detect_cross_bu_de_conflicts(
-            analytics_db,
-            fiscal_month=req.fiscal_month,
-            drift_month=req.drift_month,
-        )
-
-        if req.execution_mode == "dsh_live":
-            # Optional live dsh mediator narration using locked-down subprocess over loopback MCP
-            prompt = (
-                f"Use your loopback MCP tools to inspect the compiled Silver cross-BU bridge for "
-                f"fiscal_month={req.fiscal_month} and summarize the 4 semantic conflicts without exposing private rows. "
-                f"Objective: {req.objective}"
-            )
-            turn = harness_pool.run_turn(
-                workspace_id=ws_id,
-                bu_id="federation_mediator",
-                mission_id="pending_live",
-                prompt=prompt,
-            )
-            live_summary = turn.final_response
-
-        mission = store.create_de_mission_with_adjudications(
-            workspace_id=ws_id,
-            objective=req.objective,
-            execution_mode=req.execution_mode,
-            fiscal_month=req.fiscal_month,
-            drift_month=req.drift_month,
-            ecom_plan_sha256=ecom_bu.silver_plan_sha256,
-            fin_plan_sha256=fin_bu.silver_plan_sha256,
-            conflict_report=report,
-            live_agent_summary=live_summary,
-        )
-
-        events.publish(
-            workspace_id=ws_id,
-            mission_id=mission.mission_id,
-            bu_id="federation_mediator",
-            execution_mode=req.execution_mode,
-            event_type="de_bridge_reconciled",
-            phase="de_bridge",
-            title="3-Number Revenue Bridge & Accrued Marketing Gap reconciled",
-            detail=(
-                f"GMV ¥{report.revenue_bridge.ecom_gmv_wan:.0f}万 → Valid Sales "
-                f"¥{report.revenue_bridge.ecom_valid_sales_wan:.0f}万 → Net Rev "
-                f"¥{report.revenue_bridge.fin_net_recognized_revenue_wan:.0f}万; "
-                f"Marketing ¥{report.marketing_bridge.ecom_direct_ad_spend_wan:.0f}万 → "
-                f"¥{report.marketing_bridge.fin_total_accrued_mktg_wan:.0f}万."
-            ),
-            payload={
-                "report_sha256": report.report_sha256,
-                "conflict_count": len(report.conflicts),
-                "evidence_anchor_count": len(report.evidence_anchors),
-            },
-        )
-
-        events.publish(
-            workspace_id=ws_id,
-            mission_id=mission.mission_id,
-            bu_id="federation_mediator",
-            execution_mode=req.execution_mode,
-            event_type="mission_waiting_for_human",
-            phase="adjudication",
-            title=f"Mission {mission.mission_id} waiting for Dual-BU cryptographic sign-off",
-            detail=f"Created {len(mission.adjudications)} Dual-BU adjudication cards requiring both fin_bu & ecom_bu approval.",
-            payload={"ticket_ids": [a.ticket_id for a in mission.adjudications]},
-        )
-        return mission
-
-    @app.get(
-        "/api/workspaces/{ws_id}/missions",
-        response_model=MissionListResponse,
-        responses=error_responses,
-        tags=["missions"],
-    )
-    def list_missions(ws_id: str) -> MissionListResponse:
-        return MissionListResponse(workspace_id=ws_id, missions=store.list_missions(ws_id))
-
-    @app.get(
-        "/api/workspaces/{ws_id}/missions/{mission_id}",
-        response_model=DeMissionRecord,
-        responses=error_responses,
-        tags=["missions"],
-    )
-    def get_mission(ws_id: str, mission_id: str) -> DeMissionRecord:
-        return store.get_mission(ws_id, mission_id)
-
-    @app.post(
-        "/api/workspaces/{ws_id}/adjudications/{ticket_id}/sign",
-        response_model=AdjudicationSignResponse,
-        responses=error_responses,
-        tags=["adjudications"],
-    )
-    def sign_adjudication(
-        ws_id: str,
-        ticket_id: str,
-        payload: AdjudicationSignRequest,
-    ) -> AdjudicationSignResponse:
-        resp = store.sign_adjudication(
-            workspace_id=ws_id,
-            ticket_id=ticket_id,
-            actor_bu=payload.actor_bu,
-            decision=payload.decision,
-            version=payload.version,
-            payload_sha256=payload.payload_sha256,
-            note=payload.note,
-        )
-        events.publish(
-            workspace_id=ws_id,
-            mission_id=resp.adjudication.mission_id,
-            bu_id=payload.actor_bu,
-            event_type="adjudication_signed",
-            phase="adjudication",
-            title=f"{payload.actor_bu} signed {resp.adjudication.contract_name} ({payload.decision})",
-            detail=f"Ticket status={resp.adjudication.status}, mission status={resp.mission_status}.",
-            payload={
-                "ticket_id": ticket_id,
-                "actor_bu": payload.actor_bu,
-                "decision": payload.decision,
-                "status": resp.adjudication.status,
-                "idempotent_replay": resp.idempotent_replay,
-            },
-        )
-        if resp.published_contract is not None and not resp.idempotent_replay:
-            events.publish(
-                workspace_id=ws_id,
-                mission_id=resp.adjudication.mission_id,
-                bu_id="federation_mediator",
-                event_type="contract_published",
-                phase="contract",
-                title=f"Published {resp.published_contract.contract_name} ({resp.published_contract.version})",
-                detail="Atomic Dual-BU sign-off verified for both fin_bu and ecom_bu.",
-                payload={
-                    "contract_id": resp.published_contract.contract_id,
-                    "version": resp.published_contract.version,
-                    "payload_sha256": resp.published_contract.payload_sha256,
-                },
-            )
-        if resp.mission_status == "completed" and not resp.idempotent_replay:
-            events.publish(
-                workspace_id=ws_id,
-                mission_id=resp.adjudication.mission_id,
-                bu_id="federation_mediator",
-                event_type="mission_completed",
-                phase="completed",
-                title=f"Mission {resp.adjudication.mission_id} completed",
-                detail="All Dual-BU adjudication cards approved and published as immutable Semantic Contracts.",
-                payload={"mission_id": resp.adjudication.mission_id},
-            )
-        return resp
-
-    @app.get(
-        "/api/workspaces/{ws_id}/contracts",
-        response_model=ContractListResponse,
-        responses=error_responses,
-        tags=["contracts"],
-    )
-    def list_contracts(ws_id: str) -> ContractListResponse:
-        return ContractListResponse(workspace_id=ws_id, contracts=store.list_contracts(ws_id))
 
     # -----------------------------------------------------------------------
     # Cross-BU Decisions: DA Waterfall, DS Budget Simulation, Dual-BU Sign & Drift

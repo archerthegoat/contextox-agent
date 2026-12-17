@@ -1173,45 +1173,94 @@ class McpGateway:
 
         @server.tool(
             name="gov_submit_dual_bu_decision_card",
-            description="Submit or inspect frozen Dual-BU adjudication decision cards for a Mission (never self-approves).",
+            description="Inspect live Dual-BU decision adjudication card(s) and sign-off status from DecisionStateStore (never self-approves).",
         )
         def gov_submit_dual_bu_decision_card(
-            mission_id: str,
+            adjudication_id: str = "adj_q4_budget_cut_2026",
+            mission_id: str | None = None,
             proposal_id: str | None = None,
         ) -> dict[str, Any]:
             ctx = _require_context()
             ws_id = ctx.payload.workspace_id
             bu_id = ctx.payload.bu_id
+            target_id = adjudication_id or mission_id or "adj_q4_budget_cut_2026"
             auth = policy.authorize(
                 token=ctx.raw_token,
                 tool_name="gov_submit_dual_bu_decision_card",
-                target_resource=f"mission:{mission_id}",
+                target_resource=f"decision:{target_id}",
                 requested_tier="SHARED_CONTRACT",
                 raw_row_access=False,
                 expected_bu_id=bu_id,
                 expected_workspace_id=ws_id,
             )
             if not auth.allowed:
-                return {"ok": False, "blocked": True, "reason_code": auth.reason_code, "audit_receipt_id": auth.receipt.receipt_id}
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "reason_code": auth.reason_code,
+                    "audit_receipt_id": auth.receipt.receipt_id,
+                }
 
             try:
-                mission = store.get_mission(ws_id, mission_id)
+                store.get_workspace(ws_id)
+                revision, adjudications, _, _, _ = decision_store.get_snapshot(ws_id)
             except StoreError as exc:
                 return {"ok": False, "error": exc.code, "message": exc.message}
 
-            cards = mission.adjudications
+            cards = adjudications
+            if adjudication_id:
+                matched = [c for c in adjudications if c.adjudication_id == adjudication_id]
+                if matched:
+                    cards = matched
+                elif mission_id is None and proposal_id is None:
+                    return {
+                        "ok": False,
+                        "error": "decision_adjudication_not_found",
+                        "message": f"未找到跨部门决策会签单 {adjudication_id!r}。",
+                    }
             if proposal_id is not None:
-                cards = [c for c in cards if c.proposal_id == proposal_id]
+                cards = [
+                    c
+                    for c in cards
+                    if c.selected_scenario_id == proposal_id or c.adjudication_id == proposal_id
+                ]
+
+            primary = cards[0] if cards else (adjudications[0] if adjudications else None)
+            msg_zh = "已在右侧「跨部门决策」打开双边会签卡片（仅支持财务部 × 电商部独立人工签收，AI 永不代签）"
+            events.publish(
+                workspace_id=ws_id,
+                bu_id=bu_id,
+                event_type="kb_ui_focus",
+                phase="kb_ui_sync",
+                title=msg_zh,
+                detail=(
+                    f"会签单 {primary.adjudication_id} · 状态 {primary.status} · "
+                    f"方案 {primary.selected_scenario_id}"
+                    if primary is not None
+                    else "查看跨部门决策会签状态"
+                ),
+                payload={
+                    "view": "decision",
+                    "sub_view": "scenarios",
+                    "adjudication_id": primary.adjudication_id if primary is not None else target_id,
+                    "actor_bu": bu_id,
+                    "tool_name": "gov_submit_dual_bu_decision_card",
+                    "message_zh": msg_zh,
+                    "emitted_at": utc_now_rfc3339(),
+                },
+            )
             return {
                 "ok": True,
                 "audit_receipt_id": auth.receipt.receipt_id,
-                "mission_status": mission.status,
+                "revision": revision,
+                "decision_status": primary.status if primary is not None else "PENDING_DUAL_SIGN",
                 "adjudications": [c.model_dump() for c in cards],
+                "note_zh": "AI 仅展示实时会签状态并联动前端卡片，严格禁止自签或代签；需财务部与电商部各自独立完成 /decisions/sign。",
             }
 
         @server.tool(
             name="gov_list_approved_contracts",
-            description="List all Dual-BU approved SemanticContractVersion records in the verified workspace.",
+            description="List all Dual-BU bound Cross-BU Decision contracts (`status == BOUND_CONTRACT`) in the verified workspace.",
         )
         def gov_list_approved_contracts() -> dict[str, Any]:
             ctx = _require_context()
@@ -1220,20 +1269,56 @@ class McpGateway:
             auth = policy.authorize(
                 token=ctx.raw_token,
                 tool_name="gov_list_approved_contracts",
-                target_resource="semantic_contracts",
+                target_resource="decision_contracts",
                 requested_tier="SHARED_CONTRACT",
                 raw_row_access=False,
                 expected_bu_id=bu_id,
                 expected_workspace_id=ws_id,
             )
             if not auth.allowed:
-                return {"ok": False, "blocked": True, "reason_code": auth.reason_code, "audit_receipt_id": auth.receipt.receipt_id}
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "reason_code": auth.reason_code,
+                    "audit_receipt_id": auth.receipt.receipt_id,
+                }
 
-            contracts = store.list_contracts(ws_id)
+            try:
+                store.get_workspace(ws_id)
+                revision, adjudications, _, _, _ = decision_store.get_snapshot(ws_id)
+            except StoreError as exc:
+                return {"ok": False, "error": exc.code, "message": exc.message}
+
+            bound_contracts = [
+                {
+                    "contract_id": adj.contract_id,
+                    "adjudication_id": adj.adjudication_id,
+                    "workspace_id": adj.workspace_id,
+                    "title_zh": adj.title_zh,
+                    "status": adj.status,
+                    "selected_scenario_id": adj.selected_scenario_id,
+                    "target_cut_pct": adj.target_cut_pct,
+                    "fin_signed": adj.fin_signed,
+                    "fin_signed_by": adj.fin_signed_by,
+                    "fin_signed_at": adj.fin_signed_at,
+                    "fin_receipt_id": adj.fin_receipt_id,
+                    "ecom_signed": adj.ecom_signed,
+                    "ecom_signed_by": adj.ecom_signed_by,
+                    "ecom_signed_at": adj.ecom_signed_at,
+                    "ecom_receipt_id": adj.ecom_receipt_id,
+                    "contract_bound_at": adj.contract_bound_at,
+                    "evidence_view_hash": adj.evidence_view_hash,
+                    "frozen_budget_wan": adj.frozen_budget_wan,
+                    "updated_at": adj.updated_at,
+                }
+                for adj in adjudications
+                if adj.status == "BOUND_CONTRACT" and adj.contract_id is not None
+            ]
             return {
                 "ok": True,
                 "audit_receipt_id": auth.receipt.receipt_id,
-                "contracts": [c.model_dump() for c in contracts],
+                "revision": revision,
+                "contracts": bound_contracts,
             }
 
         @server.tool(

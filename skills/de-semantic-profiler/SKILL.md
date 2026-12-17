@@ -92,7 +92,7 @@ description: Cantir（ContextOx v2）跨部门企业知识库与协同决策专�
 ### 五、跨部门治理与权限网关（4 个）
 | # | 工具名称 | 允许视角 | 中文说明与使用时机 |
 |---|---|---|---|
-| 21 | `gov_submit_dual_bu_decision_card(mission_id, proposal_id=None)` | 全部 3 视角 | 查看跨部门口径确认单的版本、哈希与双边签字进度。 |
+| 21 | `gov_submit_dual_bu_decision_card(adjudication_id="adj_q4_budget_cut_2026")` | 全部 3 视角 | 查看跨部门决策会签单的方案、证据哈希与财务/电商双边签字进度（绝不自签）。 |
 | 22 | `gov_list_approved_contracts` | 全部 3 视角 | 列出已获财务部 × 电商部双边签字生效的口径契约。 |
 | 23 | `gov_test_raw_table_access(table_name)` | 全部 3 视角 | 执行越权红队验证并返回真实 403 拦截原因与审计回执，联动右侧 **🛡 组织与权限**。 |
 | 24 | `gov_request_cross_bu_grant(table_name, reason_zh, duration_hours=24)` | 全部 3 视角（PEP 强校验） | 发起跨部门临时脱敏申请：对「绝密不跨境」表直接 403 硬拦截，对「审批脱敏可见」表登记待审工单（绝不自动放行），联动右侧 **🛡 组织与权限**。 |

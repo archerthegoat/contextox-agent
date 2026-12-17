@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -30,7 +29,13 @@ class V2ApiEndToEndTests(unittest.TestCase):
 
                 doc = client.get("/api/doctor")
                 self.assertEqual(doc.status_code, 200)
-                self.assertTrue(doc.json()["ok"])
+                doc_body = doc.json()
+                self.assertTrue(doc_body["ok"])
+                doc_ids = {c["check_id"]: c["status"] for c in doc_body["checks"]}
+                self.assertEqual(doc_ids.get("dsh_web_lockdown"), "PASS")
+                self.assertEqual(doc_ids.get("cantir_ui_plugin"), "PASS")
+                self.assertNotIn("dsh_lockdown", doc_ids)
+                self.assertNotIn("workbench_assets", doc_ids)
 
                 settings_put = client.put(
                     "/api/settings",
@@ -50,10 +55,18 @@ class V2ApiEndToEndTests(unittest.TestCase):
                 self.assertEqual(len(ws["business_units"]), 3)
                 self.assertFalse(ws["seeded"])
 
-                # Fail closed: DE mission before seed -> 409
-                pre_seed_msn = client.post(f"/api/workspaces/{ws_id}/missions/de-alignment", json={})
-                self.assertEqual(pre_seed_msn.status_code, 409)
-                self.assertEqual(pre_seed_msn.json()["code"], "workspace_not_seeded")
+                # Retired legacy v0.1 routes are gone (404)
+                self.assertEqual(
+                    client.post(f"/api/workspaces/{ws_id}/missions/de-alignment", json={}).status_code,
+                    404,
+                )
+                self.assertEqual(client.get(f"/api/workspaces/{ws_id}/missions").status_code, 404)
+                self.assertEqual(client.get(f"/api/workspaces/{ws_id}/contracts").status_code, 404)
+
+                # Fail closed: Decision simulation before seed & Silver compilation -> 409
+                pre_seed_sim = client.post(f"/api/workspaces/{ws_id}/decisions/simulate", json={})
+                self.assertEqual(pre_seed_sim.status_code, 409)
+                self.assertEqual(pre_seed_sim.json()["code"], "silver_views_not_compiled")
 
                 # 3. Seed 505,600 dirty rows across 11 tables
                 seed_res = client.post(f"/api/workspaces/{ws_id}/seed", json={"seed": 42})
@@ -81,10 +94,10 @@ class V2ApiEndToEndTests(unittest.TestCase):
                 self.assertEqual(ecom_sources["fin_company_pnl"], "DENIED")
                 self.assertEqual(ecom_sources["fin_fixed_cost_payroll"], "DENIED")
 
-                # Fail closed: DE mission before Zone 1 Silver compilation -> 409
-                pre_silver_msn = client.post(f"/api/workspaces/{ws_id}/missions/de-alignment", json={})
-                self.assertEqual(pre_silver_msn.status_code, 409)
-                self.assertEqual(pre_silver_msn.json()["code"], "silver_views_not_compiled")
+                # Fail closed: Decision simulation before Zone 1 Silver compilation -> 409
+                pre_silver_sim = client.post(f"/api/workspaces/{ws_id}/decisions/simulate", json={})
+                self.assertEqual(pre_silver_sim.status_code, 409)
+                self.assertEqual(pre_silver_sim.json()["code"], "silver_views_not_compiled")
 
                 # 5. Zone 1 Inspect -> Propose -> Compile for ecom_bu and fin_bu
                 ecom_inspect = client.post(
@@ -131,7 +144,7 @@ class V2ApiEndToEndTests(unittest.TestCase):
                 self.assertTrue(ecom_replay.json()["idempotent_replay"])
 
                 # Still fail closed if fin_bu has NOT compiled Silver views yet!
-                half_silver = client.post(f"/api/workspaces/{ws_id}/missions/de-alignment", json={})
+                half_silver = client.post(f"/api/workspaces/{ws_id}/decisions/simulate", json={})
                 self.assertEqual(half_silver.status_code, 409)
 
                 fin_inspect = client.post(
@@ -151,159 +164,135 @@ class V2ApiEndToEndTests(unittest.TestCase):
                 )
                 self.assertEqual(fin_compiled.status_code, 200)
 
-                # 6. Verify dsh_live without configured API key fails closed (409, never falls back silently!)
-                with patch("contextox.api._detect_api_key_source", return_value=(False, "missing")):
-                    live_fail = client.post(
-                        f"/api/workspaces/{ws_id}/missions/de-alignment",
-                        json={"execution_mode": "dsh_live"},
+                # 6. Live Cross-BU Decision Overview + Simulation (`DecisionStateStore`)
+                ov_res = client.get(f"/api/workspaces/{ws_id}/decisions/overview")
+                self.assertEqual(ov_res.status_code, 200)
+                ov = ov_res.json()
+                self.assertTrue(ov["silver_ready"])
+                wf = ov["waterfall"]
+                self.assertAlmostEqual(wf["ecom_gmv_wan"], 3200.0, delta=0.01)
+                self.assertAlmostEqual(wf["ecom_valid_order_wan"], 2640.0, delta=0.01)
+                self.assertAlmostEqual(wf["fin_net_recognized_rev_wan"], 2190.0, delta=0.01)
+                self.assertAlmostEqual(wf["ecom_direct_ad_spend_wan"], 1000.0, delta=0.01)
+                self.assertAlmostEqual(wf["fin_accrued_mktg_wan"], 1140.0, delta=0.01)
+                self.assertAlmostEqual(wf["ecom_gmv_roi"], 3.20, delta=0.01)
+                self.assertAlmostEqual(wf["fin_net_roi"], 1.92, delta=0.01)
+                self.assertAlmostEqual(wf["cm2_margin_wan"], 95.0, delta=0.01)
+                self.assertTrue(wf["ranking_inversion_detected"])
+
+                sim_res = client.post(
+                    f"/api/workspaces/{ws_id}/decisions/simulate",
+                    json={"target_cut_pct": 0.20, "fiscal_month": "2026-10"},
+                )
+                self.assertEqual(sim_res.status_code, 200)
+                sim_body = sim_res.json()
+                self.assertEqual(sim_body["scenarios"]["recommended_scenario_id"], "option_a_roi_protect")
+                self.assertEqual(len(sim_body["scenarios"]["items"]), 4)
+
+                # 7. Strict Dual-BU `/decisions/sign` & 409 rebind guard + Double-11 Drift Guard
+                s_fin = client.post(
+                    f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=fin_bu&actor_role=bu_analyst",
+                    json={
+                        "adjudication_id": "adj_q4_budget_cut_2026",
+                        "side": "fin_bu",
+                        "scenario_id": "option_a_roi_protect",
+                        "signer_name": "Finance GL Owner",
+                        "comment_zh": "Finance GL reconciliation verified.",
+                    },
+                )
+                self.assertEqual(s_fin.status_code, 200)
+                s_fin_adj = s_fin.json()["adjudication"]
+                self.assertEqual(s_fin_adj["status"], "FIN_SIGNED")
+                self.assertIsNone(s_fin_adj["contract_id"])
+
+                # Cross-BU spoofing / super_admin proxy sign MUST fail closed (403)!
+                bad_proxy = client.post(
+                    f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=fin_bu&actor_role=super_admin",
+                    json={
+                        "adjudication_id": "adj_q4_budget_cut_2026",
+                        "side": "ecom_bu",
+                        "scenario_id": "option_a_roi_protect",
+                    },
+                )
+                self.assertEqual(bad_proxy.status_code, 403)
+                self.assertEqual(bad_proxy.json()["code"], "decision_sign_bu_mismatch")
+
+                # E-commerce second sign-off atomically binds `BOUND_CONTRACT`
+                s_ecom = client.post(
+                    f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=ecom_bu&actor_role=bu_analyst",
+                    json={
+                        "adjudication_id": "adj_q4_budget_cut_2026",
+                        "side": "ecom_bu",
+                        "scenario_id": "option_a_roi_protect",
+                        "signer_name": "E-commerce Owner",
+                        "comment_zh": "E-commerce agrees on T+21 return bridge & Option A.",
+                    },
+                )
+                self.assertEqual(s_ecom.status_code, 200)
+                s_ecom_adj = s_ecom.json()["adjudication"]
+                self.assertEqual(s_ecom_adj["status"], "BOUND_CONTRACT")
+                self.assertTrue(str(s_ecom_adj["contract_id"]).startswith("ctr_dec_"))
+
+                # Rebinding an already-bound contract fails closed with 409!
+                rebind_res = client.post(
+                    f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=ecom_bu&actor_role=bu_analyst",
+                    json={
+                        "adjudication_id": "adj_q4_budget_cut_2026",
+                        "side": "ecom_bu",
+                        "scenario_id": "option_b_profit_max",
+                    },
+                )
+                self.assertEqual(rebind_res.status_code, 409)
+                self.assertEqual(rebind_res.json()["code"], "decision_already_bound")
+
+                # Verify POST /kb/final-approve succeeds cleanly on a fresh DB without `semantic_contracts` table!
+                kb_pipe = client.get(f"/api/workspaces/{ws_id}/kb/pipeline").json()
+                kb_draft = kb_pipe["schema_draft"]
+                self.assertEqual(
+                    client.post(
+                        f"/api/workspaces/{ws_id}/kb/push-review",
+                        json={"schema_sha256": kb_draft["schema_sha256"], "note": "Push for Dual-BU KB review"},
+                    ).status_code,
+                    200,
+                )
+                for confirm_bu in ("fin_bu", "ecom_bu"):
+                    self.assertEqual(
+                        client.post(
+                            f"/api/workspaces/{ws_id}/kb/business-confirm",
+                            json={
+                                "actor_bu": confirm_bu,
+                                "decision": "approved",
+                                "version": kb_draft["version"],
+                                "schema_sha256": kb_draft["schema_sha256"],
+                                "note": f"{confirm_bu} confirmed schema",
+                            },
+                        ).status_code,
+                        200,
                     )
-                    self.assertEqual(live_fail.status_code, 409)
-                    self.assertEqual(live_fail.json()["code"], "live_model_not_configured")
-
-                # Run DE Alignment Mission (`deterministic_local`)
-                msn_res = client.post(
-                    f"/api/workspaces/{ws_id}/missions/de-alignment",
-                    json={"execution_mode": "deterministic_local"},
-                )
-                self.assertEqual(msn_res.status_code, 201)
-                msn = msn_res.json()
-                mission_id = msn["mission_id"]
-                self.assertEqual(msn["status"], "waiting_for_human")
-                self.assertEqual(msn["execution_mode"], "deterministic_local")
-
-                # Verify exact 2026-10 Revenue & Marketing Bridges + 2026-11 CH1 drift
-                report = msn["conflict_report"]
-                rb = report["revenue_bridge"]
-                mb = report["marketing_bridge"]
-                self.assertAlmostEqual(rb["ecom_gmv_wan"], 3200.0, delta=0.01)
-                self.assertAlmostEqual(rb["ecom_valid_sales_wan"], 2640.0, delta=0.01)
-                self.assertAlmostEqual(rb["fin_net_recognized_revenue_wan"], 2190.0, delta=0.01)
-                self.assertAlmostEqual(mb["ecom_direct_ad_spend_wan"], 1000.0, delta=0.01)
-                self.assertAlmostEqual(mb["fin_total_accrued_mktg_wan"], 1140.0, delta=0.01)
-                self.assertAlmostEqual(mb["ecom_reported_roi"], 3.20, delta=0.01)
-                self.assertAlmostEqual(mb["fin_net_roi"], 1.92, delta=0.01)
-                self.assertAlmostEqual(report["totals_cm2"]["cm2_wan"], 95.0, delta=0.01)
-                self.assertAlmostEqual(report["november_drift_preview"]["return_rate_pct"], 49.50, delta=0.01)
-
-                adjudications = msn["adjudications"]
-                self.assertEqual(len(adjudications), 2)
-                t1, t2 = adjudications[0], adjudications[1]
-
-                # 7. Dual-BU Adjudication & CAS enforcement
-                # Finance-only sign-off on Ticket 1 MUST stay waiting_for_human (NOT completed!)
-                s1_fin = client.post(
-                    f"/api/workspaces/{ws_id}/adjudications/{t1['ticket_id']}/sign",
+                kb_merge = client.post(
+                    f"/api/workspaces/{ws_id}/kb/final-approve",
                     json={
-                        "actor_bu": "fin_bu",
-                        "decision": "approve",
-                        "version": t1["version"],
-                        "payload_sha256": t1["payload_sha256"],
-                        "note": "Finance GL reconciliation verified.",
+                        "actor_role": "kb_admin",
+                        "approver_name": "陈明（知识库管理员）",
+                        "version": kb_draft["version"],
+                        "schema_sha256": kb_draft["schema_sha256"],
+                        "note": "Verified fresh DB merge without legacy semantic_contracts table.",
                     },
                 )
-                self.assertEqual(s1_fin.status_code, 200)
-                s1_fin_body = s1_fin.json()
-                self.assertEqual(s1_fin_body["adjudication"]["status"], "partially_signed")
-                self.assertEqual(s1_fin_body["mission_status"], "waiting_for_human")
-                self.assertIsNone(s1_fin_body["published_contract"])
+                self.assertEqual(kb_merge.status_code, 200, msg=kb_merge.text)
+                self.assertIsNotNone(kb_merge.json()["entry"]["contract_sha256"])
 
-                # Identical replay is idempotent
-                s1_fin_replay = client.post(
-                    f"/api/workspaces/{ws_id}/adjudications/{t1['ticket_id']}/sign",
-                    json={
-                        "actor_bu": "fin_bu",
-                        "decision": "approve",
-                        "version": t1["version"],
-                        "payload_sha256": t1["payload_sha256"],
-                        "note": "Finance GL reconciliation verified.",
-                    },
+                # Double-11 Drift Check detects 49.50% return rate and reopens contract -> REOPENED_DRIFT
+                drift_res = client.post(
+                    f"/api/workspaces/{ws_id}/decisions/drift-check",
+                    json={"observed_month": "2026-11", "threshold_pct": 35.0, "freeze_budget_wan": 60.0},
                 )
-                self.assertEqual(s1_fin_replay.status_code, 200)
-                self.assertTrue(s1_fin_replay.json()["idempotent_replay"])
-
-                # Mismatched payload_sha256 MUST fail closed with 409!
-                bad_hash = client.post(
-                    f"/api/workspaces/{ws_id}/adjudications/{t1['ticket_id']}/sign",
-                    json={
-                        "actor_bu": "ecom_bu",
-                        "decision": "approve",
-                        "version": t1["version"],
-                        "payload_sha256": "f" * 64,
-                    },
-                )
-                self.assertEqual(bad_hash.status_code, 409)
-                self.assertEqual(bad_hash.json()["code"], "adjudication_hash_mismatch")
-
-                # Stale version MUST fail closed with 409!
-                bad_ver = client.post(
-                    f"/api/workspaces/{ws_id}/adjudications/{t1['ticket_id']}/sign",
-                    json={
-                        "actor_bu": "ecom_bu",
-                        "decision": "approve",
-                        "version": t1["version"] + 5,
-                        "payload_sha256": t1["payload_sha256"],
-                    },
-                )
-                self.assertEqual(bad_ver.status_code, 409)
-                self.assertEqual(bad_ver.json()["code"], "adjudication_version_conflict")
-
-                # E-commerce second sign-off on Ticket 1 publishes Contract #1 v1.0.0
-                s1_ecom = client.post(
-                    f"/api/workspaces/{ws_id}/adjudications/{t1['ticket_id']}/sign",
-                    json={
-                        "actor_bu": "ecom_bu",
-                        "decision": "approve",
-                        "version": t1["version"],
-                        "payload_sha256": t1["payload_sha256"],
-                        "note": "E-commerce agrees on T+21 return bridge.",
-                    },
-                )
-                self.assertEqual(s1_ecom.status_code, 200)
-                self.assertEqual(s1_ecom.json()["adjudication"]["status"], "approved")
-                self.assertIsNotNone(s1_ecom.json()["published_contract"])
-                self.assertEqual(s1_ecom.json()["published_contract"]["version"], "1.0.0")
-                # Mission still waiting_for_human until Ticket 2 is also Dual-BU signed!
-                self.assertEqual(s1_ecom.json()["mission_status"], "waiting_for_human")
-
-                # Ticket 2: Finance signs -> still waiting_for_human
-                s2_fin = client.post(
-                    f"/api/workspaces/{ws_id}/adjudications/{t2['ticket_id']}/sign",
-                    json={
-                        "actor_bu": "fin_bu",
-                        "decision": "approve",
-                        "version": t2["version"],
-                        "payload_sha256": t2["payload_sha256"],
-                    },
-                )
-                self.assertEqual(s2_fin.status_code, 200)
-                self.assertEqual(s2_fin.json()["mission_status"], "waiting_for_human")
-
-                # Ticket 2: E-commerce signs -> publishes Contract #2 AND atomically completes Mission!
-                s2_ecom = client.post(
-                    f"/api/workspaces/{ws_id}/adjudications/{t2['ticket_id']}/sign",
-                    json={
-                        "actor_bu": "ecom_bu",
-                        "decision": "approve",
-                        "version": t2["version"],
-                        "payload_sha256": t2["payload_sha256"],
-                    },
-                )
-                self.assertEqual(s2_ecom.status_code, 200)
-                self.assertEqual(s2_ecom.json()["adjudication"]["status"], "approved")
-                self.assertIsNotNone(s2_ecom.json()["published_contract"])
-                self.assertEqual(s2_ecom.json()["mission_status"], "completed")
-
-                # Confirm persisted Mission & Contracts readback
-                msn_final = client.get(f"/api/workspaces/{ws_id}/missions/{mission_id}").json()
-                self.assertEqual(msn_final["status"], "completed")
-                self.assertIsNotNone(msn_final["completed_at"])
-                self.assertEqual(len(msn_final["published_contract_ids"]), 2)
-
-                contracts = client.get(f"/api/workspaces/{ws_id}/contracts").json()["contracts"]
-                self.assertEqual(len(contracts), 2)
-                for ctr in contracts:
-                    self.assertEqual(ctr["version"], "1.0.0")
-                    self.assertEqual(len(ctr["approval_receipts"]), 2)
+                self.assertEqual(drift_res.status_code, 200)
+                drift_body = drift_res.json()
+                self.assertAlmostEqual(drift_body["drift_guard"]["observed_value"], 49.50, delta=0.05)
+                self.assertTrue(drift_body["drift_guard"]["breached"])
+                self.assertEqual(drift_body["adjudication"]["status"], "REOPENED_DRIFT")
+                self.assertAlmostEqual(drift_body["adjudication"]["frozen_budget_wan"], 60.0, delta=0.01)
 
                 # 8. Live Red-Team Probes write immutable PolicyAuditReceipts
                 for probe in (
@@ -334,9 +323,8 @@ class V2ApiEndToEndTests(unittest.TestCase):
                     "workspace_created",
                     "dataset_seeded",
                     "silver_views_compiled",
-                    "de_bridge_reconciled",
-                    "contract_published",
-                    "mission_completed",
+                    "decision_updated",
+                    "kb_entry_published",
                     "redteam_probe_blocked",
                 ):
                     self.assertIn(f"event: {expected_evt}", sse_text)

@@ -1,7 +1,7 @@
 """Single-source-of-truth Pydantic v2 contracts for Cantir (ContextOx v2).
 
 Every HTTP JSON payload, SSE envelope, governance artifact, policy audit receipt,
-and error contract originates here and drives OpenAPI-to-TypeScript codegen.
+and error contract originates here and drives canonical OpenAPI JSON Schema export.
 """
 
 from __future__ import annotations
@@ -55,26 +55,7 @@ SourceAccessStatus = Literal["ALLOWED_RAW", "GATED", "AGGREGATE_ONLY", "DENIED"]
 ExecutionMode = Literal["deterministic_local", "dsh_live"]
 ActorMode = Literal["local-simulated-bu-actor"]
 
-MissionStatus = Literal[
-    "created",
-    "running",
-    "waiting_for_human",
-    "completed",
-    "partial",
-    "blocked",
-    "failed",
-    "cancelled",
-]
-AdjudicationStatus = Literal[
-    "pending",
-    "partially_signed",
-    "approved",
-    "rejected",
-    "superseded",
-]
-ApprovalDecision = Literal["approve", "reject"]
 CleansingPlanStatus = Literal["proposed", "compiled", "superseded"]
-ContractStatus = Literal["published", "superseded", "revoked"]
 PolicyDecision = Literal["allow", "deny", "redact", "suppress_k_anonymity"]
 DoctorStatus = Literal["PASS", "WARN", "FAIL", "NOT RUN"]
 ProviderKind = Literal["deepseek-official", "openai-compatible"]
@@ -398,165 +379,6 @@ class CleansingCompileResponse(BaseModel):
     plan: CleansingPlanRecord
     compiled: CompiledSilverResult
     idempotent_replay: bool = False
-
-
-# ---------------------------------------------------------------------------
-# DE Alignment Mission, Dual-BU Adjudication & Semantic Contracts
-# ---------------------------------------------------------------------------
-
-
-class DeMissionRunRequest(BaseModel):
-    """Request to launch a Demo v0.1 Cross-BU DE Semantic Alignment Mission."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    objective: str = Field(
-        default=(
-            "Reconcile Qinglan Outdoor 2026-10 Cross-BU Revenue Bridge (GMV vs Valid Sales vs Net Revenue) "
-            "and Accrued Marketing ROI across E-commerce BU and Finance BU without exposing PRIVATE_NEVER_CROSS rows."
-        ),
-        min_length=4,
-        max_length=1000,
-    )
-    execution_mode: ExecutionMode = "deterministic_local"
-    fiscal_month: str = Field(default="2026-10", pattern=r"^\d{4}-\d{2}$")
-    drift_month: str = Field(default="2026-11", pattern=r"^\d{4}-\d{2}$")
-
-
-class ApprovalReceiptRecord(BaseModel):
-    """Cryptographic (HMAC-SHA256) BU-side approval receipt bound to exact version and hash."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    receipt_id: str
-    ticket_id: str
-    workspace_id: str
-    actor_bu: OperatingBuId
-    actor_role: str
-    actor_mode: ActorMode = "local-simulated-bu-actor"
-    decision: ApprovalDecision
-    signed_version: int = Field(ge=1)
-    signed_payload_sha256: str
-    note: str = ""
-    receipt_hmac_sha256: str
-    signed_at: str
-
-
-class DualBuAdjudicationRecord(BaseModel):
-    """Dual-BU Adjudication Ticket requiring BOTH Finance BU and E-commerce BU sign-off."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    ticket_id: str
-    workspace_id: str
-    mission_id: str
-    proposal_id: str
-    contract_name: str
-    target_version: str
-    version: int = Field(ge=1)
-    payload_sha256: str
-    status: AdjudicationStatus
-    required_approvers: list[OperatingBuId] = Field(default_factory=lambda: ["fin_bu", "ecom_bu"])
-    actor_mode: ActorMode = "local-simulated-bu-actor"
-    fiscal_month: str
-    proposed_canonical_formula: str
-    conflict_ids: list[str]
-    impact_summary_wan: dict[str, float]
-    evidence_anchor_hashes: list[str]
-    receipts: list[ApprovalReceiptRecord] = Field(default_factory=list)
-    signed_bus: list[OperatingBuId] = Field(default_factory=list)
-    pending_bus: list[OperatingBuId] = Field(default_factory=list)
-    published_contract_id: str | None = None
-    created_at: str
-    updated_at: str
-
-
-class DeMissionRecord(BaseModel):
-    """Cross-BU DE Semantic Alignment Mission record."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    mission_id: str
-    workspace_id: str
-    mission_kind: Literal["de_alignment"] = "de_alignment"
-    objective: str
-    execution_mode: ExecutionMode
-    status: MissionStatus
-    fiscal_month: str
-    drift_month: str
-    ecom_plan_sha256: str
-    fin_plan_sha256: str
-    conflict_report: CrossBuDeConflictReport | None = None
-    adjudications: list[DualBuAdjudicationRecord] = Field(default_factory=list)
-    published_contract_ids: list[str] = Field(default_factory=list)
-    live_agent_summary: str | None = None
-    error_message: str | None = None
-    created_at: str
-    updated_at: str
-    completed_at: str | None = None
-
-
-class MissionListResponse(BaseModel):
-    """List of DE alignment missions for a workspace."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    workspace_id: str
-    missions: list[DeMissionRecord]
-
-
-class AdjudicationSignRequest(BaseModel):
-    """CAS-protected Dual-BU sign-off request bound to exact (version, payload_sha256)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    actor_bu: OperatingBuId
-    decision: ApprovalDecision = "approve"
-    version: int = Field(ge=1)
-    payload_sha256: str = Field(min_length=64, max_length=64)
-    note: str = Field(default="", max_length=500)
-
-
-class SemanticContractVersion(BaseModel):
-    """Immutable published Cross-BU Semantic Contract backed by Dual-BU approval receipts."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    contract_id: str
-    workspace_id: str
-    mission_id: str
-    ticket_id: str
-    contract_name: str
-    version: str
-    status: ContractStatus = "published"
-    fiscal_month: str
-    canonical_formula: str
-    payload_sha256: str
-    conflict_ids: list[str]
-    impact_summary_wan: dict[str, float]
-    evidence_anchor_hashes: list[str]
-    approval_receipts: list[ApprovalReceiptRecord]
-    published_at: str
-
-
-class AdjudicationSignResponse(BaseModel):
-    """Result of recording one BU's cryptographic sign-off on a Dual-BU ticket."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    adjudication: DualBuAdjudicationRecord
-    mission_status: MissionStatus
-    published_contract: SemanticContractVersion | None = None
-    idempotent_replay: bool = False
-
-
-class ContractListResponse(BaseModel):
-    """List of published Cross-BU Semantic Contracts for a workspace."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    workspace_id: str
-    contracts: list[SemanticContractVersion]
 
 
 # ---------------------------------------------------------------------------
@@ -1932,11 +1754,6 @@ class DecisionDriftCheckResponse(BaseModel):
 __all__ = [
     "AccessTier",
     "ActorMode",
-    "AdjudicationSignRequest",
-    "AdjudicationSignResponse",
-    "AdjudicationStatus",
-    "ApprovalDecision",
-    "ApprovalReceiptRecord",
     "AuditReceiptListResponse",
     "BU_METADATA",
     "BU_TO_MCP_SCOPE",
@@ -1955,8 +1772,6 @@ __all__ = [
     "CleansingRuleSpec",
     "Cm2Summary",
     "CompiledSilverResult",
-    "ContractListResponse",
-    "ContractStatus",
     "CrossBuDeConflictReport",
     "CrossBuGrantRecord",
     "DataSourceRecord",
@@ -1965,8 +1780,6 @@ __all__ = [
     "DbConnectionListResponse",
     "DbConnectionRecord",
     "DbConnectionStatus",
-    "DeMissionRecord",
-    "DeMissionRunRequest",
     "DecisionAdjudicationRecord",
     "DecisionAdjudicationStatus",
     "DecisionDriftCheckRequest",
@@ -1986,7 +1799,6 @@ __all__ = [
     "DriftSlicePreview",
     "DryRunDelta",
     "DualBuAdjudicationProposal",
-    "DualBuAdjudicationRecord",
     "ErrorResponse",
     "EvidenceAnchorRef",
     "EvidenceRef",
@@ -2049,8 +1861,6 @@ __all__ = [
     "MCP_SCOPE_TO_BU",
     "MarketingBridgeSummary",
     "McpBuScope",
-    "MissionListResponse",
-    "MissionStatus",
     "ModelSettingsResponse",
     "ModelSettingsUpdateRequest",
     "OperatingBuId",
@@ -2089,7 +1899,6 @@ __all__ = [
     "SeedWorkspaceRequest",
     "SeedWorkspaceResponse",
     "SemanticConflictItem",
-    "SemanticContractVersion",
     "SourceAccessStatus",
     "SourceListResponse",
     "SourcePreviewResponse",

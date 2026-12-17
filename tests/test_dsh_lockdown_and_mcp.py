@@ -12,12 +12,13 @@ from fastapi.testclient import TestClient
 
 from contextox.api import create_app
 from contextox.runtime import (
-    MANDATORY_DISABLED_SECURITY_PLUGINS,
-    audit_lockdown_patch,
-    build_lockdown_patch,
+    MANDATORY_WEB_DISABLED_PLUGINS,
+    WEB_LOCKDOWN_DISABLED_PLUGINS,
+    audit_web_lockdown_patch,
+    build_web_lockdown_patch,
     default_skill_directory,
     render_lockdown_patch_yaml,
-    verify_dsh_lockdown_with_binary,
+    verify_dsh_web_lockdown_with_binary,
 )
 
 
@@ -36,25 +37,30 @@ class DshLockdownAndMcpGatewayTests(unittest.TestCase):
 
     def test_01_lockdown_patch_disables_telemetry_coding_tools_and_host_skills(self) -> None:
         skill_dir = default_skill_directory()
-        patch = build_lockdown_patch(
-            "fin_bu",
-            skill_dir,
-            "http://127.0.0.1:8765/mcp/bu-finance",
-        )
+        patch = build_web_lockdown_patch("fin_bu", skill_dir)
         yaml_text = render_lockdown_patch_yaml(patch)
-        audit = audit_lockdown_patch(patch, rendered_yaml=yaml_text)
+        audit = audit_web_lockdown_patch(patch, rendered_yaml=yaml_text)
 
-        self.assertTrue(audit.ok, msg=f"Lockdown audit violations: {audit.violations}")
-        self.assertGreaterEqual(audit.disabled_count, 62)
+        self.assertTrue(audit.ok, msg=f"Web Lockdown audit violations: {audit.violations}")
+        self.assertEqual(audit.disabled_count, len(WEB_LOCKDOWN_DISABLED_PLUGINS))
+        self.assertEqual(audit.disabled_count, 95)
         self.assertTrue(audit.telemetry_disabled)
         self.assertTrue(audit.coding_tools_disabled)
         self.assertTrue(audit.skill_isolation_enforced)
         self.assertTrue(audit.mcp_env_bound)
 
-        # Confirm every mandatory forbidden plugin is explicitly disabled
+        # Confirm every mandatory forbidden web plugin (incl. all 5 telemetry plugins & unsafe presets) is disabled
         disabled_map = {e["id"]: e.get("disabled") for e in patch}
-        for plugin_id in MANDATORY_DISABLED_SECURITY_PLUGINS:
+        for plugin_id in MANDATORY_WEB_DISABLED_PLUGINS:
             self.assertIs(disabled_map.get(plugin_id), True, msg=f"{plugin_id} must be disabled")
+        for telemetry_id in (
+            "session-log-deepseek",
+            "otel",
+            "session-telemetry-otel",
+            "desktop-product-telemetry",
+            "product-analytics",
+        ):
+            self.assertIs(disabled_map.get(telemetry_id), True, msg=f"{telemetry_id} must be disabled")
 
         # Confirm HMAC token & API key never appear in YAML; env expressions are used instead
         self.assertIn("includeDefaultRoots: false", yaml_text)
@@ -62,41 +68,53 @@ class DshLockdownAndMcpGatewayTests(unittest.TestCase):
         self.assertIn("process.env.CONTEXTOX_MCP_URL", yaml_text)
         self.assertIn("process.env.CONTEXTOX_MCP_TOKEN", yaml_text)
 
-        # Non-loopback MCP URL fails closed!
+        # Unknown BU fails closed!
         with self.assertRaises(ValueError):
-            build_lockdown_patch("fin_bu", skill_dir, "https://evil.example.com/mcp/bu-finance")
+            build_web_lockdown_patch("evil_bu", skill_dir)  # type: ignore[arg-type]
 
-        # OpenAI-compatible provider patch also passes Lockdown audit cleanly
-        oai_patch = build_lockdown_patch(
+        # OpenAI-compatible provider patch also passes Web Lockdown audit cleanly
+        oai_patch = build_web_lockdown_patch(
             "ecom_bu",
             skill_dir,
-            "http://127.0.0.1:8765/mcp/bu-ecommerce",
             provider="openai-compatible",
-            model="gpt-4.1-mini",
+            default_model="gpt-4.1-mini",
             base_url="https://api.example.invalid/v1",
         )
-        oai_audit = audit_lockdown_patch(oai_patch)
-        self.assertTrue(oai_audit.ok, msg=f"OpenAI-compatible audit failed: {oai_audit.violations}")
+        oai_audit = audit_web_lockdown_patch(oai_patch)
+        self.assertTrue(oai_audit.ok, msg=f"OpenAI-compatible web audit failed: {oai_audit.violations}")
 
     def test_02_tampered_lockdown_patch_fails_audit_and_real_dsh_dump_config_passes(self) -> None:
         skill_dir = default_skill_directory()
-        patch = build_lockdown_patch("fin_bu", skill_dir, "http://127.0.0.1:8765/mcp/bu-finance")
+        patch = build_web_lockdown_patch("fin_bu", skill_dir)
 
-        # Re-enabling telemetry or tool-bash must fail audit
-        tampered = [e for e in patch if e["id"] not in ("session-log-deepseek", "tool-bash")]
-        bad_audit = audit_lockdown_patch(tampered)
+        # Re-enabling telemetry, product-analytics, or tool-bash must fail audit
+        tampered = [
+            e
+            for e in patch
+            if e["id"] not in ("session-log-deepseek", "product-analytics", "tool-bash")
+        ]
+        bad_audit = audit_web_lockdown_patch(tampered)
         self.assertFalse(bad_audit.ok)
         self.assertTrue(any("session-log-deepseek" in v for v in bad_audit.violations))
+        self.assertTrue(any("product-analytics" in v for v in bad_audit.violations))
 
         # Literal Bearer HMAC token in YAML must fail audit
         leaked_yaml = render_lockdown_patch_yaml(patch) + "\n# Bearer eyJ3b3Jrc3BhY2UiOiJ3cyJ9." + ("a" * 64) + "\n"
-        leak_audit = audit_lockdown_patch(patch, rendered_yaml=leaked_yaml)
+        leak_audit = audit_web_lockdown_patch(patch, rendered_yaml=leaked_yaml)
         self.assertFalse(leak_audit.ok)
         self.assertTrue(any("Literal Bearer HMAC token" in v for v in leak_audit.violations))
 
-        # Empirical check against bundled dsh binary `--profile sdk --patch ... --dump-config`
-        ok, detail = verify_dsh_lockdown_with_binary(skill_dir)
+        # Literal sk-* API key in YAML must fail audit
+        leaked_key_yaml = render_lockdown_patch_yaml(patch) + "\n# sk-secret1234567890abcdef\n"
+        key_audit = audit_web_lockdown_patch(patch, rendered_yaml=leaked_key_yaml)
+        self.assertFalse(key_audit.ok)
+        self.assertTrue(any("API secret" in v for v in key_audit.violations))
+
+        # Empirical check against bundled dsh binary `--profile web --patch ... --dump-config`
+        ok, detail = verify_dsh_web_lockdown_with_binary(skill_dir)
         self.assertTrue(ok, msg=detail)
+        self.assertIn("0 warnings", detail)
+        self.assertIn("95 plugins disabled", detail)
 
     def test_03_loopback_mcp_gateway_auth_scope_isolation_and_tool_execution(self) -> None:
         with tempfile.TemporaryDirectory(prefix="cantir_mcp_test_") as td:
@@ -492,6 +510,118 @@ class DshLockdownAndMcpGatewayTests(unittest.TestCase):
                     {"fiscal_month": "2026-10"},
                 )
 
+                # 6. Re-pointed Tools #7 & #8 (`gov_submit_dual_bu_decision_card`, `gov_list_approved_contracts`)
+                # backed by DecisionStateStore (never self-approving!)
+                _, card_before = call_tool(
+                    "/mcp/federation-mediator",
+                    med_tok,
+                    27,
+                    "gov_submit_dual_bu_decision_card",
+                    {"adjudication_id": "adj_q4_budget_cut_2026"},
+                )
+                self.assertTrue(card_before["ok"])
+                self.assertEqual(card_before["decision_status"], "PENDING_DUAL_SIGN")
+                self.assertEqual(len(card_before["adjudications"]), 1)
+                self.assertFalse(card_before["adjudications"][0]["fin_signed"])
+                self.assertFalse(card_before["adjudications"][0]["ecom_signed"])
+                self.assertIsNone(card_before["adjudications"][0]["contract_id"])
+
+                _, card_missing = call_tool(
+                    "/mcp/federation-mediator",
+                    med_tok,
+                    28,
+                    "gov_submit_dual_bu_decision_card",
+                    {"adjudication_id": "adj_nonexistent"},
+                )
+                self.assertFalse(card_missing["ok"])
+                self.assertEqual(card_missing["error"], "decision_adjudication_not_found")
+
+                _, ctrs_before = call_tool(
+                    "/mcp/federation-mediator",
+                    med_tok,
+                    29,
+                    "gov_list_approved_contracts",
+                    {},
+                )
+                self.assertTrue(ctrs_before["ok"])
+                self.assertEqual(ctrs_before["contracts"], [])
+
+                # Finance single-side sign -> FIN_SIGNED, still 0 bound contracts!
+                r_fin_sign = client.post(
+                    f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=fin_bu&actor_role=bu_analyst",
+                    json={
+                        "adjudication_id": "adj_q4_budget_cut_2026",
+                        "side": "fin_bu",
+                        "scenario_id": "option_a_roi_protect",
+                        "signer_name": "财务总监周敏",
+                        "comment_zh": "同意方案 A 净 ROI 保护口径",
+                    },
+                )
+                self.assertEqual(r_fin_sign.status_code, 200)
+                _, card_half = call_tool(
+                    "/mcp/bu-finance",
+                    fin_tok,
+                    30,
+                    "gov_submit_dual_bu_decision_card",
+                    {"adjudication_id": "adj_q4_budget_cut_2026"},
+                )
+                self.assertTrue(card_half["ok"])
+                self.assertEqual(card_half["decision_status"], "FIN_SIGNED")
+                self.assertTrue(card_half["adjudications"][0]["fin_signed"])
+                self.assertFalse(card_half["adjudications"][0]["ecom_signed"])
+
+                _, ctrs_half = call_tool(
+                    "/mcp/bu-finance",
+                    fin_tok,
+                    31,
+                    "gov_list_approved_contracts",
+                    {},
+                )
+                self.assertTrue(ctrs_half["ok"])
+                self.assertEqual(ctrs_half["contracts"], [])
+
+                # E-commerce second-side sign -> BOUND_CONTRACT exposed via both MCP tools!
+                r_ecom_sign = client.post(
+                    f"/api/workspaces/{ws_id}/decisions/sign?actor_bu=ecom_bu&actor_role=bu_analyst",
+                    json={
+                        "adjudication_id": "adj_q4_budget_cut_2026",
+                        "side": "ecom_bu",
+                        "scenario_id": "option_a_roi_protect",
+                        "signer_name": "电商负责人林川",
+                        "comment_zh": "同意方案 A 保护老客与 V5/V6",
+                    },
+                )
+                self.assertEqual(r_ecom_sign.status_code, 200)
+                bound_ctr_id = r_ecom_sign.json()["adjudication"]["contract_id"]
+                self.assertTrue(str(bound_ctr_id).startswith("ctr_dec_"))
+
+                _, card_bound = call_tool(
+                    "/mcp/federation-mediator",
+                    med_tok,
+                    32,
+                    "gov_submit_dual_bu_decision_card",
+                    {"adjudication_id": "adj_q4_budget_cut_2026"},
+                )
+                self.assertTrue(card_bound["ok"])
+                self.assertEqual(card_bound["decision_status"], "BOUND_CONTRACT")
+                self.assertEqual(card_bound["adjudications"][0]["contract_id"], bound_ctr_id)
+
+                _, ctrs_bound = call_tool(
+                    "/mcp/federation-mediator",
+                    med_tok,
+                    33,
+                    "gov_list_approved_contracts",
+                    {},
+                )
+                self.assertTrue(ctrs_bound["ok"])
+                self.assertEqual(len(ctrs_bound["contracts"]), 1)
+                self.assertEqual(ctrs_bound["contracts"][0]["contract_id"], bound_ctr_id)
+                self.assertEqual(ctrs_bound["contracts"][0]["status"], "BOUND_CONTRACT")
+                self.assertTrue(ctrs_bound["contracts"][0]["fin_signed"])
+                self.assertTrue(ctrs_bound["contracts"][0]["ecom_signed"])
+                self.assertIsNotNone(ctrs_bound["contracts"][0]["fin_receipt_id"])
+                self.assertIsNotNone(ctrs_bound["contracts"][0]["ecom_receipt_id"])
+
                 sse_text = client.get(f"/api/workspaces/{ws_id}/events?once=true").text
                 focus_by_tool: dict[str, dict] = {}
                 for block in sse_text.split("\n\n"):
@@ -514,6 +644,8 @@ class DshLockdownAndMcpGatewayTests(unittest.TestCase):
                 self.assertEqual(focus_by_tool["gov_test_raw_table_access"]["view"], "security")
                 self.assertEqual(focus_by_tool["de_detect_cross_bu_conflicts"]["view"], "decision")
                 self.assertEqual(focus_by_tool["de_detect_cross_bu_conflicts"]["sub_view"], "waterfall")
+                self.assertEqual(focus_by_tool["gov_submit_dual_bu_decision_card"]["view"], "decision")
+                self.assertEqual(focus_by_tool["gov_submit_dual_bu_decision_card"]["sub_view"], "scenarios")
                 self.assertEqual(focus_by_tool["da_variance_waterfall"]["view"], "decision")
                 self.assertEqual(focus_by_tool["da_variance_waterfall"]["sub_view"], "waterfall")
                 self.assertEqual(focus_by_tool["ds_simulate_budget_scenarios"]["view"], "decision")
