@@ -163,7 +163,7 @@ class TestCantirUiPlugin(unittest.TestCase):
             "createCoalescedRefresher",
             "useMemo",
             "defaultPreviewTableForBu",
-            "top: 14px; left: 50%",
+            "top: 56px; left: 50%",
             "cantir-toast-close",
             "cantir-hero-brand",
             "BKnynG_titleGroup",
@@ -364,6 +364,20 @@ class TestCantirUiPlugin(unittest.TestCase):
             "silver_views_compiled",
         ):
             self.assertIn(org_sync_marker, client_src, f"Missing Org/SSE marker: {org_sync_marker}")
+
+        # 7. Zero undefined CSS className regression guard (prevents stripped CSS regressions!)
+        js_part, css_part = client_src.split("stylesheets:", 1)
+        used_cls: set[str] = set()
+        for m in re.finditer(r'className:\s*(["`])(.*?)\1', js_part):
+            for tok in re.findall(r"(cantir-[a-z0-9-]+|is-[a-z0-9-]+)", m.group(2)):
+                if not tok.endswith("-") and tok != "cantir-md-h":
+                    used_cls.add(tok)
+        defined_cls = set(re.findall(r"\.(cantir-[a-z0-9-]+|is-[a-z0-9-]+)", css_part))
+        self.assertEqual(
+            sorted(used_cls - defined_cls),
+            [],
+            f"client.js renders undefined CSS classes: {sorted(used_cls - defined_cls)}",
+        )
 
     def test_node_vm_direction_b_sidecar_bm25_graph_workspaces_and_bugfixes_smoke(self) -> None:
         node_bin = shutil.which("node")
@@ -1190,7 +1204,38 @@ function createMockEnv({ pathname = "/bu/federation/", initialSession = [["canti
       return okJson({ view_id: "view_custom_1", deleted: true }, 200);
     }
     if (path === "/api/workspaces/ws_demo/kb/canvas-tables" && method === "PUT") {
+      if (!["user_drag", "ai_agent"].includes(body && body.source)) {
+        return okJson({ code: "validation_error", message_zh: "source 必须为 user_drag 或 ai_agent" }, 422);
+      }
+      if ((body.tables || []).includes("fin_company_pnl")) {
+        return okJson({ code: "private_table_canvas_forbidden", message_zh: "绝密不跨境表禁止加入跨部门共享画布" }, 403);
+      }
       return okJson({ workspace_id: "ws_demo", tables: body.tables, updated_at: "2026-10-01T12:00:00Z" });
+    }
+    if (path === "/api/workspaces/ws_demo/cleansing/inspect" && method === "POST") {
+      const qBu = (url.match(/actor_bu=([^&]+)/) || [])[1] || "";
+      if (qBu && body && body.bu_id && qBu !== body.bu_id) return okJson({ code: "actor_bu_conflict", message_zh: "actor_bu 不一致" }, 400);
+      return okJson({ workspace_id: "ws_demo", bu_id: body.bu_id, report: { report_id: "rep_1", bu_id: body.bu_id, anomaly_count: 3, anomalies: [] } });
+    }
+    if (path === "/api/workspaces/ws_demo/cleansing/propose" && method === "POST") {
+      const qBu = (url.match(/actor_bu=([^&]+)/) || [])[1] || "";
+      if (qBu && body && body.bu_id && qBu !== body.bu_id) return okJson({ code: "actor_bu_conflict", message_zh: "actor_bu 不一致" }, 400);
+      return okJson({ plan_id: `plan_${body.bu_id}`, bu_id: body.bu_id, version: 1, status: "compiled", plan_sha256: sha64 });
+    }
+    if (path === "/api/workspaces/ws_demo/cleansing/plans" && method === "GET") {
+      return okJson({
+        workspace_id: "ws_demo",
+        plans: [{
+          plan_id: "plan_ecom_1", bu_id: "ecom_bu", version: 1, status: "compiled", plan_sha256: sha64,
+          spec: {
+            rules: [{ rule_id: "r1", table_name: "ods_ch_order_events_raw", description: "订单金额由分统一换算为元并去除重复版本" }],
+            dry_run_deltas: [{ metric_name: "ecom_gmv_wan", fiscal_month: "2026-10", naive_value_wan: 3420, cleaned_value_wan: 3200, delta_wan: -220 }],
+            quarantine_preview_rows: 1280,
+            stripped_restricted_columns: ["user_phone"],
+          },
+          compiled_result: { quarantine_row_count: 1280 },
+        }],
+      });
     }
     if (path.includes("/clone-draft") && method === "POST") {
       return okJson({ schema_draft: { ...sampleDraft, version: 2, status: "draft" }, selected_tables: ["fin_recognized_rev_gl"] });
@@ -1289,7 +1334,7 @@ function createMockEnv({ pathname = "/bu/federation/", initialSession = [["canti
   function renderTree(node, depth = 0) {
     if (node == null || typeof node === "boolean" || typeof node === "string" || typeof node === "number") return node;
     if (Array.isArray(node)) return node.map((c) => renderTree(c, depth + 1));
-    if (depth > 30) return node;
+    if (depth > 48) return node;
     if (typeof node.type === "function") {
       if (node.type.prototype && node.type.prototype.render) {
         const inst = new node.type(node.props);
@@ -2180,6 +2225,106 @@ const findElements = (node, pred, out = []) => {
   assert(toastClose && typeof toastClose.props.onClick === "function", "Toast must include dismiss × button");
   toastClose.props.onClick();
   assert.strictEqual(stableEnv.store.getSnapshot().banner, null, "Clicking toast dismiss × must clear banner");
+  // 21. Wave A-D Deep Craft & 10 P0 Fix Verification (canvas user_drag + 403 rollback, PRIVATE_NEVER_CROSS block, DirtyPreviewTable, cleansingPlans, Lineage fields, 4-BU permission_matrix, 4-card starters, fullscreen preservation & stale AI banner clear)!
+  const prevTables = [...stableEnv.store.getSnapshot().selectedTables];
+  const okCanvas = await stableEnv.store.updateCanvasTables(["dim_channel_campaign_map_dirty"], "user_click");
+  assert.strictEqual(okCanvas.ok, true, "updateCanvasTables must normalize non-ai source to user_drag (never 422)");
+  assert(stableEnv.fetchCalls.some((c) => c.path === "/api/workspaces/ws_demo/kb/canvas-tables" && c.body && c.body.source === "user_drag"));
+  const denyCanvas = await stableEnv.store.updateCanvasTables(["dim_channel_campaign_map_dirty", "fin_company_pnl"], "user_click");
+  assert.strictEqual(denyCanvas.status, 403);
+  assert.deepStrictEqual(Array.from(stableEnv.store.getSnapshot().selectedTables), ["dim_channel_campaign_map_dirty"], "updateCanvasTables MUST roll back selectedTables on 403!");
+
+  // Binary upload uses content_base64 + matching actor_bu (zero 400 actor_bu_conflict & zero binary corruption)
+  const binUp = await stableEnv.store.uploadFile({ filename: "q4_budget.xlsx", content_base64: "data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,UEsDBAo=", bu_id: stableEnv.store.getEffectiveActor().actorBu, kind: "auto", description: "测试二进制上传", access_tier: "SHARED_CONTRACT" });
+  assert.strictEqual(binUp.ok, true);
+  assert(stableEnv.fetchCalls.some((c) => c.path === "/api/workspaces/ws_demo/uploads" && c.body && c.body.filename === "q4_budget.xlsx" && typeof c.body.content_base64 === "string" && !("content_text" in c.body) && c.url.includes(`actor_bu=${c.body.bu_id}`)), "Binary upload MUST send content_base64 and matching actor_bu");
+
+  // Step 1 PRIVATE_NEVER_CROSS block + zero nested buttons inside pool items
+  stableEnv.store.setState({
+    selectedTables: ["dim_channel_campaign_map_dirty"],
+    sources: [
+      { table_name: "ods_ch_order_events_raw", bu_id: "ecom_bu", access_tier: "PRIVATE_NEVER_CROSS", post_silver_tier: "BOUNDARY_AGGREGATE", row_count: 320000, byte_size: 26214400, format: "parquet", pii_columns: ["user_phone"], access_status: "AGGREGATE_ONLY", silver_compiled: true },
+      { table_name: "fin_company_pnl", bu_id: "fin_bu", access_tier: "PRIVATE_NEVER_CROSS", post_silver_tier: "PRIVATE_NEVER_CROSS", row_count: 48, byte_size: 8192, format: "csv", pii_columns: ["company_net_income_wan"], access_status: "DENIED", silver_compiled: false },
+    ],
+  });
+  stableEnv.store.openSidecar("cantir-kb", { kbLifecycle: "inbox" });
+  stableEnv.store.setBuilderStage(1);
+  const poolTree = stableEnv.renderTree({ type: sOverlay.comp, props: {} });
+  const poolText = extractText(poolTree);
+  assert(poolText.includes("🔒 绝密禁止入画布") && poolText.includes("+ 加入画布") && poolText.includes("25.0 MB") && poolText.includes("含 1 敏感列"), "Step 1 pool must render rich metadata & block PRIVATE_NEVER_CROSS post_silver_tier");
+  const nestedButtons = findElements(poolTree, (n) => n.type === "button" && findElements(n.renderedChildren, (c) => c !== n && c.type === "button").length > 0);
+  assert.strictEqual(nestedButtons.length, 0, "UI MUST NEVER render nested <button> inside <button>");
+
+  // DirtyPreviewTable renders amber dirty_highlights + sensitive_stripped + silver_view_name
+  const dirtyTree = stableEnv.renderTree({
+    type: stableEnv.modExports.__DirtyPreviewTable,
+    props: {
+      data: {
+        total_rows: 320000, silver_view_name: "silver_ecom.event_fact", receipt_id: "aud_prev_9",
+        columns: [{ name: "pay_amt_fen", dtype: "BIGINT", sensitive_stripped: false }, { name: "user_phone", dtype: "VARCHAR", sensitive_stripped: true }],
+        rows: [{ pay_amt_fen: 19900, user_phone: "***" }],
+        dirty_highlights: [{ row_index: 0, column: "pay_amt_fen", badge_zh: "分/元混杂", detail_zh: "原始单位为分" }],
+      },
+      loading: false,
+    },
+  });
+  const dirtyText = extractText(dirtyTree);
+  assert(dirtyText.includes("分/元混杂") && dirtyText.includes("🔒已脱敏") && dirtyText.includes("silver_ecom.event_fact") && dirtyText.includes("aud_prev_9"), "DirtyPreviewTable must render dirty_highlights, stripped badge, silver_view_name, and receipt_id");
+
+  // Step 2 runAutoCleansing scopes single-BU persona to own BU, and super_admin to BOTH BUs with matching actor_bu (zero 400/409!)
+  await stableEnv.store.runAutoCleansing();
+  assert(stableEnv.fetchCalls.some((c) => c.path === "/api/workspaces/ws_demo/cleansing/inspect" && c.url.includes("actor_bu=ecom_bu") && c.body && c.body.bu_id === "ecom_bu"));
+  await stableEnv.store.selectPersona("persona_super_admin");
+  await stableEnv.store.runAutoCleansing();
+  assert(stableEnv.fetchCalls.some((c) => c.path === "/api/workspaces/ws_demo/cleansing/inspect" && c.url.includes("actor_bu=fin_bu") && c.body && c.body.bu_id === "fin_bu"));
+  stableEnv.store.setBuilderStage(2);
+  const step2Text = extractText(stableEnv.renderTree({ type: sOverlay.comp, props: {} }));
+  assert(step2Text.includes("电商部只读清洗方案 v1") && step2Text.includes("隔离脏数据 1,280 行"), "Step 2 must render snap.cleansingPlans summary");
+
+  // KB Lineage field highlight reads from model.fields (not dead vd.schema_fields) & Model <details> prints compiled_json_schema
+  stableEnv.store.openSidecar("cantir-kb", { kbLifecycle: "active", kbViewTab: "lineage" });
+  const linText = extractText(stableEnv.renderTree({ type: sOverlay.comp, props: {} }));
+  assert(linText.includes("字段血缘高亮：") && linText.includes("渠道编码") && linText.includes("支付GMV"), "KB Lineage must render field highlight chips from selected model.fields");
+  stableEnv.store.setKbViewTab("catalog");
+  const catModelText = extractText(stableEnv.renderTree({ type: sOverlay.comp, props: {} }));
+  assert(catModelText.includes("compiled_json_schema"), "KB Model <details> must include compiled_json_schema");
+
+  // Hero Starter Cards return 4 balanced cards even when ui_pack sends 3 plain strings
+  stableEnv.modExports.__applyUiPack({ starter_prompts_by_bu: { ecom_bu: ["请梳理 10 月渠道 GMV 差异", "帮我检索 VIP 退货豁免词典", "按 20% 压降 Q4 预算对比仿真"] } });
+  const ecomStarters = stableEnv.modExports.__getStarterPromptsForBu("ecom_bu");
+  assert.strictEqual(ecomStarters.length, 4, "Hero starters MUST always pad to 4 balanced cards");
+
+  // True 4-BU permission_matrix rendering (`access_by_bu`)
+  stableEnv.store.openSidecar("cantir-org", { orgTab: "matrix" });
+  const org4BuText = extractText(stableEnv.renderTree({ type: sOverlay.comp, props: {} }));
+  assert(org4BuText.includes("💼 财务部") && org4BuText.includes("🛒 电商部") && org4BuText.includes("🌐 跨部门协同") && org4BuText.includes("👑 超管"), "Org permission matrix must render all 4 BU columns");
+  assert(org4BuText.includes("本部门全权") && org4BuText.includes("绝密拦截") && org4BuText.includes("超管脱敏"), "Org permission matrix must render access_by_bu cell pills");
+
+  // Decision Drift Guard renders 4-channel channel_observations comparison table + executive KPI strip
+  stableEnv.store.openSidecar("cantir-decision");
+  await stableEnv.store.refreshDecisions(true);
+  stableEnv.store.setState({
+    decisionsOverview: {
+      ...stableEnv.store.getSnapshot().decisionsOverview,
+      drift_guard: {
+        status: "DRIFT_BREACH_HIGH", breached: true, baseline_month: "2026-10", observed_month: "2026-11",
+        baseline_value: 28.4, observed_value: 49.5, delta_pct_pts: 21.1, freeze_budget_wan: 60.0,
+        channel_observations: [
+          { channel_id: "CH1", channel_label_zh: "抖音直播", sample_count: 15200, baseline_value: 30.4, observed_value: 49.5, delta_pct_pts: 19.1, breached: true },
+          { channel_id: "CH4", channel_label_zh: "微信私域", sample_count: 5400, baseline_value: 4.3, observed_value: 5.1, delta_pct_pts: 0.8, breached: false },
+        ],
+      },
+    },
+  });
+  const driftObsText = extractText(stableEnv.renderTree({ type: sOverlay.comp, props: {} }));
+  assert(driftObsText.includes("49.5%") && driftObsText.includes("+19.1 pp") && driftObsText.includes("🔴 突破红线") && driftObsText.includes("✓ 正常") && driftObsText.includes("支付 GMV"), "Decision view must render executive KPI strip and drift channel_observations table");
+
+  // Fullscreen preserved across toggleSidecar panel switch & stale aiFocusBanner cleared on manual tab switch
+  stableEnv.store.setSidecarFullscreen(true);
+  stableEnv.store.setState({ aiFocusBanner: { messageZh: "旧联动横幅", ts: Date.now() } });
+  stableEnv.store.toggleSidecar("cantir-org");
+  assert.strictEqual(stableEnv.store.getSnapshot().sidecarFullscreen, true, "Switching Sidecar panels via toggleSidecar MUST preserve fullscreen mode");
+  assert.strictEqual(stableEnv.store.getSnapshot().aiFocusBanner, null, "Manual Sidecar switch MUST clear stale aiFocusBanner");
   stableEnv.cleanup();
 
   console.log("CANTIR_DIRECTION_B_VM_SMOKE_PASS");
