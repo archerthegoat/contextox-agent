@@ -268,11 +268,7 @@ class TestCantirUiPlugin(unittest.TestCase):
             "onDragOver",
             "onDrop",
             "/kb/canvas-tables",
-            "¥3,200万",
-            "¥2,640万",
-            "¥2,190万",
-            "¥1,000万",
-            "¥1,140万",
+            "基线清洗表尚未编译完成或正在加载对账数据，暂不展示静态估算数值",
             "财务部口径确认",
             "电商部业务确认",
             "👑 超管一键双边代签（演示快捷）",
@@ -1640,7 +1636,20 @@ const findElements = (node, pred, out = []) => {
       env.store.setKbLifecycle("inbox");
       for (const st of [1, 2, 3]) {
         env.store.setBuilderStage(st);
-        env.renderTree({ type: s.comp, props: {} });
+        const inboxTree = env.renderTree({ type: s.comp, props: {} });
+        if (st === 3) {
+          const step3LoadingText = extractText(inboxTree);
+          assert(
+            step3LoadingText.includes("基线清洗表尚未编译完成或正在加载对账数据，暂不展示静态估算数值") && !step3LoadingText.includes("3,200"),
+            "KB Inbox Step-3 must render blocked/pending notice while decisionsOverview is still loading"
+          );
+          await env.store.refreshDecisions(true);
+          const step3LiveText = extractText(env.renderTree({ type: s.comp, props: {} }));
+          assert(
+            step3LiveText.includes("实时引擎核算") && step3LiveText.includes("¥3,200万") && step3LiveText.includes("¥2,640万") && step3LiveText.includes("¥2,190万"),
+            "KB Inbox Step-3 must render live backend waterfall values once silver_ready=true"
+          );
+        }
       }
       env.store.openSidecar("cantir-decision");
       env.renderTree({ type: s.comp, props: {} });
@@ -1766,6 +1775,27 @@ const findElements = (node, pred, out = []) => {
   }
   const uncompiledBadge = uncompiledEnv.registeredSlots.find((s) => s.meta.name === "sidebar.panellist.trailing" && s.meta.id === "cantir-decision");
   assert.strictEqual(extractText(uncompiledEnv.renderTree({ type: uncompiledBadge.comp, props: { wide: true } })), "待编译");
+
+  // 15b. KB Inbox Step-3 bridge MUST render explicit blocked notice (zero hardcoded 3,200 / 2,640 / 2,190) when silver_ready=false OR decisionsOverview is empty!
+  uncompiledEnv.store.openSidecar("cantir-kb", { kbLifecycle: "inbox" });
+  uncompiledEnv.store.setBuilderStage(3);
+  const step3BlockedText = extractText(uncompiledEnv.renderTree({ type: uncompiledOverlay.comp, props: {} }));
+  assert(
+    step3BlockedText.includes("基线清洗表尚未编译完成或正在加载对账数据，暂不展示静态估算数值"),
+    "KB Inbox Step-3 MUST render blocked notice when silver_ready=false"
+  );
+  for (const forbiddenStep3Num of ["¥3,200万", "3,200", "¥2,640万", "2,640", "¥2,190万", "2,190", "¥1,000万", "¥1,140万"]) {
+    assert(!step3BlockedText.includes(forbiddenStep3Num), `KB Inbox Step-3 with silver_ready=false MUST NOT render hardcoded figure: ${forbiddenStep3Num}`);
+  }
+  uncompiledEnv.store.setState({ decisionsOverview: null });
+  const step3EmptyText = extractText(uncompiledEnv.renderTree({ type: uncompiledOverlay.comp, props: {} }));
+  assert(
+    step3EmptyText.includes("基线清洗表尚未编译完成或正在加载对账数据，暂不展示静态估算数值"),
+    "KB Inbox Step-3 MUST render blocked notice when decisionsOverview is empty/null"
+  );
+  for (const forbiddenStep3Num of ["¥3,200万", "3,200", "¥2,640万", "2,640", "¥2,190万", "2,190", "¥1,000万", "¥1,140万"]) {
+    assert(!step3EmptyText.includes(forbiddenStep3Num), `KB Inbox Step-3 with empty decisionsOverview MUST NOT render hardcoded figure: ${forbiddenStep3Num}`);
+  }
   uncompiledEnv.cleanup();
 
   console.log("CANTIR_DIRECTION_B_VM_SMOKE_PASS");

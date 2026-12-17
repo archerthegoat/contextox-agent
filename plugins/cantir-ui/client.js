@@ -4229,14 +4229,26 @@ window.__ModuleLoader__.load({
         }
       };
 
-      // Live Step 3 Bridge values (driven from backend waterfall when available, baseline fallback otherwise)
-      const wf = (snap.decisionsOverview && snap.decisionsOverview.waterfall) || null;
-      const gmvWan = wf && typeof wf.ecom_gmv_wan === "number" ? wf.ecom_gmv_wan : 3200;
-      const validWan = wf && typeof wf.ecom_valid_order_wan === "number" ? wf.ecom_valid_order_wan : 2640;
-      const netRevWan = wf && typeof wf.fin_net_recognized_rev_wan === "number" ? wf.fin_net_recognized_rev_wan : 2190;
-      const directAdWan = wf && typeof wf.ecom_direct_ad_spend_wan === "number" ? wf.ecom_direct_ad_spend_wan : 1000;
-      const accruedMktgWan = wf && typeof wf.fin_accrued_mktg_wan === "number" ? wf.fin_accrued_mktg_wan : 1140;
-      const kolAccrualWan = wf && typeof wf.fin_kol_accrual_wan === "number" ? wf.fin_kol_accrual_wan : Math.max(0, accruedMktgWan - directAdWan);
+      // Live Step 3 Bridge values (strictly backend-driven; never fall back to hardcoded 3200/2640/2190 figures)
+      const decOv = snap.decisionsOverview || null;
+      const isStep3SilverBlocked = Boolean(decOv && decOv.silver_ready === false);
+      const wf = (decOv && decOv.silver_ready !== false && decOv.waterfall) ? decOv.waterfall : null;
+      const gmvWan = wf && typeof wf.ecom_gmv_wan === "number" ? wf.ecom_gmv_wan : null;
+      const validWan = wf && typeof wf.ecom_valid_order_wan === "number" ? wf.ecom_valid_order_wan : null;
+      const netRevWan = wf && typeof wf.fin_net_recognized_rev_wan === "number" ? wf.fin_net_recognized_rev_wan : null;
+      const directAdWan = wf && typeof wf.ecom_direct_ad_spend_wan === "number" ? wf.ecom_direct_ad_spend_wan : null;
+      const accruedMktgWan = wf && typeof wf.fin_accrued_mktg_wan === "number" ? wf.fin_accrued_mktg_wan : null;
+      const kolAccrualWan = wf && typeof wf.fin_kol_accrual_wan === "number"
+        ? wf.fin_kol_accrual_wan
+        : (typeof accruedMktgWan === "number" && typeof directAdWan === "number" ? Math.max(0, accruedMktgWan - directAdWan) : null);
+      const hasLiveBridge = Boolean(
+        wf &&
+        typeof gmvWan === "number" &&
+        typeof validWan === "number" &&
+        typeof netRevWan === "number" &&
+        typeof directAdWan === "number" &&
+        typeof accruedMktgWan === "number"
+      );
 
       return h("div", { className: "cantir-inbox-wrap" },
         // Streamlined Top Bar: Stepper + Calm Source Actions
@@ -4559,27 +4571,39 @@ window.__ModuleLoader__.load({
               h("button", { type: "button", className: "cantir-btn cantir-btn-secondary", disabled: Boolean(snap.busyAction), onClick: () => store.saveSchemaDraft(false) }, "保存草案"),
               h("button", { type: "button", className: "cantir-btn cantir-btn-primary", disabled: Boolean(snap.busyAction), onClick: () => store.saveSchemaDraft(true) }, "保存并推送口径核对 →")))) : null,
 
-        // ---- Step 3: 口径核对与入库 (Live Backend Waterfall Driven!) ----
+        // ---- Step 3: 口径核对与入库 (Live Backend Waterfall Driven, Zero Hardcoded Fallbacks!) ----
         stage === 3 ? h("div", { className: "cantir-stage-wrap" },
           h("div", { className: "cantir-card" },
             h("div", { className: "cantir-card-head" },
               h("div", { className: "cantir-inline-badges" },
                 h("strong", null, `跨部门三数口径对账桥（${(wf && wf.fiscal_month) || "2026-10"} ${snap.enterpriseName}）`),
-                h("span", { className: "cantir-chip" }, wf ? "实时引擎核算" : "基线核算口径")),
+                h("span", { className: "cantir-chip" }, hasLiveBridge ? "实时引擎核算" : (isStep3SilverBlocked ? "待编译" : "待加载对账数据"))),
               h("button", {
                 type: "button", className: "cantir-btn cantir-btn-ai",
-                onClick: () => store.askAiFromSidecar(`请为 ${(wf && wf.fiscal_month) || "2026-10"} ${snap.enterpriseName}三数收入桥（${formatWan(gmvWan, "¥3,200万")} GMV → ${formatWan(validWan, "¥2,640万")} 有效成交 → ${formatWan(netRevWan, "¥2,190万")} 财务净确收）与营销权责桥（${formatWan(directAdWan, "¥1,000万")} → ${formatWan(accruedMktgWan, "¥1,140万")}）生成面向财务部与电商部的口径对账确认说明。`),
+                disabled: !hasLiveBridge,
+                onClick: () => {
+                  if (!hasLiveBridge) return;
+                  store.askAiFromSidecar(`请为 ${(wf && wf.fiscal_month) || "2026-10"} ${snap.enterpriseName}三数收入桥（${formatWan(gmvWan)} GMV → ${formatWan(validWan)} 有效成交 → ${formatWan(netRevWan)} 财务净确收）与营销权责桥（${formatWan(directAdWan)} → ${formatWan(accruedMktgWan)}）生成面向财务部与电商部的口径对账确认说明。`);
+                },
               }, "💬 AI 生成口径对账说明")),
-            h("div", { className: "cantir-bridge-row" },
-              h("div", { className: "cantir-metric-box" }, h("span", { className: "cantir-xs cantir-muted" }, "电商支付 GMV"), h("strong", null, formatWan(gmvWan, "¥3,200万"))),
-              h("span", { className: "cantir-arrow" }, "→"),
-              h("div", { className: "cantir-metric-box" }, h("span", { className: "cantir-xs cantir-muted" }, "有效成交额"), h("strong", null, formatWan(validWan, "¥2,640万"))),
-              h("span", { className: "cantir-arrow" }, "→"),
-              h("div", { className: "cantir-metric-box is-accent" }, h("span", { className: "cantir-xs cantir-muted" }, "财务净确收"), h("strong", null, formatWan(netRevWan, "¥2,190万")))),
-            h("div", { className: "cantir-bridge-row" },
-              h("div", { className: "cantir-metric-box" }, h("span", { className: "cantir-xs cantir-muted" }, "电商直接投放"), h("strong", null, formatWan(directAdWan, "¥1,000万"))),
-              h("span", { className: "cantir-arrow" }, "→"),
-              h("div", { className: "cantir-metric-box is-amber" }, h("span", { className: "cantir-xs cantir-muted" }, `财务权责总营销（含补计 ${formatWan(kolAccrualWan, "¥140万")}）`), h("strong", null, formatWan(accruedMktgWan, "¥1,140万")))),
+            hasLiveBridge
+              ? h(React.Fragment, null,
+                h("div", { className: "cantir-bridge-row" },
+                  h("div", { className: "cantir-metric-box" }, h("span", { className: "cantir-xs cantir-muted" }, "电商支付 GMV"), h("strong", null, formatWan(gmvWan))),
+                  h("span", { className: "cantir-arrow" }, "→"),
+                  h("div", { className: "cantir-metric-box" }, h("span", { className: "cantir-xs cantir-muted" }, "有效成交额"), h("strong", null, formatWan(validWan))),
+                  h("span", { className: "cantir-arrow" }, "→"),
+                  h("div", { className: "cantir-metric-box is-accent" }, h("span", { className: "cantir-xs cantir-muted" }, "财务净确收"), h("strong", null, formatWan(netRevWan)))),
+                h("div", { className: "cantir-bridge-row" },
+                  h("div", { className: "cantir-metric-box" }, h("span", { className: "cantir-xs cantir-muted" }, "电商直接投放"), h("strong", null, formatWan(directAdWan))),
+                  h("span", { className: "cantir-arrow" }, "→"),
+                  h("div", { className: "cantir-metric-box is-amber" }, h("span", { className: "cantir-xs cantir-muted" }, `财务权责总营销（含补计 ${formatWan(kolAccrualWan)}）`), h("strong", null, formatWan(accruedMktgWan)))))
+              : h("div", { className: "cantir-warn-banner", role: "status", "data-cantir-step3-bridge-blocked": "true" },
+                h("span", null, "基线清洗表尚未编译完成或正在加载对账数据，暂不展示静态估算数值"),
+                h("div", { className: "cantir-btn-group" },
+                  isStep3SilverBlocked
+                    ? h("button", { type: "button", className: "cantir-btn-xs is-primary", onClick: () => store.setBuilderStage(2) }, "返回第 ② 步编译清洗表")
+                    : h("button", { type: "button", className: "cantir-btn-xs is-primary", disabled: snap.decisionsLoading, onClick: () => store.refreshDecisions(true) }, snap.decisionsLoading ? "加载中…" : "刷新对账数据"))),
             h("div", { className: "cantir-signoff-list" },
               [
                 { buId: "fin_bu", title: "财务部口径确认", confirmed: review.fin_confirmed, owner: "周远 · 财务分析 BP" },
