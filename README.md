@@ -9,7 +9,7 @@
 <h3 align="center">不建重型数据中台，不搬迁企业数据。<br>几分钟对齐跨部门口径，算清每一分预算收益，同时守死绝密数据绝不越界。</h3>
 
 <p align="center">
-  <a href="https://archerthegoat.github.io/cantir/#film"><strong>🎬 观看 52s 产品发布片</strong></a> &nbsp;·&nbsp;
+  <a href="https://archerthegoat.github.io/cantir/#film"><strong>🎬 观看 48s 产品发布片</strong></a> &nbsp;·&nbsp;
   <a href="https://archerthegoat.github.io/cantir/"><strong>🌐 体验动态交互展示页</strong></a> &nbsp;·&nbsp;
   <a href="CONTRIBUTING.md"><strong>🤝 参与贡献</strong></a> &nbsp;·&nbsp;
   <a href="README.en.md">English</a>
@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="https://archerthegoat.github.io/cantir/#film">
-    <img src="site/assets/cantir-v2-film-poster.png" width="880" alt="点击观看 Cantir 52 秒产品发布片：从三数撕裂到多赚 ¥68.44 万与权限物理隔离">
+    <img src="site/assets/cantir-v2-film-poster.png" width="880" alt="点击观看 Cantir 48 秒产品发布片：从三数撕裂到多赚 ¥68.44 万与权限物理隔离">
   </a>
 </p>
 

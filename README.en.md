@@ -9,7 +9,7 @@
 <h3 align="center">Skip the heavy data platform.<br>Align cross-BU numbers in minutes, turn budget cuts into verified profit gains, and keep private data strictly isolated.</h3>
 
 <p align="center">
-  <a href="https://archerthegoat.github.io/cantir/index-en.html#film"><strong>🎬 Watch 52s Product Film</strong></a> &nbsp;·&nbsp;
+  <a href="https://archerthegoat.github.io/cantir/index-en.html#film"><strong>🎬 Watch 48s Product Film</strong></a> &nbsp;·&nbsp;
   <a href="https://archerthegoat.github.io/cantir/index-en.html"><strong>🌐 Try Live Interactive Showcase</strong></a> &nbsp;·&nbsp;
   <a href="CONTRIBUTING.md"><strong>🤝 Contributing</strong></a> &nbsp;·&nbsp;
   <a href="README.md">简体中文</a>
@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="https://archerthegoat.github.io/cantir/index-en.html#film">
-    <img src="site/assets/cantir-v2-film-poster.png" width="880" alt="Watch the 52-second Cantir Product Film: from conflicting BU numbers to +¥684.4k extra profit and hard 403 data isolation">
+    <img src="site/assets/cantir-v2-film-poster.png" width="880" alt="Watch the 48-second Cantir Product Film: from conflicting BU numbers to +¥684.4k extra profit and hard 403 data isolation">
   </a>
 </p>
 
