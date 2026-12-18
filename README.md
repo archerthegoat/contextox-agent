@@ -25,6 +25,8 @@
 
 <p align="center">
   <a href="https://archerthegoat.github.io/cantir/#film"><strong>🎬 观看产品介绍影片 (Watch Film)</strong></a> ·
+  <a href="https://archerthegoat.github.io/cantir/deck.html"><strong>📄 12 页落地页 PPT</strong></a> ·
+  <a href="site/downloads/cantir-v2-product-deck.pdf"><strong>PDF 完整版</strong></a> ·
   <a href="https://archerthegoat.github.io/cantir/presentation.html#1"><strong>10 页交互演示</strong></a> ·
   <a href="README.en.md"><strong>English</strong></a> ·
   <a href="https://github.com/archerthegoat/cantir/releases/tag/v1.0.0">v1.0.0 历史基线</a> ·
@@ -47,6 +49,7 @@
 > 完整呈现 **505,600 行跨部门对账冲突 → 原生 Direction B 同屏工作台 → 26 工具零泄漏安全沙箱 → 双部门独立会签与双十一漂移熔断** 的端到端实景流程：
 >
 > - **在线观看影片与交互展示站**：[**https://archerthegoat.github.io/cantir/#film**](https://archerthegoat.github.io/cantir/#film)
+> - **12 页全新落地页 PPT（离线网页版 + 16:9 矢量 PDF）**：[**在线打开 12 页 PPT**](https://archerthegoat.github.io/cantir/deck.html) · [12 页完整版 PDF](site/downloads/cantir-v2-product-deck.pdf) · [5 页精华版 PDF](site/downloads/cantir-v2-one-pager-5p.pdf) · [`site/deck.html`](site/deck.html)
 > - **10 页双语交互演示稿**：[**在线打开 10 页 Deck**](https://archerthegoat.github.io/cantir/presentation.html#1) · [`site/presentation.html`](site/presentation.html) · [`site/presentation-en.html`](site/presentation-en.html)
 
 ---

@@ -25,6 +25,8 @@
 
 <p align="center">
   <a href="https://archerthegoat.github.io/cantir/index-en.html#film"><strong>🎬 Watch Product Intro Film</strong></a> ·
+  <a href="https://archerthegoat.github.io/cantir/deck.html"><strong>📄 12-Slide Product Deck</strong></a> ·
+  <a href="site/downloads/cantir-v2-product-deck.pdf"><strong>PDF (12p)</strong></a> ·
   <a href="https://archerthegoat.github.io/cantir/presentation-en.html#1"><strong>10-Slide Interactive Deck</strong></a> ·
   <a href="README.md"><strong>简体中文</strong></a> ·
   <a href="https://github.com/archerthegoat/cantir/releases/tag/v1.0.0">v1.0.0 Baseline</a> ·
@@ -47,6 +49,7 @@
 > Watch the end-to-end walkthrough of **505,600-row cross-BU metric conflicts → native Direction B same-screen workbench → 26-tool zero-leakage PEP sandbox → independent Dual-BU sign-off & Double-11 Drift Guard**:
 >
 > - **Watch Film & Live Showcase Site**: [**https://archerthegoat.github.io/cantir/index-en.html#film**](https://archerthegoat.github.io/cantir/index-en.html#film) ([中文版](https://archerthegoat.github.io/cantir/#film))
+> - **12-Slide Editorial Product Deck (Web PPT + 16:9 Vector PDF)**: [**Open 12-Slide Deck**](https://archerthegoat.github.io/cantir/deck.html) · [Full 12p PDF](site/downloads/cantir-v2-product-deck.pdf) · [5p One-Pager PDF](site/downloads/cantir-v2-one-pager-5p.pdf) · [`site/deck.html`](site/deck.html)
 > - **10-Slide Interactive Deck**: [**Open Interactive Deck**](https://archerthegoat.github.io/cantir/presentation-en.html#1) · [`site/presentation-en.html`](site/presentation-en.html) · [`site/presentation.html`](site/presentation.html)
 
 ---
