@@ -8,6 +8,9 @@
 
 # Classify static showcase sites, docs, and legacy video assets as documentation
 # so GitHub language statistics accurately reflect the Python backend and JS plugin.
-site/** linguist-documentation
-docs/** linguist-documentation
-video/** linguist-documentation
+site/* linguist-documentation
+site/**/* linguist-documentation
+docs/* linguist-documentation
+docs/**/* linguist-documentation
+video/* linguist-documentation
+video/**/* linguist-documentation
