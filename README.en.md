@@ -24,10 +24,10 @@
 </p>
 
 <p align="center">
-  <a href="https://archerthegoat.github.io/contextox-agent/index-en.html#film"><strong>🎬 Watch Product Intro Film</strong></a> ·
-  <a href="https://archerthegoat.github.io/contextox-agent/presentation-en.html#1"><strong>10-Slide Interactive Deck</strong></a> ·
+  <a href="https://archerthegoat.github.io/cantir/index-en.html#film"><strong>🎬 Watch Product Intro Film</strong></a> ·
+  <a href="https://archerthegoat.github.io/cantir/presentation-en.html#1"><strong>10-Slide Interactive Deck</strong></a> ·
   <a href="README.md"><strong>简体中文</strong></a> ·
-  <a href="https://github.com/archerthegoat/contextox-agent/releases/tag/v1.0.0">v1.0.0 Baseline</a> ·
+  <a href="https://github.com/archerthegoat/cantir/releases/tag/v1.0.0">v1.0.0 Baseline</a> ·
   <a href="plugins/cantir-ui/README.md">Cordis UI Plugin</a>
 </p>
 
@@ -46,8 +46,8 @@
 >
 > Watch the end-to-end walkthrough of **505,600-row cross-BU metric conflicts → native Direction B same-screen workbench → 26-tool zero-leakage PEP sandbox → independent Dual-BU sign-off & Double-11 Drift Guard**:
 >
-> - **Watch Film & Live Showcase Site**: [**https://archerthegoat.github.io/contextox-agent/index-en.html#film**](https://archerthegoat.github.io/contextox-agent/index-en.html#film) ([中文版](https://archerthegoat.github.io/contextox-agent/#film))
-> - **10-Slide Interactive Deck**: [**Open Interactive Deck**](https://archerthegoat.github.io/contextox-agent/presentation-en.html#1) · [`site/presentation-en.html`](site/presentation-en.html) · [`site/presentation.html`](site/presentation.html)
+> - **Watch Film & Live Showcase Site**: [**https://archerthegoat.github.io/cantir/index-en.html#film**](https://archerthegoat.github.io/cantir/index-en.html#film) ([中文版](https://archerthegoat.github.io/cantir/#film))
+> - **10-Slide Interactive Deck**: [**Open Interactive Deck**](https://archerthegoat.github.io/cantir/presentation-en.html#1) · [`site/presentation-en.html`](site/presentation-en.html) · [`site/presentation.html`](site/presentation.html)
 
 ---
 
@@ -236,8 +236,8 @@ Captured from a real local run: **`DeepSeek-V4.1-Flash`** (`deepseek-flash`) exe
 ### Launch Cantir v2 Locally
 
 ```bash
-git clone https://github.com/archerthegoat/contextox-agent.git
-cd contextox-agent
+git clone https://github.com/archerthegoat/cantir.git
+cd cantir
 uv sync --frozen
 uv run cantir doctor
 
@@ -321,5 +321,5 @@ docs/                v2 architecture & migration report, SVG/PNG showcase visual
 ## License & Contributing
 
 - Released under the [**MIT License**](LICENSE).
-- Contributions, synthetic cross-BU metric conflict cases, declarative `ScenarioPack` configs, cleansing rules, tests, and UX feedback are welcome via [GitHub Issues](https://github.com/archerthegoat/contextox-agent/issues) or [@archerthegoat](https://github.com/archerthegoat).
+- Contributions, synthetic cross-BU metric conflict cases, declarative `ScenarioPack` configs, cleansing rules, tests, and UX feedback are welcome via [GitHub Issues](https://github.com/archerthegoat/cantir/issues) or [@archerthegoat](https://github.com/archerthegoat).
 - **Security & Privacy Rule**: Never upload API keys, customer/company private data, raw provider payloads, or confidential materials. Submit synthetic or thoroughly redacted examples only.

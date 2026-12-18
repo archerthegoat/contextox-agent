@@ -24,10 +24,10 @@
 </p>
 
 <p align="center">
-  <a href="https://archerthegoat.github.io/contextox-agent/#film"><strong>🎬 观看产品介绍影片 (Watch Film)</strong></a> ·
-  <a href="https://archerthegoat.github.io/contextox-agent/presentation.html#1"><strong>10 页交互演示</strong></a> ·
+  <a href="https://archerthegoat.github.io/cantir/#film"><strong>🎬 观看产品介绍影片 (Watch Film)</strong></a> ·
+  <a href="https://archerthegoat.github.io/cantir/presentation.html#1"><strong>10 页交互演示</strong></a> ·
   <a href="README.en.md"><strong>English</strong></a> ·
-  <a href="https://github.com/archerthegoat/contextox-agent/releases/tag/v1.0.0">v1.0.0 历史基线</a> ·
+  <a href="https://github.com/archerthegoat/cantir/releases/tag/v1.0.0">v1.0.0 历史基线</a> ·
   <a href="plugins/cantir-ui/README.md">Cordis UI 插件</a>
 </p>
 
@@ -46,8 +46,8 @@
 >
 > 完整呈现 **505,600 行跨部门对账冲突 → 原生 Direction B 同屏工作台 → 26 工具零泄漏安全沙箱 → 双部门独立会签与双十一漂移熔断** 的端到端实景流程：
 >
-> - **在线观看影片与交互展示站**：[**https://archerthegoat.github.io/contextox-agent/#film**](https://archerthegoat.github.io/contextox-agent/#film)
-> - **10 页双语交互演示稿**：[**在线打开 10 页 Deck**](https://archerthegoat.github.io/contextox-agent/presentation.html#1) · [`site/presentation.html`](site/presentation.html) · [`site/presentation-en.html`](site/presentation-en.html)
+> - **在线观看影片与交互展示站**：[**https://archerthegoat.github.io/cantir/#film**](https://archerthegoat.github.io/cantir/#film)
+> - **10 页双语交互演示稿**：[**在线打开 10 页 Deck**](https://archerthegoat.github.io/cantir/presentation.html#1) · [`site/presentation.html`](site/presentation.html) · [`site/presentation-en.html`](site/presentation-en.html)
 
 ---
 
@@ -236,8 +236,8 @@
 ### 4 条命令启动 Cantir v2 工作台
 
 ```bash
-git clone https://github.com/archerthegoat/contextox-agent.git
-cd contextox-agent
+git clone https://github.com/archerthegoat/cantir.git
+cd cantir
 uv sync --frozen
 uv run cantir doctor
 
@@ -321,5 +321,5 @@ docs/                v2 架构与迁移报告、品牌/架构/实景可视化素
 ## 开源协议与贡献规范
 
 - 本项目基于 [**MIT License**](LICENSE) 开源。
-- 欢迎在 [GitHub Issues](https://github.com/archerthegoat/contextox-agent/issues) 分享脱敏或合成的跨部门指标争议场景、声明式 `ScenarioPack`、清洗规则、测试或交互反馈，或联系维护者 [@archerthegoat](https://github.com/archerthegoat)。
+- 欢迎在 [GitHub Issues](https://github.com/archerthegoat/cantir/issues) 分享脱敏或合成的跨部门指标争议场景、声明式 `ScenarioPack`、清洗规则、测试或交互反馈，或联系维护者 [@archerthegoat](https://github.com/archerthegoat)。
 - **安全红线**：提交 Issue、PR 或素材时，**严禁上传任何模型 API Key、真实企业/客户私有数据、未脱敏数据库导出或原始模型供应商载荷**；请仅使用人工合成或彻底脱敏材料。
