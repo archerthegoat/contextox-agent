@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the static Cantir (ContextOx v2) showcase package and README links."""
+"""Validate the Cantir interactive showcase package, pure brand SVGs, media, and README links."""
 
 from __future__ import annotations
 
@@ -23,6 +23,12 @@ TWIN_L_TOKENS = (
     "M16 0H60V24H52V8H16Z",
     "#22D3EE",
 )
+REQUIRED_INTERACTIVE_HOOKS = (
+    "data-cantir-bridge",
+    "data-cantir-sandbox",
+    "data-cantir-guard",
+    "data-cantir-tabs",
+)
 REQUIRED_DECK_HOOKS = (
     "data-progress",
     "data-previous",
@@ -39,6 +45,14 @@ FORBIDDEN_UNVERIFIED_CLAIMS = (
     "生产级",
     "客户案例",
     "正式 Contract 已发布",
+)
+FORBIDDEN_STOREFRONT_BRAND = re.compile(r"contextox(?:\s*v2)?", re.IGNORECASE)
+FORBIDDEN_README_EXPOSURES = (
+    "cantir-v2-architecture.svg",
+    "src/contextox/",
+    "26 Scoped MCP Tools",
+    "95_Plugins",
+    "17,028",
 )
 LIVE_SCREENSHOT_NAMES = (
     "cantir-v2-workbench.png",
@@ -64,6 +78,7 @@ class ShowcaseParser(HTMLParser):
         self.menu_items = 0
         self.ids: set[str] = set()
         self.hooks: set[str] = set()
+        self.interactive_hooks: set[str] = set()
         self.duplicate_attrs: list[tuple[str, str]] = []
         self.lang: str | None = None
         self.has_video = False
@@ -78,6 +93,8 @@ class ShowcaseParser(HTMLParser):
             values[key] = value
             if key in REQUIRED_DECK_HOOKS:
                 self.hooks.add(key)
+            if key in REQUIRED_INTERACTIVE_HOOKS:
+                self.interactive_hooks.add(key)
         if tag == "html":
             self.lang = values.get("lang")
         if tag == "video":
@@ -122,11 +139,15 @@ def validate_markdown_links(markdown_path: Path, errors: list[str]) -> int:
         errors.append(f"missing markdown file: {markdown_path.relative_to(ROOT)}")
         return 0
     text = markdown_path.read_text(encoding="utf-8")
+    rel = markdown_path.relative_to(ROOT)
     for forbidden in FORBIDDEN_UNVERIFIED_CLAIMS:
         if forbidden in text:
-            errors.append(
-                f"forbidden unverified claim in {markdown_path.relative_to(ROOT)}: {forbidden}"
-            )
+            errors.append(f"forbidden unverified claim in {rel}: {forbidden}")
+    if FORBIDDEN_STOREFRONT_BRAND.search(text):
+        errors.append(f"storefront README must use pure Cantir branding (found ContextOx reference in {rel})")
+    for internal_token in FORBIDDEN_README_EXPOSURES:
+        if internal_token in text:
+            errors.append(f"storefront README must not expose internal token '{internal_token}' in {rel}")
     checked = 0
     for ref in extract_markdown_local_refs(text):
         if ref.startswith(("https://", "http://", "mailto:", "tel:", "data:", "#")):
@@ -137,9 +158,7 @@ def validate_markdown_links(markdown_path: Path, errors: list[str]) -> int:
         checked += 1
         target = (markdown_path.parent / file_part).resolve()
         if not target.exists():
-            errors.append(
-                f"broken local link in {markdown_path.relative_to(ROOT)}: {ref}"
-            )
+            errors.append(f"broken local link in {rel}: {ref}")
     return checked
 
 
@@ -151,11 +170,28 @@ def validate_png(path: Path, label: str, errors: list[str]) -> None:
         errors.append(f"{label} is not a valid PNG")
 
 
+def validate_brand_svg(svg_path: Path, label: str, *, forbid_contextox: bool, errors: list[str]) -> None:
+    if not svg_path.is_file():
+        errors.append(f"missing brand SVG: {label}")
+        return
+    svg_text = svg_path.read_text(encoding="utf-8")
+    try:
+        ET.fromstring(svg_text)
+    except ET.ParseError as exc:
+        errors.append(f"{label} XML parse error: {exc}")
+    for token in TWIN_L_TOKENS:
+        if token not in svg_text:
+            errors.append(f"{label} missing Twin-L brand token: {token}")
+    if forbid_contextox and FORBIDDEN_STOREFRONT_BRAND.search(svg_text):
+        errors.append(f"{label} must NOT contain CONTEXTOX / ContextOx v2 badge or text")
+
+
 def main() -> int:
     errors: list[str] = []
     required_site_files = {
         "index.html",
         "index-en.html",
+        "interactive.js",
         "presentation.html",
         "presentation-en.html",
         "presentation.js",
@@ -173,29 +209,12 @@ def main() -> int:
         if not (SITE / relative).is_file():
             errors.append(f"missing required file: site/{relative}")
 
-    # Validate Cantir Twin-L SVG geometry
-    for svg_rel in (
-        "assets/cantir-mark.svg",
-        "assets/cantir-mark-white.svg",
-        "assets/cantir-wordmark.svg",
-        "assets/favicon.svg",
-    ):
-        svg_path = SITE / svg_rel
-        if svg_path.is_file():
-            svg_text = svg_path.read_text(encoding="utf-8")
-            for token in TWIN_L_TOKENS:
-                if token not in svg_text:
-                    errors.append(f"site/{svg_rel} missing Twin-L brand token: {token}")
-
-    # Validate docs architecture SVG well-formedness
-    arch_svg = DOCS_ASSETS / "cantir-v2-architecture.svg"
-    if not arch_svg.is_file():
-        errors.append("missing docs/assets/cantir-v2-architecture.svg")
-    else:
-        try:
-            ET.fromstring(arch_svg.read_text(encoding="utf-8"))
-        except ET.ParseError as exc:
-            errors.append(f"docs/assets/cantir-v2-architecture.svg XML parse error: {exc}")
+    # Validate pure Cantir Twin-L SVG geometry & zero CONTEXTOX v2 in brand logos
+    validate_brand_svg(DOCS_ASSETS / "cantir-logo-light.svg", "docs/assets/cantir-logo-light.svg", forbid_contextox=True, errors=errors)
+    validate_brand_svg(DOCS_ASSETS / "cantir-logo-dark.svg", "docs/assets/cantir-logo-dark.svg", forbid_contextox=True, errors=errors)
+    validate_brand_svg(SITE / "assets/cantir-wordmark.svg", "site/assets/cantir-wordmark.svg", forbid_contextox=True, errors=errors)
+    for svg_rel in ("assets/cantir-mark.svg", "assets/cantir-mark-white.svg", "assets/favicon.svg"):
+        validate_brand_svg(SITE / svg_rel, f"site/{svg_rel}", forbid_contextox=True, errors=errors)
 
     # Validate all live screenshots, social preview, and film poster PNGs
     for png_name in (*LIVE_SCREENSHOT_NAMES, SOCIAL_PREVIEW_NAME):
@@ -210,7 +229,7 @@ def main() -> int:
         if len(header) < 12 or b"ftyp" not in header[4:12]:
             errors.append(f"site/{FILM_VIDEO_REL} is not a valid MP4 (missing ftyp header)")
 
-    # Parse HTML pages and validate all local references
+    # Parse HTML pages and validate references, pure branding, and video embeds
     parsed: dict[str, ShowcaseParser] = {}
     html_texts: dict[str, str] = {}
     for name in ("index.html", "index-en.html", "presentation.html", "presentation-en.html"):
@@ -224,6 +243,8 @@ def main() -> int:
         parsed[name] = parser
         for tag, attr in parser.duplicate_attrs:
             errors.append(f"duplicate attribute '{attr}' on <{tag}> in site/{name}")
+        if FORBIDDEN_STOREFRONT_BRAND.search(text):
+            errors.append(f"site/{name} must use pure Cantir branding (found ContextOx reference)")
         if f"assets/{SOCIAL_PREVIEW_NAME}" not in text:
             errors.append(f"site/{name} must reference assets/{SOCIAL_PREVIEW_NAME} for social cards")
         if not parser.has_video or FILM_VIDEO_REL not in text or FILM_POSTER_REL not in text:
@@ -251,35 +272,38 @@ def main() -> int:
                     parsed[target.name] = target_parser
                 if fragment.isdigit():
                     if int(fragment) < 1 or int(fragment) > target_parser.slides:
-                        errors.append(
-                            f"out-of-range slide reference in site/{name}: {reference}"
-                        )
+                        errors.append(f"out-of-range slide reference in site/{name}: {reference}")
                 elif fragment not in target_parser.ids:
                     errors.append(f"missing fragment in site/{name}: {reference}")
 
-    # Validate bilingual entry landing pages (non-deck pages with deck links)
-    entry_zh = parsed.get("index.html")
-    entry_en = parsed.get("index-en.html")
-    if "index.html" in html_texts:
-        if "presentation.html#1" not in html_texts["index.html"]:
-            errors.append("site/index.html must link to presentation.html#1")
-        if "index-en.html" not in html_texts["index.html"]:
-            errors.append("site/index.html must expose the English entrypoint")
-        if "assets/cantir-mark.svg" not in html_texts["index.html"]:
-            errors.append("site/index.html must use assets/cantir-mark.svg")
-        if entry_zh and entry_zh.slides:
-            errors.append("site/index.html must stay a landing/handoff page, not a slide deck")
-    if "index-en.html" in html_texts:
-        if "presentation-en.html#1" not in html_texts["index-en.html"]:
-            errors.append("site/index-en.html must link to presentation-en.html#1")
-        if "index.html" not in html_texts["index-en.html"]:
-            errors.append("site/index-en.html must expose the Chinese entrypoint")
-        if "assets/cantir-mark.svg" not in html_texts["index-en.html"]:
-            errors.append("site/index-en.html must use assets/cantir-mark.svg")
-        if entry_en and entry_en.slides:
-            errors.append("site/index-en.html must stay a landing/handoff page, not a slide deck")
+    # Validate bilingual living interactive showcase landing pages
+    for name, expected_lang, sibling in (
+        ("index.html", "zh-CN", "index-en.html"),
+        ("index-en.html", "en", "index.html"),
+    ):
+        page = parsed.get(name)
+        text = html_texts.get(name, "")
+        if not page:
+            continue
+        if page.lang != expected_lang:
+            errors.append(f'site/{name} must declare lang="{expected_lang}", found {page.lang!r}')
+        if sibling not in text:
+            errors.append(f"site/{name} must link to sibling language page {sibling}")
+        if "assets/cantir-mark.svg" not in text:
+            errors.append(f"site/{name} must use assets/cantir-mark.svg")
+        if "interactive.js" not in text:
+            errors.append(f"site/{name} must load interactive.js")
+        if "film" not in page.ids:
+            errors.append(f'site/{name} must expose id="film" on its embedded product film player')
+        if page.slides:
+            errors.append(f"site/{name} must be the interactive product landing page, not a slide deck")
+        missing_interactive = sorted(set(REQUIRED_INTERACTIVE_HOOKS) - page.interactive_hooks)
+        if missing_interactive:
+            errors.append(
+                f"site/{name} missing required interactive showcase hooks: {', '.join(missing_interactive)}"
+            )
 
-    # Validate ZH & EN interactive decks
+    # Validate ZH & EN interactive presentation decks remain well-formed
     deck_zh = parsed.get("presentation.html")
     deck_en = parsed.get("presentation-en.html")
     for name, expected_lang in (("presentation.html", "zh-CN"), ("presentation-en.html", "en")):
@@ -289,13 +313,9 @@ def main() -> int:
         if deck.lang != expected_lang:
             errors.append(f'site/{name} must declare lang="{expected_lang}", found {deck.lang!r}')
         if deck.slides != EXPECTED_SLIDES:
-            errors.append(
-                f"site/{name} must contain {EXPECTED_SLIDES} slides, found {deck.slides}"
-            )
+            errors.append(f"site/{name} must contain {EXPECTED_SLIDES} slides, found {deck.slides}")
         if deck.menu_items != deck.slides:
-            errors.append(
-                f"site/{name} menu/slide mismatch: {deck.menu_items}/{deck.slides}"
-            )
+            errors.append(f"site/{name} menu/slide mismatch: {deck.menu_items}/{deck.slides}")
         if any(not title for title in deck.slide_titles):
             errors.append(f"site/{name} has a slide missing non-empty data-title")
         missing_hooks = sorted(set(REQUIRED_DECK_HOOKS) - deck.hooks)
@@ -303,25 +323,19 @@ def main() -> int:
             errors.append(f"site/{name} missing presentation.js hooks: {', '.join(missing_hooks)}")
 
     if deck_zh and deck_en and deck_zh.slides != deck_en.slides:
-        errors.append(
-            f"ZH/EN slide count mismatch: {deck_zh.slides} vs {deck_en.slides}"
-        )
+        errors.append(f"ZH/EN slide count mismatch: {deck_zh.slides} vs {deck_en.slides}")
 
-    # Validate Cantir v2 domain disclosures and honest boundaries
-    zh_copy = "\n".join(
-        html_texts[k] for k in ("index.html", "presentation.html") if k in html_texts
-    )
-    en_copy = "\n".join(
-        html_texts[k] for k in ("index-en.html", "presentation-en.html") if k in html_texts
-    )
+    # Validate disclosures, live screenshots, and forbidden claims on main interactive showcase
+    zh_index = html_texts.get("index.html", "")
+    en_index = html_texts.get("index-en.html", "")
+    zh_all = "\n".join(html_texts[k] for k in ("index.html", "presentation.html") if k in html_texts)
     for forbidden in FORBIDDEN_UNVERIFIED_CLAIMS:
-        if forbidden in zh_copy:
+        if forbidden in zh_all:
             errors.append(f"forbidden unverified claim in Chinese showcase: {forbidden}")
 
     required_shots = tuple(f"assets/{name}" for name in LIVE_SCREENSHOT_NAMES)
     for required_zh in (
         "Cantir",
-        "ContextOx v2",
         "公开合成",
         "505,600",
         "¥3,200万",
@@ -329,55 +343,58 @@ def main() -> int:
         "¥2,190万",
         "¥1,140万",
         "1.92x",
+        "+¥68.44",
+        "49.5%",
+        "¥60 万",
+        "403",
         "T+21",
         "T+30",
         "V5",
         "V6",
         *required_shots,
-        "assets/cantir-mark-white.svg",
         FILM_VIDEO_REL,
         FILM_POSTER_REL,
         "PRIVATE_NEVER_CROSS",
         "ELEVATION_GATED",
         "BOUNDARY_AGGREGATE",
         "SHARED_CONTRACT",
-        "uv sync --frozen",
-        "uv run cantir doctor",
-        "uv run cantir start --host 127.0.0.1 --port 8765",
+        "uv sync",
+        "uv run cantir start",
     ):
-        if required_zh not in zh_copy:
-            errors.append(f"Chinese Cantir v2 showcase missing required copy: {required_zh}")
+        if required_zh not in zh_index:
+            errors.append(f"site/index.html missing required copy: {required_zh}")
 
     for required_en in (
         "Cantir",
-        "ContextOx v2",
         "synthetic",
         "505,600",
-        "¥32M",
+        "¥32.0M",
         "¥26.4M",
         "¥21.9M",
+        "¥11.4M",
         "1.92x",
+        "+¥684.4k",
+        "49.5%",
+        "403",
         "T+21",
         "T+30",
         "V5",
         "V6",
         *required_shots,
-        "assets/cantir-mark-white.svg",
         FILM_VIDEO_REL,
         FILM_POSTER_REL,
         "PRIVATE_NEVER_CROSS",
         "ELEVATION_GATED",
         "BOUNDARY_AGGREGATE",
         "SHARED_CONTRACT",
-        "uv sync --frozen",
-        "uv run cantir doctor",
-        "uv run cantir start --host 127.0.0.1 --port 8765",
+        "uv sync",
+        "uv run cantir start",
         "Switch to Chinese",
     ):
-        if required_en not in en_copy:
-            errors.append(f"English Cantir v2 showcase missing required copy: {required_en}")
+        if required_en not in en_index:
+            errors.append(f"site/index-en.html missing required copy: {required_en}")
 
-    # Preserve historical v1.0.0 downloads manifest integrity if present
+    # Preserve historical v1.0.0 downloads manifest integrity (all 18 files untouched)
     manifest_path = SITE / "downloads" / "manifest.json"
     manifest_count = 0
     if manifest_path.is_file():
@@ -400,7 +417,7 @@ def main() -> int:
         except (json.JSONDecodeError, OSError) as error:
             errors.append(f"historical downloads manifest unreadable: {error}")
 
-    # Validate local image/doc links in README.md and README.en.md
+    # Validate local image/doc links and purity in README.md and README.en.md
     readme_zh_links = validate_markdown_links(ROOT / "README.md", errors)
     readme_en_links = validate_markdown_links(ROOT / "README.en.md", errors)
 
@@ -412,12 +429,14 @@ def main() -> int:
 
     print("showcase validation: PASS")
     print(
-        f"- brand & visual assets: Cantir Twin-L geometry verified across 4 SVGs, "
-        f"{len(LIVE_SCREENSHOT_NAMES)} live PNGs, social preview, architecture SVG & MP4 film"
+        f"- pure Cantir brand: Twin-L geometry verified across 6 SVGs (zero CONTEXTOX v2), "
+        f"{len(LIVE_SCREENSHOT_NAMES)} live PNGs, social preview, MP4 film & poster"
     )
-    print(f"- Chinese deck: {EXPECTED_SLIDES} slides, {EXPECTED_SLIDES} menu items, all presentation.js hooks")
-    print(f"- English deck: {EXPECTED_SLIDES} slides, {EXPECTED_SLIDES} menu items, language switch verified")
-    print("- disclosures: 505,600-row synthetic scenario, 4 access tiers, 127.0.0.1 & quickstart verified")
+    print(
+        "- interactive showcase: index.html & index-en.html verified "
+        f"({', '.join(REQUIRED_INTERACTIVE_HOOKS)}) + interactive.js + #film embed"
+    )
+    print(f"- presentation decks: ZH & EN ({EXPECTED_SLIDES} slides each, pure Cantir branding)")
     print(f"- README links: README.md ({readme_zh_links} local refs) & README.en.md ({readme_en_links} local refs) valid")
     if manifest_count:
         print(f"- historical v1.0.0 archive: {manifest_count} download artifacts preserved and SHA-256 verified")

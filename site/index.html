@@ -3,310 +3,595 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Cantir (ContextOx v2) 动态产品展示与影片：跨部门企业知识库与联邦协同决策工作台，26 个作用域 MCP 工具、95 插件强锁定、零向量库、严格双部门独立会签。">
+  <meta name="description" content="Cantir 跨部门协同决策工作台：不建重型数据中台，不搬迁企业数据。几分钟对齐跨部门口径，把预算压降变成 +¥68.44 万净利增长，同时守死绝密数据绝不越界。">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Cantir (ContextOx v2) · 跨部门企业知识库与联邦协同决策工作台">
-  <meta property="og:description" content="同一份 505,600 行经营数据，为什么电商说 ¥3,200万、业务说 ¥2,640万、财务只认 ¥2,190万？观看 Cantir v2 产品介绍影片并体验 10 页交互演示。">
+  <meta property="og:title" content="Cantir · 跨部门协同决策工作台">
+  <meta property="og:description" content="不建重型数据中台，不搬迁企业数据。观看 50s 产品发布片，亲自体验三数对账、预算压降沙箱、双十一熔断与 403 权限物理隔离。">
   <meta property="og:image" content="assets/cantir-social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Cantir (ContextOx v2) · 跨部门企业知识库与联邦协同决策工作台">
-  <meta name="twitter:description" content="不建重型数据中台，不做盲目向量 RAG。观看 Cantir v2 产品介绍影片，探索原生 Direction B 工作台、26 工具零泄漏 PEP 与双部门独立会签。">
+  <meta name="twitter:title" content="Cantir · 跨部门协同决策工作台">
+  <meta name="twitter:description" content="几分钟对齐跨部门口径，把拍脑袋砍预算变成多赚 +¥68.44 万，绝密数据物理不出边界。">
   <meta name="twitter:image" content="assets/cantir-social-preview.png">
-  <title>Cantir (ContextOx v2) · 跨部门企业知识库与联邦协同决策工作台</title>
+  <title>Cantir · 跨部门协同决策工作台</title>
   <link rel="icon" href="assets/favicon.svg">
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=7">
 </head>
-<body class="landing-body">
+<body class="showcase-body">
   <a class="skip-link" href="#main-content">跳至正文</a>
 
-  <header class="landing-header">
-    <div class="landing-header__inner">
-      <a class="landing-brand" href="#top">
-        <img src="assets/cantir-mark.svg" alt="Cantir Twin-L 标志" width="32" height="32">
-        <span>Cantir<small>ContextOx v2 · Federated Harness</small></span>
+  <header class="cx-header">
+    <div class="cx-header__inner">
+      <a class="cx-brand" href="#top">
+        <img src="assets/cantir-mark.svg" alt="Cantir Twin-L 标志" width="34" height="34">
+        <span>
+          <strong>Cantir</strong>
+          <small>跨部门协同决策工作台</small>
+        </span>
       </a>
-      <nav class="landing-nav" aria-label="主导航">
-        <a href="#film">产品影片</a>
-        <a href="#workbench">实时工作台</a>
-        <a href="#architecture">架构与安全</a>
-        <a href="#quickstart">快速启动</a>
-        <a class="button button--cyan" href="presentation.html#1">10 页交互演示</a>
-        <a class="lang-pill" href="index-en.html" lang="en">English</a>
-        <a href="https://github.com/archerthegoat/cantir" target="_blank" rel="noopener">GitHub</a>
+      <nav class="cx-nav" aria-label="主导航">
+        <a href="#film">50s 发布片</a>
+        <a href="#reconcile">三数对账</a>
+        <a href="#sandbox">预算沙箱</a>
+        <a href="#guard">权限隔离</a>
+        <a href="#workbench">实景预览</a>
+        <a class="cx-nav__pill" href="index-en.html" lang="en">English</a>
+        <a class="cx-nav__pill" href="https://github.com/archerthegoat/cantir" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </div>
   </header>
 
   <main id="main-content">
-    <!-- Hero Section -->
-    <section id="top" class="landing-hero">
-      <div class="landing-hero__inner">
-        <div>
-          <p class="landing-hero__kicker">CANTIR · CONTEXTOX V2 · 127.0.0.1 LOCAL-FIRST</p>
-          <h1>用轻量联邦决策 Harness，<br>终结跨部门对账撕裂</h1>
-          <p class="landing-hero__lead">直连企业现有只读数据源与多模态业务资料，在零跨部门原始数据泄漏的前提下，把口径冲突、隐性业务规则与 4 列字段血缘治理为可审计的双边知识契约。</p>
-          <div class="landing-hero__actions">
-            <a class="button button--cyan-solid" href="#film">▶ 观看产品介绍影片</a>
-            <a class="button button--inverse" href="deck.html">📄 12 页全景落地页 PPT</a>
-            <a class="button button--ghost" href="downloads/cantir-v2-product-deck.pdf">下载 12 页 PDF</a>
-            <a class="button button--ghost" href="presentation.html#1">10 页双语演示</a>
-          </div>
-          <div class="landing-metrics" aria-label="Cantir v2 关键工程指标">
-            <div class="landing-metric"><strong>26 Tools</strong><span>BU 26 / 协调 22 · &lt;6k 字符</span></div>
-            <div class="landing-metric"><strong>95 Locked</strong><span>5/5 遥测关闭 · 0 Shell/FS</span></div>
-            <div class="landing-metric"><strong>17k LOC</strong><span>-52% 精简 · 66/66 单测</span></div>
-            <div class="landing-metric"><strong>3.9–10.5ms</strong><span>505,600 行物化 Silver 温查</span></div>
-          </div>
+    <!-- Above-the-Fold Hero + Embedded 50s Product Film -->
+    <section id="top" class="cx-hero">
+      <div class="cx-hero__grid" aria-hidden="true"></div>
+      <div class="cx-hero__beam" aria-hidden="true"></div>
+      <div class="cx-hero__inner">
+        <p class="cx-kicker"><span class="cx-kicker__dot" aria-hidden="true"></span>CANTIR · 跨部门协同决策工作台</p>
+        <h1>不建重型数据中台，<br><em>几分钟算清</em>跨部门每一分钱</h1>
+        <p class="cx-hero__lead">不搬迁企业原库，绝密数据不出边界。自动拉平跨部门口径差，把 20% 预算压降变成 <strong>+¥68.44 万</strong>净利增长，并在退货飙升时自动冻结风险预算。</p>
+        <div class="cx-hero__actions">
+          <a class="cx-btn cx-btn--primary" href="#film" data-play-film>▶ 观看 50s 产品发布片</a>
+          <a class="cx-btn" href="#reconcile">↓ 亲自体验动态沙箱</a>
         </div>
 
-        <aside class="bridge-stage" aria-label="2026-10 青岚轻户外公开合成场景三数桥">
-          <div class="bridge-stage__head">
-            <span>QINGLAN OUTDOOR · 公开合成 505,600 行</span>
-            <span>2026-10 对账争议</span>
-          </div>
-          <div class="bridge-stage__item">
-            <strong>¥3,200万</strong><span>电商 GMV</span>
-            <small>电商部支付归集口径 · GMV ROI 3.20x（直投 ¥1,000万）</small>
-          </div>
-          <div class="bridge-stage__item">
-            <strong>¥2,640万</strong><span>有效成交</span>
-            <small>扣除平台优惠券 −¥230万 与 7 日售前取消 −¥330万</small>
-          </div>
-          <div class="bridge-stage__item bridge-stage__item--focus">
-            <strong>¥2,190万</strong><span>财务净确收</span>
-            <small>ASC 606 扣减 T+21 退货与在途递延 · 净 ROI 1.92x（全口径 ¥1,140万）</small>
-          </div>
-          <div class="bridge-stage__foot">
-            <span>隐藏冲突：<b>V5 / V6 VIP 享 T+30 退货豁免</b> vs 模型 T+21</span>
-            <span>方案 A CM2 ¥206.19万 (+¥68.44万)</span>
-          </div>
-        </aside>
-      </div>
-    </section>
-
-    <!-- Product Intro Film Section -->
-    <section id="film" class="landing-section--dark">
-      <div class="landing-section__inner">
-        <div class="landing-head">
-          <div>
-            <p class="landing-head__kicker">01 / CANTIR V2 PRODUCT INTRO FILM</p>
-            <h2>Cantir v2 产品介绍影片</h2>
-            <p>直观演示青岚轻户外 505,600 行公开合成场景如何经由 Direction B 原生同屏工作台、26 工具 Python PEP 零泄漏隔离、4 方案约束仿真与双十一漂移熔断完成跨部门协同决策。</p>
-          </div>
-          <a class="button button--ghost" href="presentation.html#4">在 10 页 Deck 中打开 →</a>
-        </div>
-
-        <div class="cinema-frame">
-          <video controls playsinline preload="metadata" poster="assets/cantir-v2-film-poster.png">
+        <div class="cx-film-stage" data-reveal>
+          <video id="film" controls playsinline preload="metadata" poster="assets/cantir-v2-film-poster.png">
             <source src="assets/cantir-v2-product-film.mp4" type="video/mp4">
           </video>
-        </div>
-
-        <div class="cinema-chapters">
-          <article class="cinema-chapter">
-            <small>CHAPTER 01 · 口径对账与脏数据清洗</small>
-            <strong>同一份 505,600 行数据为何吵出三个数字</strong>
-            <p>只读接入 11 张脏源表，确定性隔离 8 类物理脏数据并编译物化 Silver DuckDB 预聚合表，温查询仅 3.9–10.5ms。</p>
-          </article>
-          <article class="cinema-chapter">
-            <small>CHAPTER 02 · 原生同屏 AI 协同与零泄漏</small>
-            <strong>DeepSeek-V4.1-Flash + 26 作用域 MCP 工具</strong>
-            <p>3 个 OS 隔离 dsh 子进程禁用 95 个插件与全部 5 个遥测模块，返回 80 锚点哈希与不可变 PolicyAuditReceipt。</p>
-          </article>
-          <article class="cinema-chapter">
-            <small>CHAPTER 03 · 约束仿真、双签与双态导出</small>
-            <strong>严格双部门独立会签 + 双十一漂移守卫</strong>
-            <p>方案 A 较一刀切多赚 CM2 +¥68.44万（净 ROI 2.15x），一键双态导出 .md / .json + MEMORY.md，49.50% 退货飙升自动熔断。</p>
-          </article>
+          <div class="cx-film-chapters" role="group" aria-label="发布片章节跳转">
+            <button type="button" class="cx-chapter-btn is-active" data-film-jump="0">
+              <code>00:00</code>
+              <span>三数撕裂与渠道排名倒挂</span>
+            </button>
+            <button type="button" class="cx-chapter-btn" data-film-jump="18">
+              <code>00:18</code>
+              <span>预算沙箱多赚 +¥68.44 万</span>
+            </button>
+            <button type="button" class="cx-chapter-btn" data-film-jump="36">
+              <code>00:36</code>
+              <span>403 权限隔离与双十一熔断</span>
+            </button>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- Live Workbench & 6-Screenshot Gallery -->
-    <section id="workbench" class="landing-section">
-      <div class="landing-head">
-        <div>
-          <p class="landing-head__kicker">02 / LIVE WORKBENCH &amp; 4-SURFACE GALLERY</p>
-          <h2>实时工作台与 4 大交互全景（本地实测真图）</h2>
-          <p>100% 原生嵌入 <code>dsh --profile web</code> 的零构建 Cordis UI 插件（<code>plugins/cantir-ui/</code>）：零 iframe、零独立 SPA、同屏承载 AI 对话、知识库、跨部门决策与组织权限。</p>
+    <!-- Interactive Module 1: Three-Number Bridge & Channel Rank Flipper -->
+    <section id="reconcile" class="cx-section cx-section--alt">
+      <div class="cx-section__inner">
+        <div class="cx-section__head" data-reveal>
+          <div>
+            <span class="cx-eyebrow">01 / LIVE RECONCILIATION · 三数对账与排名倒挂</span>
+            <h2>同一个月，为什么吵出三个完全不同的数字？</h2>
+            <p>点击下方不同部门视角，实时观察收入与营销口径如何层层拆解，以及 4 条渠道的真实盈亏排名如何彻底倒挂。</p>
+          </div>
         </div>
-        <a class="button" href="presentation.html#5">逐页查看交互解析 →</a>
-      </div>
 
-      <figure class="gallery-featured">
-        <img src="assets/cantir-v2-workbench.png" alt="Cantir v2 Direction B 实时工作台：DeepSeek-V4.1-Flash 23 秒全链路执行返回锚点包哈希与 7 项审计回执，右侧同屏展示跨部门决策 Sidecar">
-        <figcaption>
-          <span><strong>Direction B 实时同屏工作台</strong> · 左侧 <code>DeepSeek-V4.1-Flash</code> 23 秒产出 80 锚点包哈希 <code>17adbfc3cc45</code> 与 7 项审计回执，右侧联动双部门会签、双态导出与双十一 49.50% 漂移熔断</span>
-          <code>Zero iframes · shell.overlay</code>
-        </figcaption>
-      </figure>
-
-      <div class="gallery-grid">
-        <figure class="gallery-card">
-          <div class="gallery-card__media">
-            <img src="assets/cantir-v2-hero.png" alt="Cantir v2 4 卡片高管引导首页">
+        <div class="cx-panel" data-cantir-bridge data-reveal>
+          <div class="cx-segmented" role="group" aria-label="切换部门口径视角">
+            <button type="button" class="cx-seg-btn" data-bridge-view="ecom" aria-pressed="false">
+              <span>电商视角</span><b>¥3,200万</b>
+            </button>
+            <button type="button" class="cx-seg-btn" data-bridge-view="ops" aria-pressed="false">
+              <span>经营视角</span><b>¥2,640万</b>
+            </button>
+            <button type="button" class="cx-seg-btn is-active" data-bridge-view="fin" aria-pressed="true">
+              <span>财务视角</span><b>¥2,190万</b>
+            </button>
           </div>
-          <figcaption>
-            <small>SURFACE 01 · EXECUTIVE LANDING</small>
-            <strong>4 卡片高管引导首页与 3 主入口侧栏</strong>
-            <p>聚焦📚 知识库、🧭 跨部门决策、🛡 组织与权限 3 主入口、RBAC 动态过滤部门空间，以及口径对账 / 约束仿真 / 漂移守卫 / 提权边界 4 张一键直达卡片。</p>
-          </figcaption>
-        </figure>
 
-        <figure class="gallery-card">
-          <div class="gallery-card__media">
-            <img src="assets/cantir-v2-data-pool.png" alt="Cantir v2 数据源池与琥珀色脏数据高亮">
-          </div>
-          <figcaption>
-            <small>SURFACE 02 · RICH DATA POOL &amp; DIRTY AUDIT</small>
-            <strong>数据源池、403 绝密隔离与琥珀色脏数据高亮</strong>
-            <p>6 表只读治理画布、绝密表禁止入画布（403 验证）、实时只读样本琥珀色标出分单位等 60 处物理异常并自动剥离敏感列。</p>
-          </figcaption>
-        </figure>
+          <div class="cx-bridge-grid">
+            <div>
+              <div class="cx-kpi-row">
+                <div class="cx-kpi-card cx-kpi-card--accent">
+                  <small>当前口径收入</small>
+                  <strong data-bridge-rev>¥2,190万</strong>
+                </div>
+                <div class="cx-kpi-card">
+                  <small>营销费用口径</small>
+                  <strong data-bridge-spend>¥1,140万</strong>
+                </div>
+                <div class="cx-kpi-card">
+                  <small>综合营销 ROI</small>
+                  <strong data-bridge-roi>1.92x</strong>
+                </div>
+              </div>
 
-        <figure class="gallery-card">
-          <div class="gallery-card__media">
-            <img src="assets/cantir-v2-decisions.png" alt="Cantir v2 多方案约束仿真与 6 旗标校验">
-          </div>
-          <figcaption>
-            <small>SURFACE 03 · DA/DS DECISION SIMULATOR</small>
-            <strong>渠道净 ROI 排名倒挂与 6 旗标约束仿真器</strong>
-            <p>20% 压降对比一刀切与方案 A/B/C：方案 A 净确收 ¥1,959万、CM2 ¥206.2万（较一刀切 +¥68.44万）、净 ROI 2.15x，6 项红绿旗标逐条校验。</p>
-          </figcaption>
-        </figure>
+              <div class="cx-bridge-meter">
+                <div class="cx-bridge-meter__label">
+                  <span data-bridge-badge>财务净确收视角 · 已扣减退货与递延，并补计达人坑位费</span>
+                </div>
+                <div class="cx-bridge-track" aria-hidden="true">
+                  <div class="cx-bridge-fill" data-bridge-bar-fill></div>
+                </div>
+                <div class="cx-bridge-steps">
+                  <div class="cx-bridge-step is-active" data-bridge-step="1">
+                    <span>扣减平台优惠券（−¥230万）与 7 日售前取消（−¥330万）</span>
+                    <b>−¥560万</b>
+                  </div>
+                  <div class="cx-bridge-step is-active" data-bridge-step="2">
+                    <span>扣减签收后 T+8..21 退货（−¥365万）与月末在途递延（−¥85万）</span>
+                    <b>−¥450万</b>
+                  </div>
+                  <div class="cx-bridge-step cx-bridge-step--add is-active" data-bridge-step="2">
+                    <span>财务补计达人坑位费与代理预提（电商直投账单未计入）</span>
+                    <b>+¥140万</b>
+                  </div>
+                </div>
+              </div>
 
-        <figure class="gallery-card">
-          <div class="gallery-card__media">
-            <img src="assets/cantir-v2-org-matrix.png" alt="Cantir v2 4-BU 四级密级权限矩阵">
-          </div>
-          <figcaption>
-            <small>SURFACE 04 · 4-BU PERMISSION MATRIX</small>
-            <strong>4-BU 四级密级矩阵与 24h 临时提权队列</strong>
-            <p>覆盖全部 11 张表跨财务部、电商部与联邦总控的 4 级权限状态，统一 SQLite <code>access_grants</code> 24h 提权审批与 751 条安全审计回执。</p>
-          </figcaption>
-        </figure>
+              <div class="cx-verdict is-alert" data-bridge-verdict>
+                排名彻底倒挂：抖音直播跌至 #4 实亏 -¥140万；私域小程序跃升 #2 实赚 +¥100万！
+              </div>
+            </div>
 
-        <figure class="gallery-card gallery-card--wide">
-          <div class="gallery-card__media">
-            <img src="assets/cantir-v2-lineage.png" alt="Cantir v2 4 列正交字段血缘图">
+            <div class="cx-rank-board">
+              <div class="cx-rank-board__head">
+                <strong>4 渠道 ROI 真实排位（点击左侧视角看倒挂）</strong>
+                <span>青岚轻户外 · 2026-10 公开合成数据</span>
+              </div>
+              <div class="cx-rank-list" data-rank-list>
+                <article class="cx-rank-row" data-channel-row="CH3">
+                  <div class="cx-rank-num" data-ch-rank>#1</div>
+                  <div class="cx-rank-info">
+                    <strong>CH3 · 天猫旗舰</strong>
+                    <small data-ch-sub>净确收 ¥630万 · 退货率 7.4% · 真实利润 +¥140万</small>
+                  </div>
+                  <div class="cx-rank-right">
+                    <span class="cx-rank-roi" data-ch-metric>2.63x</span>
+                    <span class="rank-pill rank-pill--emerald" data-ch-delta>#3 → #1 ▲ 实赚 +¥140万</span>
+                  </div>
+                </article>
+                <article class="cx-rank-row" data-channel-row="CH4">
+                  <div class="cx-rank-num" data-ch-rank>#2</div>
+                  <div class="cx-rank-info">
+                    <strong>CH4 · 私域小程序</strong>
+                    <small data-ch-sub>净确收 ¥350万 · 退货率 5.0% · 真实利润 +¥100万</small>
+                  </div>
+                  <div class="cx-rank-right">
+                    <span class="cx-rank-roi" data-ch-metric>2.50x</span>
+                    <span class="rank-pill rank-pill--emerald" data-ch-delta>#4 → #2 ▲ 实赚 +¥100万</span>
+                  </div>
+                </article>
+                <article class="cx-rank-row" data-channel-row="CH2">
+                  <div class="cx-rank-num" data-ch-rank>#3</div>
+                  <div class="cx-rank-info">
+                    <strong>CH2 · 小红书种草</strong>
+                    <small data-ch-sub>净确收 ¥520万 · 退货率 21.1% · 实际亏损 -¥5万</small>
+                  </div>
+                  <div class="cx-rank-right">
+                    <span class="cx-rank-roi" data-ch-metric>1.86x</span>
+                    <span class="rank-pill rank-pill--amber" data-ch-delta>#2 → #3 ▼ 实亏 -¥5万</span>
+                  </div>
+                </article>
+                <article class="cx-rank-row" data-channel-row="CH1">
+                  <div class="cx-rank-num" data-ch-rank>#4</div>
+                  <div class="cx-rank-info">
+                    <strong>CH1 · 抖音直播</strong>
+                    <small data-ch-sub>净确收 ¥690万 · 退货率 35.4% · 实际亏损 -¥140万</small>
+                  </div>
+                  <div class="cx-rank-right">
+                    <span class="cx-rank-roi" data-ch-metric>1.44x</span>
+                    <span class="rank-pill rank-pill--danger" data-ch-delta>#1 → #4 ▼ 实亏 -¥140万</span>
+                  </div>
+                </article>
+              </div>
+              <div class="cx-vip-footnote">
+                <strong>隐藏业务红线：</strong>V5 / V6 高复购老客贡献 <strong>41%</strong> 复购净确收；其中 V6 享有 <strong>T+30 退货豁免</strong>（区别于常规 T+21 口径，单列备付 <strong>¥3.42 万</strong>），一刀切砍预算极易误伤核心客群。
+              </div>
+            </div>
           </div>
-          <figcaption>
-            <small>LINEAGE · 4-COLUMN ORTHOGONAL FIELD TRACE</small>
-            <strong>4 列正交字段级血缘（源库原表 → 只读清洗 → 知识库实体 → 授权消费部门）</strong>
-            <p>点击任意受治理指标字段，高亮追踪至 6 张上游物理原表、11 条只读物理清洗规则与 4 条 k≥10 匿名脱敏守卫，全程零写源库。</p>
-          </figcaption>
-        </figure>
+        </div>
       </div>
     </section>
 
-    <!-- Architecture & Zero-Leakage PEP -->
-    <section id="architecture" class="landing-section landing-section--bordered">
-      <div class="landing-head">
-        <div>
-          <p class="landing-head__kicker">03 / ARCHITECTURE &amp; ZERO-LEAKAGE PEP</p>
-          <h2>模型之外的权威 Python PEP 与统一 SQLite 核心</h2>
-          <p>经 Waves 1–3 重构收敛为 <strong>17,028 LOC（-52%）</strong> 精简核心与 <strong>66/66</strong> 零警告单测，所有权限隔离、k-匿名与双部门会签均在 Python / SQLite / DuckDB 层强制执行。</p>
+    <!-- Interactive Module 2: Q4 Budget-Cut Sandbox + Double-11 Drift Guard -->
+    <section id="sandbox" class="cx-section">
+      <div class="cx-section__inner">
+        <div class="cx-section__head" data-reveal>
+          <div>
+            <span class="cx-eyebrow">02 / LIVE BUDGET SANDBOX · 预算压降互动沙箱</span>
+            <h2>把「拍脑袋一刀切」变成多赚 +¥68.44 万</h2>
+            <p>拖动压降滑块或切换保护红线，实时比较传统一刀切与 Cantir 推荐方案的真实利润差；点击红色按钮模拟双十一退货飙升，查看自动熔断机制。</p>
+          </div>
         </div>
-        <a class="button" href="presentation.html#8">查看完整安全架构 →</a>
-      </div>
 
-      <div class="arch-feature-grid">
-        <article class="arch-feature-card">
-          <small>ISOLATION · 3 SUBPROCESSES</small>
-          <h3>95 插件强锁定 · 26 作用域 MCP 工具</h3>
-          <p><code>bu-finance</code> / <code>bu-ecommerce</code>（26 工具）与 <code>federation-mediator</code>（22 工具）各自 OS 隔离并关闭全部 5 个遥测插件；单次工具输出严格 <code>&lt;6,000</code> 字符，搭配 3 个仓库锁定技能。</p>
-        </article>
-        <article class="arch-feature-card">
-          <small>UNIFIED CORE · ZERO VECTOR DB</small>
-          <h3>统一 SQLite + 物化 Silver 蓝绿切换</h3>
-          <p>合并 <code>access_grants</code>（24h 归属 BU 审批）、<code>DecisionStateStore</code> 与 9 列 FTS5 BM25；DuckDB 物化预聚合 <code>daily_channel_summary</code> / <code>monthly_vip_summary</code> + 物理 <code>vip_tier</code> 与原子蓝绿切换。</p>
-        </article>
-        <article class="arch-feature-card">
-          <small>CONTRACTS · CROSS-INDUSTRY</small>
-          <h3>双态导出 + 声明式 ScenarioPack</h3>
-          <p>支持高管简报 <code>.md</code> 与 AI 契约包 <code>.json</code> + <code>MEMORY.md</code> 双态导出（共享 <code>export_sha256</code>）；内置零 SQL <code>qinglan.json</code> / <code>ai_finops.json</code> 与 6 个内置 RBAC 角色（含林晓 / 赵明轩）。</p>
-        </article>
-      </div>
+        <div class="cx-panel" data-cantir-sandbox data-reveal>
+          <div class="cx-sandbox-controls">
+            <div class="cx-slider-box">
+              <div class="cx-slider-box__head">
+                <label for="cut-slider">Q4 营销预算目标压降幅度</label>
+                <strong data-cut-readout>压降 20%（−¥228.0 万）</strong>
+              </div>
+              <input id="cut-slider" class="cx-range" type="range" min="10" max="30" step="1" value="20" data-cut-slider>
+              <div class="cx-range-ticks">
+                <span>10%</span><span>15%</span><span>20%（基准）</span><span>25%</span><span>30%</span>
+              </div>
+            </div>
 
-      <div class="sec-tiers" aria-label="四级数据访问密级">
-        <article class="sec-tier sec-tier--private">
-          <code>PRIVATE_NEVER_CROSS</code>
-          <strong>绝对隔离 · 硬拦截 403</strong>
-          <p>达人底价、总损益、高管薪资与员工隐私永不跨部门，<code>max_tier</code> 不可降权。</p>
-        </article>
-        <article class="sec-tier sec-tier--elevation">
-          <code>ELEVATION_GATED</code>
-          <strong>24h 审计提权 · 禁止自批</strong>
-          <p>默认 403；仅资产归属 BU <code>org_admin</code> 可签发 24h 临时授权并支持即时撤销。</p>
-        </article>
-        <article class="sec-tier sec-tier--aggregate">
-          <code>BOUNDARY_AGGREGATE</code>
-          <strong>全栈 k-匿名（k ≥ 10）</strong>
-          <p>跨部门聚合强制 <code>HAVING COUNT(*) &gt;= 10</code> 与互补单元抑制，覆盖 V6 T+30 口径。</p>
-        </article>
-        <article class="sec-tier sec-tier--contract">
-          <code>SHARED_CONTRACT</code>
-          <strong>双部门独立会签契约</strong>
-          <p>财务与电商独立签收绑定 <code>BOUND_CONTRACT</code>（HTTP 409 防重绑），漂移可重开。</p>
-        </article>
+            <div class="cx-toggles">
+              <button type="button" class="cx-switch is-on" data-toggle-ch4 aria-pressed="true">
+                <span class="cx-switch__track" aria-hidden="true"></span>
+                <span>保护私域 CH4</span>
+              </button>
+              <button type="button" class="cx-switch is-on" data-toggle-vip aria-pressed="true">
+                <span class="cx-switch__track" aria-hidden="true"></span>
+                <span>保护 V5–V6 老客</span>
+              </button>
+              <button type="button" class="cx-btn cx-btn--crimson" data-trigger-drift aria-pressed="false">
+                ⚡ 模拟双十一 49.5% 退货飙升
+              </button>
+            </div>
+          </div>
+
+          <!-- Crimson Double-11 Drift Guard Circuit-Breaker Banner -->
+          <div class="cx-drift-banner" data-drift-banner hidden role="alert">
+            <div class="cx-drift-banner__head">
+              <strong>🚨 双十一高危漂移熔断已触发 · CH1 抖音直播退货率飙升至 49.50%</strong>
+              <span>击穿 35.0% 预警红线（+14.50 个百分点）</span>
+            </div>
+            <p>监测到 2026-11 大促退货率异常抬升，Cantir 自动阻断原预算自动放量，保护现金流与二级贡献毛利。</p>
+            <div class="cx-drift-pills">
+              <span>🔒 自动冻结 ¥60 万风险预算</span>
+              <span>🔄 清空既有签名 · 重开双部门会签</span>
+              <span>📋 审计状态：REOPENED_DRIFT</span>
+            </div>
+          </div>
+
+          <div class="cx-compare-grid">
+            <!-- Left: Naive Flat Cut -->
+            <article class="cx-plan-card">
+              <div class="cx-plan-card__top">
+                <h3>传统「一刀切」方案</h3>
+                <span class="rank-pill rank-pill--danger">未保护核心客群</span>
+              </div>
+              <div class="cx-plan-stats">
+                <div class="cx-plan-stat">
+                  <small>预计财务净确收</small>
+                  <strong data-flat-net>¥1,866.8万</strong>
+                </div>
+                <div class="cx-plan-stat">
+                  <small>真实利润 CM2</small>
+                  <strong data-flat-cm2>¥137.75万</strong>
+                </div>
+                <div class="cx-plan-stat">
+                  <small>压降后净 ROI</small>
+                  <strong data-flat-roi>2.05x</strong>
+                </div>
+              </div>
+              <ul class="cx-flat-risks">
+                <li><span>✕</span> 等比例误伤高毛利私域 CH4（净 ROI 2.50x）</li>
+                <li><span>✕</span> 动摇贡献 41% 复购净收的 V5–V6 老客留存</li>
+                <li><span>✕</span> 未优先重谈达人固定坑位费，负毛利持续出血</li>
+              </ul>
+            </article>
+
+            <!-- Right: Cantir Recommended Option A -->
+            <article class="cx-plan-card cx-plan-card--winner">
+              <div class="cx-plan-card__top">
+                <h3>Cantir 推荐方案 A</h3>
+                <span class="cx-delta-hero">比一刀切多赚 <span data-opt-delta>+¥68.44万</span></span>
+              </div>
+              <div class="cx-plan-stats">
+                <div class="cx-plan-stat">
+                  <small>预计财务净确收</small>
+                  <strong data-opt-net>¥1,958.9万</strong>
+                </div>
+                <div class="cx-plan-stat cx-plan-stat--hl">
+                  <small>真实利润 CM2</small>
+                  <strong data-opt-cm2>¥206.19万</strong>
+                </div>
+                <div class="cx-plan-stat">
+                  <small>压降后净 ROI</small>
+                  <strong data-opt-roi>2.15x</strong>
+                </div>
+              </div>
+
+              <div class="cx-alloc-bars" data-alloc-bars>
+                <div class="cx-alloc-row" data-alloc-ch="CH1">
+                  <div class="cx-alloc-row__head">
+                    <strong>CH1 抖音直播</strong>
+                    <span class="cx-alloc-amt" data-alloc-amt>¥480万 → ¥312万</span>
+                    <span class="alloc-tag alloc-tag--cyan" data-alloc-pct>−35.0%</span>
+                  </div>
+                  <div class="cx-alloc-track"><div class="cx-alloc-fill" data-alloc-fill></div></div>
+                </div>
+                <div class="cx-alloc-row" data-alloc-ch="CH2">
+                  <div class="cx-alloc-row__head">
+                    <strong>CH2 小红书种草</strong>
+                    <span class="cx-alloc-amt" data-alloc-amt>¥280万 → ¥220万</span>
+                    <span class="alloc-tag alloc-tag--cyan" data-alloc-pct>−21.4%</span>
+                  </div>
+                  <div class="cx-alloc-track"><div class="cx-alloc-fill" data-alloc-fill></div></div>
+                </div>
+                <div class="cx-alloc-row" data-alloc-ch="CH3">
+                  <div class="cx-alloc-row__head">
+                    <strong>CH3 天猫旗舰</strong>
+                    <span class="cx-alloc-amt" data-alloc-amt>¥240万 → ¥240万</span>
+                    <span class="alloc-tag alloc-tag--emerald" data-alloc-pct>0% 削减 · 守住</span>
+                  </div>
+                  <div class="cx-alloc-track"><div class="cx-alloc-fill" data-alloc-fill></div></div>
+                </div>
+                <div class="cx-alloc-row" data-alloc-ch="CH4">
+                  <div class="cx-alloc-row__head">
+                    <strong>CH4 私域小程序</strong>
+                    <span class="cx-alloc-amt" data-alloc-amt>¥140万 → ¥140万</span>
+                    <span class="alloc-tag alloc-tag--emerald" data-alloc-pct>0% 削减 · 守住</span>
+                  </div>
+                  <div class="cx-alloc-track"><div class="cx-alloc-fill" data-alloc-fill></div></div>
+                </div>
+              </div>
+
+              <p class="cx-sandbox-note" data-sandbox-note>精准压降负毛利的抖音直播与小红书，100% 守住私域 CH4 与 V5–V6 老客留存。</p>
+            </article>
+          </div>
+
+          <!-- 6 Glowing Constraint Badges -->
+          <div class="cx-constraints" aria-label="6 项决策约束实时校验">
+            <div class="cx-constraint is-pass" data-constraint="budget"><span class="cx-constraint__icon" data-c-icon>✓</span><span>压降总额达标</span></div>
+            <div class="cx-constraint is-pass" data-constraint="ch4"><span class="cx-constraint__icon" data-c-icon>✓</span><span>私域 CH4 零误伤</span></div>
+            <div class="cx-constraint is-pass" data-constraint="vip"><span class="cx-constraint__icon" data-c-icon>✓</span><span>V5–V6 老客守住</span></div>
+            <div class="cx-constraint is-pass" data-constraint="cap"><span class="cx-constraint__icon" data-c-icon>✓</span><span>单渠道跌幅可控</span></div>
+            <div class="cx-constraint is-pass" data-constraint="kol"><span class="cx-constraint__icon" data-c-icon>✓</span><span>坑位费优先解绑</span></div>
+            <div class="cx-constraint is-pass" data-constraint="v6"><span class="cx-constraint__icon" data-c-icon>✓</span><span>V6 T+30 备付单列</span></div>
+          </div>
+
+          <div class="cx-sandbox-footer">
+            <span class="contract-pill contract-pill--emerald" data-contract-status>6 项护栏校验通过 · 等待财务与电商独立会签</span>
+            <span style="font-size:12.5px; color:var(--cx-text-muted);">单列 V6 T+30 退货豁免备付：<strong data-opt-reserve style="color:var(--cx-text);">¥3.42万</strong> · 单方拍板不生效</span>
+          </div>
+        </div>
       </div>
     </section>
 
-    <!-- Honest Boundaries & Quickstart -->
-    <section id="quickstart" class="landing-section landing-section--bordered">
-      <div class="cantir-boundary-grid" style="margin-top:0; margin-bottom:28px;" aria-label="Demo v2 诚实边界与验收状态">
-        <div class="boundary-chip-card">
-          <strong>仅限本机 127.0.0.1</strong>
-          <span>回环部署 + Host/Origin 403 守卫，无云托管或远程协作。</span>
-        </div>
-        <div class="boundary-chip-card">
-          <strong>本地模拟角色</strong>
-          <span>6 个 <code>local-simulated-bu-actor</code> 用于单机多部门演练，非企业 SSO。</span>
-        </div>
-        <div class="boundary-chip-card">
-          <strong>公开合成基准</strong>
-          <span>505,600 行青岚轻户外数据为确定性合成，非真实企业私密数据。</span>
-        </div>
-        <div class="boundary-chip-card">
-          <strong>验证分道披露</strong>
-          <span>66/66 自动化 PASS；Human Workbench 验收 <strong>PENDING</strong>；多模型红队 <strong>NOT RUN</strong>。</span>
-        </div>
-      </div>
-
-      <div class="landing-quickstart">
-        <div>
-          <p class="landing-head__kicker" style="color:var(--cyan)">04 / LOCAL QUICKSTART · 127.0.0.1</p>
-          <h2>三条命令，在本机启动 Cantir v2</h2>
-          <p>无需 API Key 即可体验完整知识库、BM25、图谱、血缘、物化 Silver、DA/DS 仿真、双态导出与 403 沙箱；附加 <code>--env-file .env</code> 接入 <code>DeepSeek-V4.1-Flash</code>。</p>
-          <div class="stage-code-block">
-<pre><span class="cmd-prompt">$ </span>uv sync --frozen
-<span class="cmd-prompt">$ </span>uv run cantir doctor
-<span class="cmd-prompt">$ </span>uv run cantir start --host 127.0.0.1 --port 8765</pre>
+    <!-- Interactive Module 3: Cross-BU Isolation & Audited Elevation Lock -->
+    <section id="guard" class="cx-section cx-section--alt">
+      <div class="cx-section__inner">
+        <div class="cx-section__head" data-reveal>
+          <div>
+            <span class="cx-eyebrow">03 / ZERO-LEAKAGE GUARD · 跨部门权限隔离互动锁</span>
+            <h2>财务看财务的，业务看业务的，绝密表物理不出边界</h2>
+            <p>切换部门角色，亲自试探读取对方绝密底表，或体验「归属部门审批 → 仅返回脱敏分位区间」的可撤回临时授权。</p>
           </div>
         </div>
-        <div style="display:grid; gap:12px;">
-          <a class="button button--cyan-solid" href="deck.html">打开 12 页全景落地页 PPT →</a>
-          <a class="button button--inverse" href="downloads/cantir-v2-product-deck.pdf">下载 12 页产品 PDF（3.1 MB）</a>
-          <a class="button button--ghost" href="downloads/cantir-v2-one-pager-5p.pdf">下载 5 页精华版 PDF（1.3 MB）</a>
-          <a class="button button--ghost" href="presentation.html#1">进入 10 页双语交互演示 →</a>
-          <a class="button button--ghost" href="https://github.com/archerthegoat/cantir" target="_blank" rel="noopener">浏览 GitHub 源代码</a>
-          <a class="button button--ghost" href="index-en.html" lang="en">Switch to English Showcase</a>
+
+        <div class="cx-panel" data-cantir-guard data-reveal>
+          <div class="cx-guard-grid">
+            <div class="cx-guard-left">
+              <div class="cx-segmented" role="group" aria-label="切换体验角色">
+                <button type="button" class="cx-seg-btn is-active" data-guard-role="finance" aria-pressed="true">财务总监 · 周远</button>
+                <button type="button" class="cx-seg-btn" data-guard-role="ecom" aria-pressed="false">电商运营 · 苏禾</button>
+              </div>
+
+              <div>
+                <small style="display:block; margin-bottom:8px; color:var(--cx-text-muted); font-size:12px; font-weight:700;">本部门只读可见表</small>
+                <ul class="cx-guard-list" data-guard-own>
+                  <li><span class="dot-ok"></span>财务收入确认总账</li>
+                  <li><span class="dot-ok"></span>财务权责营销补计账</li>
+                  <li><span class="dot-ok"></span>集团损益与现金流（仅本部门）</li>
+                </ul>
+              </div>
+
+              <div class="cx-guard-target">
+                <small>对方部门绝密底表（默认不可跨界）</small>
+                <strong data-guard-secret-target>电商部 · 广告出价底线与达人合约机密表</strong>
+              </div>
+
+              <div class="cx-guard-actions">
+                <button type="button" class="cx-btn cx-btn--crimson" data-guard-probe>🔒 试探读取对方绝密底表</button>
+                <button type="button" class="cx-btn cx-btn--emerald" data-guard-elevate>🛡 申请审批脱敏下钻（24h）</button>
+                <button type="button" class="cx-btn" data-guard-revoke hidden>↺ 一键撤销临时授权（立即回锁 403）</button>
+              </div>
+            </div>
+
+            <div class="cx-guard-stage" data-guard-stage data-state="idle">
+              <div class="cx-guard-ripple" data-guard-ripple aria-hidden="true"></div>
+              <span class="cx-guard-code" data-guard-code>待命 · 默认拒绝边界</span>
+              <h3 data-guard-headline>点击左侧按钮，实时验证跨部门 403 硬拦截与审批脱敏</h3>
+              <p data-guard-detail>当前身份：财务总监 · 周远。跨部门绝密表天然隔离，任何越权探针均返回 403 并写入不可篡改审计回执。</p>
+              <div class="cx-receipt-pill" data-guard-receipt>审计存证：已就绪 · 跨部门原始数据暴露 0 行</div>
+
+              <div class="cx-quantile-wrap" data-guard-quantiles hidden>
+                <table class="cx-quantile-table">
+                  <thead>
+                    <tr>
+                      <th>分位桶</th>
+                      <th>退货率区间</th>
+                      <th>脱敏毛利带</th>
+                      <th>聚合样本</th>
+                      <th>单品底价</th>
+                    </tr>
+                  </thead>
+                  <tbody data-guard-quantile-rows></tbody>
+                </table>
+                <div class="cx-quantile-foot">✓ 零原始 SKU 编号 · 零供应商名称 · 零单件采购底价（强制 k ≥ 10 匿名聚合）</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="cx-tier-strip" aria-label="四级数据访问隔离规则">
+            <article class="cx-tier-card cx-tier-card--private">
+              <code>PRIVATE_NEVER_CROSS</code>
+              <strong>绝密硬隔离 · 403</strong>
+              <p>达人底价、集团损益与高管薪资永不跨部门，任何对话或查询均拦截。</p>
+            </article>
+            <article class="cx-tier-card cx-tier-card--elevation">
+              <code>ELEVATION_GATED</code>
+              <strong>审批脱敏 · 24h 可撤</strong>
+              <p>仅归属部门管理员可批准，禁止自批，到期自动回收或随时一键撤销。</p>
+            </article>
+            <article class="cx-tier-card cx-tier-card--aggregate">
+              <code>BOUNDARY_AGGREGATE</code>
+              <strong>匿名聚合 · k ≥ 10</strong>
+              <p>跨部指标仅以脱敏聚合口径流转，绝不反推单条订单或个人隐私。</p>
+            </article>
+            <article class="cx-tier-card cx-tier-card--contract">
+              <code>SHARED_CONTRACT</code>
+              <strong>双签契约 · 防篡改</strong>
+              <p>财务与电商独立签字才生效，单边拍板不作数，触发漂移自动重开。</p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Workbench 4-Tab Showcase -->
+    <section id="workbench" class="cx-section">
+      <div class="cx-section__inner">
+        <div class="cx-section__head" data-reveal>
+          <div>
+            <span class="cx-eyebrow">04 / LIVE WORKBENCH · 工作台实景交互预览</span>
+            <h2>一屏完成对话、体检、决策与权限管控</h2>
+            <p>全部画面来自本地真实运行实拍（内置青岚轻户外 505,600 行公开合成案例），点击图片可全屏放大检视细节。</p>
+          </div>
+        </div>
+
+        <div data-cantir-tabs data-reveal>
+          <div class="cx-tabs-bar" role="tablist" aria-label="工作台实景切换">
+            <button type="button" class="cx-tab-btn is-active" role="tab" aria-selected="true" data-wb-tab="chat" data-wb-url="http://127.0.0.1:8765/bu/federation/">智能对话协同</button>
+            <button type="button" class="cx-tab-btn" role="tab" aria-selected="false" data-wb-tab="pool" data-wb-url="http://127.0.0.1:8765/bu/federation/#kb-pool">数据源治理与脏数据标亮</button>
+            <button type="button" class="cx-tab-btn" role="tab" aria-selected="false" data-wb-tab="decisions" data-wb-url="http://127.0.0.1:8765/bu/federation/#decisions">多方案决策与熔断</button>
+            <button type="button" class="cx-tab-btn" role="tab" aria-selected="false" data-wb-tab="org" data-wb-url="http://127.0.0.1:8765/bu/federation/#org-matrix">4 级权限隔离</button>
+          </div>
+
+          <div class="cx-mac-window">
+            <div class="cx-mac-chrome">
+              <div class="cx-mac-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <div class="cx-mac-url" data-wb-address>http://127.0.0.1:8765/bu/federation/</div>
+              <span class="cx-mac-hint">点击图片可放大查看</span>
+            </div>
+
+            <div class="cx-tab-panel is-active" role="tabpanel" data-wb-panel="chat">
+              <div class="cx-tab-panel__media">
+                <img src="assets/cantir-v2-workbench.png" alt="Cantir 智能对话协同工作台：左侧问答即时产出可回溯对账依据，右侧同屏完成双部门独立签字与异常熔断" data-zoomable>
+              </div>
+              <div class="cx-tab-panel__cap">
+                <div>
+                  <strong>智能对话 + 同屏跨部门决策</strong>
+                  <p>左侧提问即输出带审计回执与校验指纹的完整分析，右侧同屏对比方案、双部门独立签字并支持一键导出决策简报。</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="cx-tab-panel" role="tabpanel" data-wb-panel="pool" hidden>
+              <div class="cx-tab-panel__media">
+                <img src="assets/cantir-v2-data-pool.png" alt="Cantir 数据源治理与脏数据标亮：只读接入原表，琥珀色高亮分/元单位混用等脏数据并拦截绝密表" data-zoomable>
+              </div>
+              <div class="cx-tab-panel__cap">
+                <div>
+                  <strong>不搬数据的只读体检与物理脏数据标亮</strong>
+                  <p>原地连接各部门现有表，琥珀色实时标出分/元混用等异常并自动剥离手机号等隐私列，绝密表直接拒入画布。</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="cx-tab-panel" role="tabpanel" data-wb-panel="decisions" hidden>
+              <div class="cx-tab-panel__media">
+                <img src="assets/cantir-v2-decisions.png" alt="Cantir 多方案决策与熔断：4 渠道真实盈亏排名倒挂、压降 20% 方案 A 多赚 +¥68.44 万与 6 项约束校验" data-zoomable>
+              </div>
+              <div class="cx-tab-panel__cap">
+                <div>
+                  <strong>渠道排名倒挂、多方案比选与 6 项护栏校验</strong>
+                  <p>一图揭开渠道真实盈亏，对比一刀切与方案 A/B/C 的净确收、CM2 利润与 ROI，6 项约束旗标逐条点亮。</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="cx-tab-panel" role="tabpanel" data-wb-panel="org" hidden>
+              <div class="cx-tab-panel__media">
+                <img src="assets/cantir-v2-org-matrix.png" alt="Cantir 4 级权限隔离矩阵：覆盖全部 11 张表跨财务与电商隔离管控与 24h 审批队列" data-zoomable>
+              </div>
+              <div class="cx-tab-panel__cap">
+                <div>
+                  <strong>跨部门 4 级权限全景矩阵与 24h 审批队列</strong>
+                  <p>11 张业务与财务表的可见范围一目了然，临时授权仅由归属部门管理员批准且支持即时撤销，全程留痕。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="cx-peek-grid" data-reveal>
+          <figure class="cx-peek-card">
+            <img src="assets/cantir-v2-hero.png" alt="Cantir 高管场景引导首页：一键直达口径对账、预算仿真、退货预警与权限边界" data-zoomable>
+            <figcaption>
+              <strong>场景化一键启动首页</strong>
+              <span>打开即进入业务场景卡片：对账冲突、预算压降、大促熔断与提权核查一键直达。</span>
+            </figcaption>
+          </figure>
+          <figure class="cx-peek-card">
+            <img src="assets/cantir-v2-lineage.png" alt="Cantir 4 列字段级血缘追溯：从源库原表到只读清洗、统一指标与授权消费部门" data-zoomable>
+            <figcaption>
+              <strong>字段级全程血缘追溯</strong>
+              <span>点击任意指标，即时反查上游物理原表、清洗口径与脱敏规则，每一分钱有据可查。</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Local 3-Line Quickstart -->
+    <section id="start" class="cx-section cx-section--alt">
+      <div class="cx-section__inner">
+        <div class="cx-quickstart" data-reveal>
+          <div>
+            <span class="cx-eyebrow">05 / TRY IT LOCALLY · 3 行本地体验</span>
+            <h2>三行命令，在自己电脑上完整跑一遍</h2>
+            <p>内置 505,600 行公开合成案例「青岚轻户外」，仅在本机回环 <code>127.0.0.1</code> 运行，无需搬迁数据或上传企业机密。打开浏览器访问 <code>http://127.0.0.1:8765/</code> 即可体验。</p>
+          </div>
+          <div class="cx-terminal">
+            <button type="button" class="cx-copy-btn" data-copy-cmd="git clone https://github.com/archerthegoat/cantir.git && cd cantir
+uv sync
+uv run cantir start">复制命令</button>
+<pre><span class="cmd-p">$ </span>git clone https://github.com/archerthegoat/cantir.git &amp;&amp; cd cantir
+<span class="cmd-p">$ </span>uv sync
+<span class="cmd-p">$ </span>uv run cantir start</pre>
+          </div>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="landing-footer">
-    <span>Cantir (ContextOx v2) · MIT License · 127.0.0.1 本地优先 · 公开合成基准数据 · 自动化验证与人类验收分道</span>
-    <div class="landing-footer__links">
-      <a href="deck.html">12 页落地页 PPT</a>
-      <a href="downloads/cantir-v2-product-deck.pdf">12 页 PDF</a>
-      <a href="downloads/cantir-v2-one-pager-5p.pdf">5 页 PDF</a>
-      <a href="presentation.html#1">10 页演示</a>
+  <footer class="cx-footer">
+    <span>Cantir · MIT License · 演示基于 505,600 行公开合成案例「青岚轻户外」（非真实客户数据）· 本地回环 127.0.0.1</span>
+    <div class="cx-footer__links">
       <a href="index-en.html" lang="en">English</a>
       <a href="https://github.com/archerthegoat/cantir" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://github.com/archerthegoat/cantir/releases/tag/v1.0.0" target="_blank" rel="noopener">v1.0.0 基线</a>
+      <a class="cx-footer__legacy" href="https://github.com/archerthegoat/cantir/releases/tag/v1.0.0" target="_blank" rel="noopener">v1.0.0 历史版本</a>
     </div>
   </footer>
+
+  <!-- Click-to-zoom Screenshot Lightbox -->
+  <div class="cx-lightbox" data-lightbox hidden role="dialog" aria-modal="true" aria-label="工作台实景放大预览">
+    <div class="cx-lightbox__inner">
+      <img src="assets/cantir-v2-workbench.png" alt="">
+      <div class="cx-lightbox__bar">
+        <span data-lightbox-caption></span>
+        <button type="button" class="cx-btn" data-lightbox-close>关闭 (Esc)</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="interactive.js?v=1" defer></script>
 </body>
 </html>

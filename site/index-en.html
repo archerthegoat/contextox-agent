@@ -3,310 +3,595 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Cantir (ContextOx v2) Product Intro Film & Interactive Showcase: Cross-BU Enterprise Knowledge Base & Federated Decision Harness with 26 scoped MCP tools, 95-plugin Lockdown, zero Vector DB, and strict Dual-BU sign-off.">
+  <meta name="description" content="Cantir Cross-BU Decision Workbench: Skip the heavy data platform. Align cross-BU numbers in minutes, turn budget cuts into +¥684.4k verified profit gains, and keep private data strictly isolated.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Cantir (ContextOx v2) · Cross-BU Knowledge Base & Federated Decision Harness">
-  <meta property="og:description" content="Why does one month of 505,600-row revenue read ¥32M, ¥26.4M, or ¥21.9M across teams? Watch the Cantir v2 Product Intro Film and explore the 10-slide interactive deck.">
+  <meta property="og:title" content="Cantir · Cross-BU Decision Workbench">
+  <meta property="og:description" content="Skip the heavy data platform. Watch the 50s Product Film and try live cross-BU reconciliation, budget-cut simulation, drift freeze, and 403 isolation.">
   <meta property="og:image" content="assets/cantir-social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Cantir (ContextOx v2) · Cross-BU Knowledge Base & Federated Decision Harness">
-  <meta name="twitter:description" content="No heavy data middle platform, no blind Vector RAG. Watch the Cantir v2 Product Intro Film and explore Direction B workbench, 26-tool PEP, and Dual-BU contracts.">
+  <meta name="twitter:title" content="Cantir · Cross-BU Decision Workbench">
+  <meta name="twitter:description" content="Align cross-BU numbers in minutes, turn budget cuts into +¥684.4k extra profit, and keep private data physically isolated.">
   <meta name="twitter:image" content="assets/cantir-social-preview.png">
-  <title>Cantir (ContextOx v2) · Cross-BU Knowledge Base &amp; Federated Decision Harness</title>
+  <title>Cantir · Cross-BU Decision Workbench</title>
   <link rel="icon" href="assets/favicon.svg">
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=7">
 </head>
-<body class="landing-body">
+<body class="showcase-body">
   <a class="skip-link" href="#main-content">Skip to content</a>
 
-  <header class="landing-header">
-    <div class="landing-header__inner">
-      <a class="landing-brand" href="#top">
-        <img src="assets/cantir-mark.svg" alt="Cantir Twin-L mark" width="32" height="32">
-        <span>Cantir<small>ContextOx v2 · Federated Harness</small></span>
+  <header class="cx-header">
+    <div class="cx-header__inner">
+      <a class="cx-brand" href="#top">
+        <img src="assets/cantir-mark.svg" alt="Cantir Twin-L emblem" width="34" height="34">
+        <span>
+          <strong>Cantir</strong>
+          <small>Cross-BU Decision Workbench</small>
+        </span>
       </a>
-      <nav class="landing-nav" aria-label="Primary navigation">
-        <a href="#film">Product Film</a>
-        <a href="#workbench">Live Workbench</a>
-        <a href="#architecture">Architecture</a>
-        <a href="#quickstart">Quickstart</a>
-        <a class="button button--cyan" href="presentation-en.html#1">10-Slide Deck</a>
-        <a class="lang-pill" href="index.html" lang="zh-CN" aria-label="Switch to Chinese">简体中文</a>
-        <a href="https://github.com/archerthegoat/cantir" target="_blank" rel="noopener">GitHub</a>
+      <nav class="cx-nav" aria-label="Primary navigation">
+        <a href="#film">50s Film</a>
+        <a href="#reconcile">Reconcile</a>
+        <a href="#sandbox">Budget Sandbox</a>
+        <a href="#guard">Data Guard</a>
+        <a href="#workbench">Workbench</a>
+        <a class="cx-nav__pill" href="index.html" lang="zh-CN" aria-label="Switch to Chinese">简体中文</a>
+        <a class="cx-nav__pill" href="https://github.com/archerthegoat/cantir" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </div>
   </header>
 
   <main id="main-content">
-    <!-- Hero Section -->
-    <section id="top" class="landing-hero">
-      <div class="landing-hero__inner">
-        <div>
-          <p class="landing-hero__kicker">CANTIR · CONTEXTOX V2 · 127.0.0.1 LOCAL-FIRST</p>
-          <h1>Replace the heavy data middle platform with a federated decision harness</h1>
-          <p class="landing-hero__lead">Connect read-only to existing enterprise data sources and multimodal docs without moving raw tables across BUs—turning metric conflicts, hidden business rules, and 4-column lineage into audited Dual-BU contracts.</p>
-          <div class="landing-hero__actions">
-            <a class="button button--cyan-solid" href="#film">▶ Watch Product Intro Film</a>
-            <a class="button button--inverse" href="deck.html">📄 12-Slide Product Deck</a>
-            <a class="button button--ghost" href="downloads/cantir-v2-product-deck.pdf">Download 12p PDF</a>
-            <a class="button button--ghost" href="presentation-en.html#1">10-Slide Deck</a>
-          </div>
-          <div class="landing-metrics" aria-label="Cantir v2 verified engineering metrics">
-            <div class="landing-metric"><strong>26 Tools</strong><span>26 BU / 22 Mediator · &lt;6k chars</span></div>
-            <div class="landing-metric"><strong>95 Locked</strong><span>5/5 Telemetry OFF · 0 Shell/FS</span></div>
-            <div class="landing-metric"><strong>17k LOC</strong><span>-52% Lean Core · 66/66 Tests</span></div>
-            <div class="landing-metric"><strong>3.9–10.5ms</strong><span>505,600-row Silver Warm Latency</span></div>
-          </div>
+    <!-- Above-the-Fold Hero + Embedded 50s Product Film -->
+    <section id="top" class="cx-hero">
+      <div class="cx-hero__grid" aria-hidden="true"></div>
+      <div class="cx-hero__beam" aria-hidden="true"></div>
+      <div class="cx-hero__inner">
+        <p class="cx-kicker"><span class="cx-kicker__dot" aria-hidden="true"></span>CANTIR · CROSS-BU DECISION WORKBENCH</p>
+        <h1>Skip the heavy data platform.<br><em>Align every cross-BU dollar</em> in minutes.</h1>
+        <p class="cx-hero__lead">Zero data migration, zero private table leaks. Reconcile conflicting BU definitions, turn a 20% budget cut into <strong>+¥684.4k</strong> extra profit, and freeze runaway return risk automatically.</p>
+        <div class="cx-hero__actions">
+          <a class="cx-btn cx-btn--primary" href="#film" data-play-film>▶ Watch 50s Product Film</a>
+          <a class="cx-btn" href="#reconcile">↓ Try the Live Sandbox</a>
         </div>
 
-        <aside class="bridge-stage" aria-label="Qinglan Outdoor 505,600-row synthetic three-number revenue bridge">
-          <div class="bridge-stage__head">
-            <span>QINGLAN OUTDOOR · 505,600 SYNTHETIC ROWS</span>
-            <span>2026-10 CONFLICT</span>
-          </div>
-          <div class="bridge-stage__item">
-            <strong>¥32M</strong><span>Paid GMV</span>
-            <small>E-commerce checkout view · 3.20x GMV ROI (¥10.0M direct spend)</small>
-          </div>
-          <div class="bridge-stage__item">
-            <strong>¥26.4M</strong><span>Valid Sales</span>
-            <small>Minus ¥2.3M platform coupons &amp; ¥3.3M 7d pre-ship cancels</small>
-          </div>
-          <div class="bridge-stage__item bridge-stage__item--focus">
-            <strong>¥21.9M</strong><span>Net Revenue</span>
-            <small>Finance ASC 606 after T+21 returns &amp; deferral · 1.92x Net ROI (¥11.4M accrual)</small>
-          </div>
-          <div class="bridge-stage__foot">
-            <span>Hidden rule: <b>V5 / V6 VIP T+30 return waiver</b> vs T+21</span>
-            <span>Option A CM2 ¥206.19w (+¥68.44w)</span>
-          </div>
-        </aside>
-      </div>
-    </section>
-
-    <!-- Product Intro Film Section -->
-    <section id="film" class="landing-section--dark">
-      <div class="landing-section__inner">
-        <div class="landing-head">
-          <div>
-            <p class="landing-head__kicker">01 / CANTIR V2 PRODUCT INTRO FILM</p>
-            <h2>Cantir v2 Product Intro Film</h2>
-            <p>Walk through the reproducible 505,600-row Qinglan Outdoor synthetic benchmark—from three conflicting revenue numbers to Direction B live AI collaboration, 26-tool zero-leakage PEP, 4-plan constraint simulation, and the Double-11 Drift Guard.</p>
-          </div>
-          <a class="button button--ghost" href="presentation-en.html#4">Open in 10-Slide Deck →</a>
-        </div>
-
-        <div class="cinema-frame">
-          <video controls playsinline preload="metadata" poster="assets/cantir-v2-film-poster.png">
+        <div class="cx-film-stage" data-reveal>
+          <video id="film" controls playsinline preload="metadata" poster="assets/cantir-v2-film-poster.png">
             <source src="assets/cantir-v2-product-film.mp4" type="video/mp4">
           </video>
-        </div>
-
-        <div class="cinema-chapters">
-          <article class="cinema-chapter">
-            <small>CHAPTER 01 · RECONCILIATION &amp; SILVER</small>
-            <strong>Why 505,600 rows yield three revenue numbers</strong>
-            <p>Read-only ingest across 11 dirty tables compiles Materialized Silver DuckDB pre-aggregates in 3.9–10.5ms warm latency without mutating sources.</p>
-          </article>
-          <article class="cinema-chapter">
-            <small>CHAPTER 02 · DIRECTION B &amp; ZERO-LEAKAGE PEP</small>
-            <strong>DeepSeek-V4.1-Flash + 26 Scoped MCP Tools</strong>
-            <p>3 OS-isolated dsh subprocesses disable 95 plugins and all 5 telemetry modules, returning an 80-anchor bundle hash and immutable audit receipts.</p>
-          </article>
-          <article class="cinema-chapter">
-            <small>CHAPTER 03 · SIMULATION, DUAL-BU SIGN &amp; EXPORT</small>
-            <strong>Strict Dual-BU Sign-off &amp; Double-11 Drift Guard</strong>
-            <p>Option A beats flat cuts by +¥68.44w CM2 (2.15x Net ROI), exports .md / .json + MEMORY.md, and trips automatically on a 49.50% return spike.</p>
-          </article>
+          <div class="cx-film-chapters" role="group" aria-label="Product film chapter jump">
+            <button type="button" class="cx-chapter-btn is-active" data-film-jump="0">
+              <code>00:00</code>
+              <span>3 Conflicting Numbers &amp; Rank Flip</span>
+            </button>
+            <button type="button" class="cx-chapter-btn" data-film-jump="18">
+              <code>00:18</code>
+              <span>Budget Sandbox (+¥684.4k Profit)</span>
+            </button>
+            <button type="button" class="cx-chapter-btn" data-film-jump="36">
+              <code>00:36</code>
+              <span>403 Isolation &amp; Double-11 Freeze</span>
+            </button>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- Live Workbench & 6-Screenshot Gallery -->
-    <section id="workbench" class="landing-section">
-      <div class="landing-head">
-        <div>
-          <p class="landing-head__kicker">02 / LIVE WORKBENCH &amp; 4-SURFACE GALLERY</p>
-          <h2>Live Workbench &amp; 4-Surface Interactive Panorama</h2>
-          <p>100% native zero-build Cordis UI plugin (<code>plugins/cantir-ui/</code>) inside <code>dsh --profile web</code>: zero iframes, zero standalone SPA—unifying AI chat, Knowledge Base, Cross-BU Decisions, and Org Permissions on one screen.</p>
+    <!-- Interactive Module 1: Three-Number Bridge & Channel Rank Flipper -->
+    <section id="reconcile" class="cx-section cx-section--alt">
+      <div class="cx-section__inner">
+        <div class="cx-section__head" data-reveal>
+          <div>
+            <span class="cx-eyebrow">01 / LIVE RECONCILIATION · THREE-NUMBER BRIDGE</span>
+            <h2>Same month, same business—why three different numbers?</h2>
+            <p>Switch between department views below to watch revenue bridges animate and see all four channels invert from vanity ROI to true cash profit.</p>
+          </div>
         </div>
-        <a class="button" href="presentation-en.html#5">Step through the 10-Slide Deck →</a>
-      </div>
 
-      <figure class="gallery-featured">
-        <img src="assets/cantir-v2-workbench.png" alt="Cantir v2 Direction B Live Workbench: DeepSeek-V4.1-Flash 23s run with anchor bundle hash and 7 audit receipts beside the live Cross-BU Decision Sidecar">
-        <figcaption>
-          <span><strong>Direction B Same-Screen Live Workbench</strong> · <code>DeepSeek-V4.1-Flash</code> 23s run returning 80-anchor hash <code>17adbfc3cc45</code> + 7 audit receipts right beside Dual-BU sign-off, Dual-Mode Export, and the 49.50% Drift Guard</span>
-          <code>Zero iframes · shell.overlay</code>
-        </figcaption>
-      </figure>
-
-      <div class="gallery-grid">
-        <figure class="gallery-card">
-          <div class="gallery-card__media">
-            <img src="assets/cantir-v2-hero.png" alt="Cantir v2 4-Card Executive Landing">
+        <div class="cx-panel" data-cantir-bridge data-reveal>
+          <div class="cx-segmented" role="group" aria-label="Switch department accounting perspective">
+            <button type="button" class="cx-seg-btn" data-bridge-view="ecom" aria-pressed="false">
+              <span>E-commerce View</span><b>¥32.0M</b>
+            </button>
+            <button type="button" class="cx-seg-btn" data-bridge-view="ops" aria-pressed="false">
+              <span>Operations View</span><b>¥26.4M</b>
+            </button>
+            <button type="button" class="cx-seg-btn is-active" data-bridge-view="fin" aria-pressed="true">
+              <span>Finance View</span><b>¥21.9M</b>
+            </button>
           </div>
-          <figcaption>
-            <small>SURFACE 01 · EXECUTIVE LANDING</small>
-            <strong>4-Card Executive Landing &amp; 3-Entry Rail</strong>
-            <p>Focused 3-surface rail (Knowledge Base, Cross-BU Decisions, Org &amp; Permissions), RBAC-filtered department workspaces, and 4 one-click scenario starter cards.</p>
-          </figcaption>
-        </figure>
 
-        <figure class="gallery-card">
-          <div class="gallery-card__media">
-            <img src="assets/cantir-v2-data-pool.png" alt="Cantir v2 Rich Data Pool and Amber Dirty-Data Highlights">
-          </div>
-          <figcaption>
-            <small>SURFACE 02 · RICH DATA POOL &amp; DIRTY AUDIT</small>
-            <strong>Rich Data Pool, 403 Isolation &amp; Dirty Highlights</strong>
-            <p>6-table read-only governance canvas, hard 403 isolation on restricted tables, inline amber pills flagging 60 physical dirty anomalies (fen units), and stripped PII columns.</p>
-          </figcaption>
-        </figure>
+          <div class="cx-bridge-grid">
+            <div>
+              <div class="cx-kpi-row">
+                <div class="cx-kpi-card cx-kpi-card--accent">
+                  <small>Active Revenue View</small>
+                  <strong data-bridge-rev>¥21.9M</strong>
+                </div>
+                <div class="cx-kpi-card">
+                  <small>Marketing Spend</small>
+                  <strong data-bridge-spend>¥11.4M</strong>
+                </div>
+                <div class="cx-kpi-card">
+                  <small>Blended ROI</small>
+                  <strong data-bridge-roi>1.92x</strong>
+                </div>
+              </div>
 
-        <figure class="gallery-card">
-          <div class="gallery-card__media">
-            <img src="assets/cantir-v2-decisions.png" alt="Cantir v2 Multi-Scenario Simulator and 6-Flag Constraints">
-          </div>
-          <figcaption>
-            <small>SURFACE 03 · DA/DS DECISION SIMULATOR</small>
-            <strong>Rank-Inversion Table &amp; 6-Flag Simulator</strong>
-            <p>4-channel net-ROI rank inversion + 20% budget-cut comparison: Option A delivers ¥19.59M net rev, ¥206.2w CM2 (+¥68.44w vs flat cut), and 2.15x Net ROI across 6 constraint checks.</p>
-          </figcaption>
-        </figure>
+              <div class="cx-bridge-meter">
+                <div class="cx-bridge-meter__label">
+                  <span data-bridge-badge>Finance Net Revenue · Minus T+21 returns &amp; deferral; adds +¥1.4M KOL accruals</span>
+                </div>
+                <div class="cx-bridge-track" aria-hidden="true">
+                  <div class="cx-bridge-fill" data-bridge-bar-fill></div>
+                </div>
+                <div class="cx-bridge-steps">
+                  <div class="cx-bridge-step is-active" data-bridge-step="1">
+                    <span>Platform coupons (−¥2.3M) &amp; 7d pre-ship cancels (−¥3.3M)</span>
+                    <b>−¥5.6M</b>
+                  </div>
+                  <div class="cx-bridge-step is-active" data-bridge-step="2">
+                    <span>Post-delivery T+8..21 returns (−¥3.65M) &amp; 3d in-transit deferral (−¥0.85M)</span>
+                    <b>−¥4.5M</b>
+                  </div>
+                  <div class="cx-bridge-step cx-bridge-step--add is-active" data-bridge-step="2">
+                    <span>Finance full-accrual KOL slot &amp; agency fees (omitted in ad dashboards)</span>
+                    <b>+¥1.4M</b>
+                  </div>
+                </div>
+              </div>
 
-        <figure class="gallery-card">
-          <div class="gallery-card__media">
-            <img src="assets/cantir-v2-org-matrix.png" alt="Cantir v2 4-BU Permission Matrix and 24h Elevation Queue">
-          </div>
-          <figcaption>
-            <small>SURFACE 04 · 4-BU PERMISSION MATRIX</small>
-            <strong>4-BU Permission Matrix &amp; 24h Elevation Queue</strong>
-            <p>Complete 11-table × 4-tier matrix across Finance, E-commerce, and Federation backed by unified SQLite <code>access_grants</code> (24h TTL) and 751 audit receipts.</p>
-          </figcaption>
-        </figure>
+              <div class="cx-verdict is-alert" data-bridge-verdict>
+                Complete rank flip: Douyin drops #1 → #4 losing -¥1.4M; Private Mini-App climbs #4 → #2 earning +¥1.0M!
+              </div>
+            </div>
 
-        <figure class="gallery-card gallery-card--wide">
-          <div class="gallery-card__media">
-            <img src="assets/cantir-v2-lineage.png" alt="Cantir v2 4-Column Orthogonal Field Lineage">
+            <div class="cx-rank-board">
+              <div class="cx-rank-board__head">
+                <strong>4-Channel Rank Flip (toggle views on the left)</strong>
+                <span>Qinglan Outdoor · 2026-10 Synthetic Benchmark</span>
+              </div>
+              <div class="cx-rank-list" data-rank-list>
+                <article class="cx-rank-row" data-channel-row="CH3">
+                  <div class="cx-rank-num" data-ch-rank>#1</div>
+                  <div class="cx-rank-info">
+                    <strong>CH3 · Tmall Flagship</strong>
+                    <small data-ch-sub>Net Rev ¥6.3M · Returns 7.4% · Net CM2 +¥1.40M</small>
+                  </div>
+                  <div class="cx-rank-right">
+                    <span class="cx-rank-roi" data-ch-metric>2.63x</span>
+                    <span class="rank-pill rank-pill--emerald" data-ch-delta>#3 → #1 ▲ Profit +¥1.4M</span>
+                  </div>
+                </article>
+                <article class="cx-rank-row" data-channel-row="CH4">
+                  <div class="cx-rank-num" data-ch-rank>#2</div>
+                  <div class="cx-rank-info">
+                    <strong>CH4 · Private Mini-App</strong>
+                    <small data-ch-sub>Net Rev ¥3.5M · Returns 5.0% · Net CM2 +¥1.00M</small>
+                  </div>
+                  <div class="cx-rank-right">
+                    <span class="cx-rank-roi" data-ch-metric>2.50x</span>
+                    <span class="rank-pill rank-pill--emerald" data-ch-delta>#4 → #2 ▲ Profit +¥1.0M</span>
+                  </div>
+                </article>
+                <article class="cx-rank-row" data-channel-row="CH2">
+                  <div class="cx-rank-num" data-ch-rank>#3</div>
+                  <div class="cx-rank-info">
+                    <strong>CH2 · Xiaohongshu</strong>
+                    <small data-ch-sub>Net Rev ¥5.2M · Returns 21.1% · Net Loss -¥0.05M</small>
+                  </div>
+                  <div class="cx-rank-right">
+                    <span class="cx-rank-roi" data-ch-metric>1.86x</span>
+                    <span class="rank-pill rank-pill--amber" data-ch-delta>#2 → #3 ▼ Loss -¥50k</span>
+                  </div>
+                </article>
+                <article class="cx-rank-row" data-channel-row="CH1">
+                  <div class="cx-rank-num" data-ch-rank>#4</div>
+                  <div class="cx-rank-info">
+                    <strong>CH1 · Douyin Live</strong>
+                    <small data-ch-sub>Net Rev ¥6.9M · Returns 35.4% · Net Loss -¥1.40M</small>
+                  </div>
+                  <div class="cx-rank-right">
+                    <span class="cx-rank-roi" data-ch-metric>1.44x</span>
+                    <span class="rank-pill rank-pill--danger" data-ch-delta>#1 → #4 ▼ Loss -¥1.4M</span>
+                  </div>
+                </article>
+              </div>
+              <div class="cx-vip-footnote">
+                <strong>Hidden Policy Rule:</strong> V5 / V6 repeat VIPs generate <strong>41%</strong> of repeat net revenue, and V6 holds a <strong>T+30 return waiver</strong> (vs. standard T+21, tracked via a <strong>¥34.2k</strong> reserve)—blind flat cuts erode your highest-LTV cohort.
+              </div>
+            </div>
           </div>
-          <figcaption>
-            <small>LINEAGE · 4-COLUMN ORTHOGONAL FIELD TRACE</small>
-            <strong>4-Column Orthogonal Field Lineage (Source → Cleansing → KB Entity → Consuming BUs)</strong>
-            <p>Click any governed KPI field to highlight upstream raw tables, 11 deterministic read-only cleansing rules, and 4 k≥10 anonymity guards without mutating source databases.</p>
-          </figcaption>
-        </figure>
+        </div>
       </div>
     </section>
 
-    <!-- Architecture & Zero-Leakage PEP -->
-    <section id="architecture" class="landing-section landing-section--bordered">
-      <div class="landing-head">
-        <div>
-          <p class="landing-head__kicker">03 / ARCHITECTURE &amp; ZERO-LEAKAGE PEP</p>
-          <h2>Authoritative Python PEP &amp; Unified SQLite Core Outside the Prompt</h2>
-          <p>Consolidated after Waves 1–3 into a lean <strong>17,028 LOC (-52%)</strong> core verified by <strong>66/66</strong> zero-warning tests—enforcing isolation, k-anonymity, and Dual-BU sign-off in Python / SQLite / DuckDB.</p>
+    <!-- Interactive Module 2: Q4 Budget-Cut Sandbox + Double-11 Drift Guard -->
+    <section id="sandbox" class="cx-section">
+      <div class="cx-section__inner">
+        <div class="cx-section__head" data-reveal>
+          <div>
+            <span class="cx-eyebrow">02 / LIVE BUDGET SANDBOX · CONSTRAINT SIMULATION</span>
+            <h2>Turn blind budget cuts into +¥684.4k verified profit</h2>
+            <p>Drag the budget-cut slider and toggle business guardrails to compare a flat cut against Cantir Option A live. Trigger the Double-11 spike to watch Drift Guard freeze risky spend.</p>
+          </div>
         </div>
-        <a class="button" href="presentation-en.html#8">Inspect Security Architecture →</a>
-      </div>
 
-      <div class="arch-feature-grid">
-        <article class="arch-feature-card">
-          <small>ISOLATION · 3 SUBPROCESSES</small>
-          <h3>95-Plugin Lockdown · 26 Scoped MCP Tools</h3>
-          <p><code>bu-finance</code> / <code>bu-ecommerce</code> (26 tools) and <code>federation-mediator</code> (22 tools) run OS-isolated with all 5 telemetry plugins OFF; every tool outputs compact JSON <code>&lt;6,000</code> chars alongside 3 repo-locked skills.</p>
-        </article>
-        <article class="arch-feature-card">
-          <small>UNIFIED CORE · ZERO VECTOR DB</small>
-          <h3>Unified SQLite + Silver Blue/Green Swap</h3>
-          <p>Unifies <code>access_grants</code> (24h BU admin TTL), <code>DecisionStateStore</code>, and 9-col FTS5 BM25; DuckDB materializes <code>daily_channel_summary</code> / <code>monthly_vip_summary</code> + physical <code>vip_tier</code> via atomic Blue/Green swap.</p>
-        </article>
-        <article class="arch-feature-card">
-          <small>CONTRACTS · CROSS-INDUSTRY</small>
-          <h3>Dual-Mode Export + Declarative ScenarioPack</h3>
-          <p>Exports executive <code>.md</code> brief and machine <code>.json</code> + <code>MEMORY.md</code> pack sharing <code>export_sha256</code>; ships zero-SQL <code>qinglan.json</code> &amp; <code>ai_finops.json</code> plus 6 built-in RBAC personas (incl. 林晓 &amp; 赵明轩).</p>
-        </article>
-      </div>
+        <div class="cx-panel" data-cantir-sandbox data-reveal>
+          <div class="cx-sandbox-controls">
+            <div class="cx-slider-box">
+              <div class="cx-slider-box__head">
+                <label for="cut-slider">Q4 Target Marketing Budget Reduction</label>
+                <strong data-cut-readout>20% cut (−¥2.3M)</strong>
+              </div>
+              <input id="cut-slider" class="cx-range" type="range" min="10" max="30" step="1" value="20" data-cut-slider>
+              <div class="cx-range-ticks">
+                <span>10%</span><span>15%</span><span>20% (Baseline)</span><span>25%</span><span>30%</span>
+              </div>
+            </div>
 
-      <div class="sec-tiers" aria-label="Four-tier data access permission matrix">
-        <article class="sec-tier sec-tier--private">
-          <code>PRIVATE_NEVER_CROSS</code>
-          <strong>Hard 403 · Never Crosses</strong>
-          <p>Creator floor prices, company P&amp;L, executive payroll, and PII never cross BUs; non-downgradable <code>max_tier</code>.</p>
-        </article>
-        <article class="sec-tier sec-tier--elevation">
-          <code>ELEVATION_GATED</code>
-          <strong>24h Audited Grant · No Self-Approve</strong>
-          <p>Fail-closed 403 by default; only owning-BU <code>org_admin</code> may issue 24h revocable grants.</p>
-        </article>
-        <article class="sec-tier sec-tier--aggregate">
-          <code>BOUNDARY_AGGREGATE</code>
-          <strong>Full-Stack k-Anonymity (k ≥ 10)</strong>
-          <p>Enforces <code>HAVING COUNT(*) &gt;= 10</code> with complementary suppression across all views including V6 T+30.</p>
-        </article>
-        <article class="sec-tier sec-tier--contract">
-          <code>SHARED_CONTRACT</code>
-          <strong>Dual-BU Independent Sign-off</strong>
-          <p>Bound only via independent Finance + E-commerce signing (HTTP 409 guard); reopenable via Drift Guard.</p>
-        </article>
+            <div class="cx-toggles">
+              <button type="button" class="cx-switch is-on" data-toggle-ch4 aria-pressed="true">
+                <span class="cx-switch__track" aria-hidden="true"></span>
+                <span>Protect Private CH4</span>
+              </button>
+              <button type="button" class="cx-switch is-on" data-toggle-vip aria-pressed="true">
+                <span class="cx-switch__track" aria-hidden="true"></span>
+                <span>Protect V5–V6 VIPs</span>
+              </button>
+              <button type="button" class="cx-btn cx-btn--crimson" data-trigger-drift aria-pressed="false">
+                ⚡ Simulate Double-11 49.5% Return Spike
+              </button>
+            </div>
+          </div>
+
+          <!-- Crimson Double-11 Drift Guard Circuit-Breaker Banner -->
+          <div class="cx-drift-banner" data-drift-banner hidden role="alert">
+            <div class="cx-drift-banner__head">
+              <strong>🚨 Double-11 Drift Guard Triggered · CH1 Douyin Live Returns Spiked to 49.50%</strong>
+              <span>Breached 35.0% guardrail (+14.50 pp)</span>
+            </div>
+            <p>Observed 2026-11 post-promo returns broke the agreed risk ceiling. Cantir halts automatic budget release before margin collapses.</p>
+            <div class="cx-drift-pills">
+              <span>🔒 Auto-Freeze ¥600k At-Risk Budget</span>
+              <span>🔄 Clear Signatures · Reopen Dual-BU Sign-off</span>
+              <span>📋 Status: REOPENED_DRIFT</span>
+            </div>
+          </div>
+
+          <div class="cx-compare-grid">
+            <!-- Left: Naive Flat Cut -->
+            <article class="cx-plan-card">
+              <div class="cx-plan-card__top">
+                <h3>Naive Flat Cut</h3>
+                <span class="rank-pill rank-pill--danger">Erodes High-LTV Cohorts</span>
+              </div>
+              <div class="cx-plan-stats">
+                <div class="cx-plan-stat">
+                  <small>Projected Net Rev</small>
+                  <strong data-flat-net>¥18.67M</strong>
+                </div>
+                <div class="cx-plan-stat">
+                  <small>Net Profit (CM2)</small>
+                  <strong data-flat-cm2>¥1.38M</strong>
+                </div>
+                <div class="cx-plan-stat">
+                  <small>Post-Cut Net ROI</small>
+                  <strong data-flat-roi>2.05x</strong>
+                </div>
+              </div>
+              <ul class="cx-flat-risks">
+                <li><span>✕</span> Cuts profitable Private Mini-App CH4 equally (2.50x Net ROI)</li>
+                <li><span>✕</span> Damages V5–V6 VIPs generating 41% of repeat revenue</li>
+                <li><span>✕</span> Leaves fixed KOL slot fees draining margin on Douyin</li>
+              </ul>
+            </article>
+
+            <!-- Right: Cantir Recommended Option A -->
+            <article class="cx-plan-card cx-plan-card--winner">
+              <div class="cx-plan-card__top">
+                <h3>Cantir Option A (Recommended)</h3>
+                <span class="cx-delta-hero">Beats Flat Cut <span data-opt-delta>+¥684.4k</span></span>
+              </div>
+              <div class="cx-plan-stats">
+                <div class="cx-plan-stat">
+                  <small>Projected Net Rev</small>
+                  <strong data-opt-net>¥19.59M</strong>
+                </div>
+                <div class="cx-plan-stat cx-plan-stat--hl">
+                  <small>Net Profit (CM2)</small>
+                  <strong data-opt-cm2>¥2.06M</strong>
+                </div>
+                <div class="cx-plan-stat">
+                  <small>Post-Cut Net ROI</small>
+                  <strong data-opt-roi>2.15x</strong>
+                </div>
+              </div>
+
+              <div class="cx-alloc-bars" data-alloc-bars>
+                <div class="cx-alloc-row" data-alloc-ch="CH1">
+                  <div class="cx-alloc-row__head">
+                    <strong>CH1 Douyin Live</strong>
+                    <span class="cx-alloc-amt" data-alloc-amt>¥4.8M → ¥3.1M</span>
+                    <span class="alloc-tag alloc-tag--cyan" data-alloc-pct>−35.0%</span>
+                  </div>
+                  <div class="cx-alloc-track"><div class="cx-alloc-fill" data-alloc-fill></div></div>
+                </div>
+                <div class="cx-alloc-row" data-alloc-ch="CH2">
+                  <div class="cx-alloc-row__head">
+                    <strong>CH2 Xiaohongshu</strong>
+                    <span class="cx-alloc-amt" data-alloc-amt>¥2.8M → ¥2.2M</span>
+                    <span class="alloc-tag alloc-tag--cyan" data-alloc-pct>−21.4%</span>
+                  </div>
+                  <div class="cx-alloc-track"><div class="cx-alloc-fill" data-alloc-fill></div></div>
+                </div>
+                <div class="cx-alloc-row" data-alloc-ch="CH3">
+                  <div class="cx-alloc-row__head">
+                    <strong>CH3 Tmall Flagship</strong>
+                    <span class="cx-alloc-amt" data-alloc-amt>¥2.4M → ¥2.4M</span>
+                    <span class="alloc-tag alloc-tag--emerald" data-alloc-pct>0% Cut · Protected</span>
+                  </div>
+                  <div class="cx-alloc-track"><div class="cx-alloc-fill" data-alloc-fill></div></div>
+                </div>
+                <div class="cx-alloc-row" data-alloc-ch="CH4">
+                  <div class="cx-alloc-row__head">
+                    <strong>CH4 Private Mini-App</strong>
+                    <span class="cx-alloc-amt" data-alloc-amt>¥1.4M → ¥1.4M</span>
+                    <span class="alloc-tag alloc-tag--emerald" data-alloc-pct>0% Cut · Protected</span>
+                  </div>
+                  <div class="cx-alloc-track"><div class="cx-alloc-fill" data-alloc-fill></div></div>
+                </div>
+              </div>
+
+              <p class="cx-sandbox-note" data-sandbox-note>Concentrates cuts on negative-margin Douyin (−35.0%) &amp; Xiaohongshu (−21.4%) while keeping CH4 &amp; VIPs 100% untouched.</p>
+            </article>
+          </div>
+
+          <!-- 6 Glowing Constraint Badges -->
+          <div class="cx-constraints" aria-label="Six live decision guardrails">
+            <div class="cx-constraint is-pass" data-constraint="budget"><span class="cx-constraint__icon" data-c-icon>✓</span><span>Cut Target Met</span></div>
+            <div class="cx-constraint is-pass" data-constraint="ch4"><span class="cx-constraint__icon" data-c-icon>✓</span><span>Private CH4 Safe</span></div>
+            <div class="cx-constraint is-pass" data-constraint="vip"><span class="cx-constraint__icon" data-c-icon>✓</span><span>V5–V6 VIPs Safe</span></div>
+            <div class="cx-constraint is-pass" data-constraint="cap"><span class="cx-constraint__icon" data-c-icon>✓</span><span>Channel Cap Held</span></div>
+            <div class="cx-constraint is-pass" data-constraint="kol"><span class="cx-constraint__icon" data-c-icon>✓</span><span>KOL Fees Unwound</span></div>
+            <div class="cx-constraint is-pass" data-constraint="v6"><span class="cx-constraint__icon" data-c-icon>✓</span><span>V6 T+30 Reserved</span></div>
+          </div>
+
+          <div class="cx-sandbox-footer">
+            <span class="contract-pill contract-pill--emerald" data-contract-status>Ready for Independent Dual-BU Sign-off</span>
+            <span style="font-size:12.5px; color:var(--cx-text-muted);">Explicit V6 T+30 Return Reserve: <strong data-opt-reserve style="color:var(--cx-text);">¥34.2k</strong> · Single-BU clicks never bind</span>
+          </div>
+        </div>
       </div>
     </section>
 
-    <!-- Honest Boundaries & Quickstart -->
-    <section id="quickstart" class="landing-section landing-section--bordered">
-      <div class="cantir-boundary-grid" style="margin-top:0; margin-bottom:28px;" aria-label="Explicit Demo v2 boundaries and verification status">
-        <div class="boundary-chip-card">
-          <strong>Localhost 127.0.0.1 Only</strong>
-          <span>Loopback runtime + Host/Origin 403 guard; no cloud hosting or remote sync.</span>
-        </div>
-        <div class="boundary-chip-card">
-          <strong>Local Simulated Personas</strong>
-          <span>6 <code>local-simulated-bu-actor</code> personas for single-host walkthroughs, not enterprise SSO.</span>
-        </div>
-        <div class="boundary-chip-card">
-          <strong>505,600-Row Synthetic Benchmark</strong>
-          <span>Deterministic Qinglan Outdoor generator—no private customer data or live commercial proof.</span>
-        </div>
-        <div class="boundary-chip-card">
-          <strong>Separate Evidence Lanes</strong>
-          <span>66/66 automated PASS; Human Workbench Acceptance <strong>PENDING</strong>; Multi-Model Red-Team <strong>NOT RUN</strong>.</span>
-        </div>
-      </div>
-
-      <div class="landing-quickstart">
-        <div>
-          <p class="landing-head__kicker" style="color:var(--cyan)">04 / LOCAL QUICKSTART · 127.0.0.1</p>
-          <h2>Three commands to run Cantir v2 locally</h2>
-          <p>Explore the KB, BM25, Graph, Lineage, Materialized Silver, DA/DS simulator, Dual-Mode Export, and 403 sandbox without an API key; pass <code>--env-file .env</code> for live <code>DeepSeek-V4.1-Flash</code>.</p>
-          <div class="stage-code-block">
-<pre><span class="cmd-prompt">$ </span>uv sync --frozen
-<span class="cmd-prompt">$ </span>uv run cantir doctor
-<span class="cmd-prompt">$ </span>uv run cantir start --host 127.0.0.1 --port 8765</pre>
+    <!-- Interactive Module 3: Cross-BU Isolation & Audited Elevation Lock -->
+    <section id="guard" class="cx-section cx-section--alt">
+      <div class="cx-section__inner">
+        <div class="cx-section__head" data-reveal>
+          <div>
+            <span class="cx-eyebrow">03 / ZERO-LEAKAGE GUARD · INTERACTIVE ISOLATION LOCK</span>
+            <h2>Finance sees Finance. E-commerce sees E-commerce. Private tables never cross.</h2>
+            <p>Switch actor roles below to probe the other BU's restricted raw tables—or test a 24-hour admin-approved drilldown returning masked quantile bands only.</p>
           </div>
         </div>
-        <div style="display:grid; gap:12px;">
-          <a class="button button--cyan-solid" href="deck.html">Open 12-Slide Product Deck →</a>
-          <a class="button button--inverse" href="downloads/cantir-v2-product-deck.pdf">Download 12p Vector PDF (3.1 MB)</a>
-          <a class="button button--ghost" href="downloads/cantir-v2-one-pager-5p.pdf">Download 5p One-Pager PDF (1.3 MB)</a>
-          <a class="button button--ghost" href="presentation-en.html#1">Open 10-Slide Interactive Deck →</a>
-          <a class="button button--ghost" href="https://github.com/archerthegoat/cantir" target="_blank" rel="noopener">View GitHub Repository</a>
-          <a class="button button--ghost" href="index.html" lang="zh-CN">切换至中文展示页 (简体中文)</a>
+
+        <div class="cx-panel" data-cantir-guard data-reveal>
+          <div class="cx-guard-grid">
+            <div class="cx-guard-left">
+              <div class="cx-segmented" role="group" aria-label="Switch simulated BU actor">
+                <button type="button" class="cx-seg-btn is-active" data-guard-role="finance" aria-pressed="true">Finance · Zhou Yuan</button>
+                <button type="button" class="cx-seg-btn" data-guard-role="ecom" aria-pressed="false">E-commerce · Su He</button>
+              </div>
+
+              <div>
+                <small style="display:block; margin-bottom:8px; color:var(--cx-text-muted); font-size:12px; font-weight:700;">Own-BU Read-Only Tables</small>
+                <ul class="cx-guard-list" data-guard-own>
+                  <li><span class="dot-ok"></span>Recognized Revenue GL</li>
+                  <li><span class="dot-ok"></span>Accrued Marketing Ledger</li>
+                  <li><span class="dot-ok"></span>Company P&amp;L &amp; Runway (Own BU only)</li>
+                </ul>
+              </div>
+
+              <div class="cx-guard-target">
+                <small>Other BU's Private Table (Fail-Closed Boundary)</small>
+                <strong data-guard-secret-target>E-commerce · Ad Bid Floors &amp; Creator Contracts</strong>
+              </div>
+
+              <div class="cx-guard-actions">
+                <button type="button" class="cx-btn cx-btn--crimson" data-guard-probe>🔒 Probe Other BU's Private Table</button>
+                <button type="button" class="cx-btn cx-btn--emerald" data-guard-elevate>🛡 Request 24h Masked Drilldown</button>
+                <button type="button" class="cx-btn" data-guard-revoke hidden>↺ Revoke Grant Now (Snap Back to 403)</button>
+              </div>
+            </div>
+
+            <div class="cx-guard-stage" data-guard-stage data-state="idle">
+              <div class="cx-guard-ripple" data-guard-ripple aria-hidden="true"></div>
+              <span class="cx-guard-code" data-guard-code>STANDBY · FAIL-CLOSED PEP</span>
+              <h3 data-guard-headline>Click either test on the left to verify physical data isolation</h3>
+              <p data-guard-detail>Active actor: Finance Director · Zhou Yuan. Cross-BU private tables are physically inaccessible by default.</p>
+              <div class="cx-receipt-pill" data-guard-receipt>Audit Receipt: Ready · 0 rows cross-BU exposed</div>
+
+              <div class="cx-quantile-wrap" data-guard-quantiles hidden>
+                <table class="cx-quantile-table">
+                  <thead>
+                    <tr>
+                      <th>Band</th>
+                      <th>Return Range</th>
+                      <th>Margin Band</th>
+                      <th>Sample</th>
+                      <th>Unit Cost</th>
+                    </tr>
+                  </thead>
+                  <tbody data-guard-quantile-rows></tbody>
+                </table>
+                <div class="cx-quantile-foot">✓ Zero raw SKU IDs · Zero supplier names · Zero single-SKU unit costs (enforced k ≥ 10)</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="cx-tier-strip" aria-label="Four data access isolation tiers">
+            <article class="cx-tier-card cx-tier-card--private">
+              <code>PRIVATE_NEVER_CROSS</code>
+              <strong>Hard 403 · Never Crosses</strong>
+              <p>Creator floor prices, company P&amp;L, and payroll stay locked inside their owning BU.</p>
+            </article>
+            <article class="cx-tier-card cx-tier-card--elevation">
+              <code>ELEVATION_GATED</code>
+              <strong>24h Audited Grant</strong>
+              <p>Owning-BU admin approval only (no self-approval), masked outputs, instant revocation.</p>
+            </article>
+            <article class="cx-tier-card cx-tier-card--aggregate">
+              <code>BOUNDARY_AGGREGATE</code>
+              <strong>k ≥ 10 Anonymized</strong>
+              <p>Cross-BU metrics travel strictly as anonymized aggregates—zero individual record leakage.</p>
+            </article>
+            <article class="cx-tier-card cx-tier-card--contract">
+              <code>SHARED_CONTRACT</code>
+              <strong>Dual-BU Signed</strong>
+              <p>Binds only after independent Finance &amp; E-commerce sign-off; auto-reopens on drift.</p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Workbench 4-Tab Showcase -->
+    <section id="workbench" class="cx-section">
+      <div class="cx-section__inner">
+        <div class="cx-section__head" data-reveal>
+          <div>
+            <span class="cx-eyebrow">04 / LIVE WORKBENCH · REAL LOCAL CAPTURES</span>
+            <h2>Chat, source audit, budget decisions, and permissions—side by side</h2>
+            <p>Captured directly from local runs on the 505,600-row public synthetic Qinglan Outdoor dataset. Click any screenshot to inspect full screen.</p>
+          </div>
+        </div>
+
+        <div data-cantir-tabs data-reveal>
+          <div class="cx-tabs-bar" role="tablist" aria-label="Workbench surfaces">
+            <button type="button" class="cx-tab-btn is-active" role="tab" aria-selected="true" data-wb-tab="chat" data-wb-url="http://127.0.0.1:8765/bu/federation/">Live AI Collaboration</button>
+            <button type="button" class="cx-tab-btn" role="tab" aria-selected="false" data-wb-tab="pool" data-wb-url="http://127.0.0.1:8765/bu/federation/#kb-pool">Source Audit &amp; Dirty Data</button>
+            <button type="button" class="cx-tab-btn" role="tab" aria-selected="false" data-wb-tab="decisions" data-wb-url="http://127.0.0.1:8765/bu/federation/#decisions">Budget Decisions &amp; Freeze</button>
+            <button type="button" class="cx-tab-btn" role="tab" aria-selected="false" data-wb-tab="org" data-wb-url="http://127.0.0.1:8765/bu/federation/#org-matrix">4-Tier Permissions</button>
+          </div>
+
+          <div class="cx-mac-window">
+            <div class="cx-mac-chrome">
+              <div class="cx-mac-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <div class="cx-mac-url" data-wb-address>http://127.0.0.1:8765/bu/federation/</div>
+              <span class="cx-mac-hint">Click image to zoom</span>
+            </div>
+
+            <div class="cx-tab-panel is-active" role="tabpanel" data-wb-panel="chat">
+              <div class="cx-tab-panel__media">
+                <img src="assets/cantir-v2-workbench.png" alt="Cantir Live AI Collaboration Workbench: receipt-backed analysis beside Dual-BU sign-off and Drift Guard" data-zoomable>
+              </div>
+              <div class="cx-tab-panel__cap">
+                <div>
+                  <strong>Side-by-Side Analysis &amp; Dual-BU Sign-Off</strong>
+                  <p>Ask a cross-BU question on the left to generate traceable numbers and audit receipts; compare scenarios, sign independently, and export briefs on the right.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="cx-tab-panel" role="tabpanel" data-wb-panel="pool" hidden>
+              <div class="cx-tab-panel__media">
+                <img src="assets/cantir-v2-data-pool.png" alt="Cantir Source Audit: read-only governance canvas with amber dirty-data highlights and hard 403 isolation" data-zoomable>
+              </div>
+              <div class="cx-tab-panel__cap">
+                <div>
+                  <strong>Zero-Migration Source Audit &amp; Dirty-Data Highlights</strong>
+                  <p>Connect read-only to existing BU tables, highlight mixed currency units in amber, strip PII columns automatically, and block private tables from entering.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="cx-tab-panel" role="tabpanel" data-wb-panel="decisions" hidden>
+              <div class="cx-tab-panel__media">
+                <img src="assets/cantir-v2-decisions.png" alt="Cantir Budget Decisions: channel rank inversion, Option A +¥684.4k CM2 advantage, and 6 constraint checks" data-zoomable>
+              </div>
+              <div class="cx-tab-panel__cap">
+                <div>
+                  <strong>Rank Inversion, Scenario Simulation &amp; 6 Guardrails</strong>
+                  <p>Expose channels that rank #1 on ad dashboards while losing cash, compare budget scenarios side by side, and validate all six business guardrails.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="cx-tab-panel" role="tabpanel" data-wb-panel="org" hidden>
+              <div class="cx-tab-panel__media">
+                <img src="assets/cantir-v2-org-matrix.png" alt="Cantir 4-Tier Permission Matrix across all 11 Finance and E-commerce tables with 24h approval queue" data-zoomable>
+              </div>
+              <div class="cx-tab-panel__cap">
+                <div>
+                  <strong>Cross-BU 4-Tier Permission Matrix &amp; 24h Approval Queue</strong>
+                  <p>Inspect visibility across all 11 tables in one grid, approve time-boxed masked drilldowns as owning-BU admin, and revoke access in one click.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="cx-peek-grid" data-reveal>
+          <figure class="cx-peek-card">
+            <img src="assets/cantir-v2-hero.png" alt="Cantir Executive Landing with 4 one-click business scenario starter cards" data-zoomable>
+            <figcaption>
+              <strong>One-Click Executive Starters</strong>
+              <span>Jump straight into revenue reconciliation, Q4 budget cuts, drift alerts, or permission boundary checks.</span>
+            </figcaption>
+          </figure>
+          <figure class="cx-peek-card">
+            <img src="assets/cantir-v2-lineage.png" alt="Cantir 4-Column Field Lineage tracing every metric from source tables to authorized consuming BUs" data-zoomable>
+            <figcaption>
+              <strong>End-to-End Field Lineage</strong>
+              <span>Click any KPI to trace it straight back to raw source tables, cleansing rules, and k-anonymity guards.</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Local 3-Line Quickstart -->
+    <section id="start" class="cx-section cx-section--alt">
+      <div class="cx-section__inner">
+        <div class="cx-quickstart" data-reveal>
+          <div>
+            <span class="cx-eyebrow">05 / TRY IT LOCALLY · 3 LINES</span>
+            <h2>Run Cantir on your own machine in three commands</h2>
+            <p>Ships with the 505,600-row public synthetic "Qinglan Outdoor" case. Runs strictly on localhost <code>127.0.0.1</code>—open <code>http://127.0.0.1:8765/</code> to explore.</p>
+          </div>
+          <div class="cx-terminal">
+            <button type="button" class="cx-copy-btn" data-copy-cmd="git clone https://github.com/archerthegoat/cantir.git && cd cantir
+uv sync
+uv run cantir start">Copy</button>
+<pre><span class="cmd-p">$ </span>git clone https://github.com/archerthegoat/cantir.git &amp;&amp; cd cantir
+<span class="cmd-p">$ </span>uv sync
+<span class="cmd-p">$ </span>uv run cantir start</pre>
+          </div>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="landing-footer">
-    <span>Cantir (ContextOx v2) · MIT License · 127.0.0.1 loopback only · Synthetic benchmark dataset · Separate verification lanes</span>
-    <div class="landing-footer__links">
-      <a href="deck.html">12-Slide Deck</a>
-      <a href="downloads/cantir-v2-product-deck.pdf">12p PDF</a>
-      <a href="downloads/cantir-v2-one-pager-5p.pdf">5p PDF</a>
-      <a href="presentation-en.html#1">10-Slide Deck</a>
-      <a href="index.html" lang="zh-CN">简体中文</a>
+  <footer class="cx-footer">
+    <span>Cantir · MIT License · Built-in 505,600-row public synthetic case "Qinglan Outdoor" (not real customer data) · 127.0.0.1 local loopback</span>
+    <div class="cx-footer__links">
+      <a href="index.html" lang="zh-CN" aria-label="Switch to Chinese">简体中文</a>
       <a href="https://github.com/archerthegoat/cantir" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://github.com/archerthegoat/cantir/releases/tag/v1.0.0" target="_blank" rel="noopener">v1.0.0 Baseline</a>
+      <a class="cx-footer__legacy" href="https://github.com/archerthegoat/cantir/releases/tag/v1.0.0" target="_blank" rel="noopener">v1.0.0 Archive</a>
     </div>
   </footer>
+
+  <!-- Click-to-zoom Screenshot Lightbox -->
+  <div class="cx-lightbox" data-lightbox hidden role="dialog" aria-modal="true" aria-label="Zoomed Workbench Preview">
+    <div class="cx-lightbox__inner">
+      <img src="assets/cantir-v2-workbench.png" alt="">
+      <div class="cx-lightbox__bar">
+        <span data-lightbox-caption></span>
+        <button type="button" class="cx-btn" data-lightbox-close>Close (Esc)</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="interactive.js?v=1" defer></script>
 </body>
 </html>
