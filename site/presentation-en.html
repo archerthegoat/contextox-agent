@@ -3,10 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Cantir (ContextOx v2) interactive showcase: Cross-BU Enterprise Knowledge Base & Federated Decision Harness — no heavy middle platform, no blind Vector RAG.">
+  <meta name="description" content="Cantir (ContextOx v2) interactive 10-slide showcase: Cross-BU Enterprise Knowledge Base & Federated Decision Harness with 26 scoped MCP tools, 95-plugin Lockdown, zero Vector DB, and Dual-BU sign-off.">
+  <meta property="og:title" content="Cantir (ContextOx v2) · 10-Slide Interactive Showcase">
+  <meta property="og:description" content="505,600-row cross-BU metric conflicts → native Direction B same-screen workbench → 26-tool zero-leakage PEP → independent Dual-BU sign-off & Double-11 Drift Guard.">
+  <meta property="og:image" content="assets/cantir-social-preview.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="assets/cantir-social-preview.png">
   <title>Cantir (ContextOx v2) · Interactive Showcase</title>
   <link rel="icon" href="assets/favicon.svg">
-  <link rel="stylesheet" href="styles.css?v=5">
+  <link rel="stylesheet" href="styles.css?v=6">
   <style>.motion-reduced *, .motion-reduced *::before, .motion-reduced *::after { animation: none !important; transition: none !important; } .motion-reduced .reveal { opacity: 1; transform: none; }</style>
 </head>
 <body class="deck-body">
@@ -74,7 +79,7 @@
               <li><span>Unified data model return cutoff</span><b>T+21 window</b></li>
             </ul>
             <div class="rule-alert-box">
-              <strong>Decision trap:</strong> Evaluating V6 cohorts on the unified <strong>T+21</strong> model undercounts V6 returns; blanket budget cuts risk breaking retention for V5/V6 tiers that drive <strong>41%</strong> of repeat net revenue.
+              <strong>Decision trap:</strong> Evaluating V6 cohorts on the unified <strong>T+21</strong> model undercounts V6 returns; blanket budget cuts risk breaking retention for V5/V6 tiers driving <strong>41%</strong> of repeat net revenue (<strong>¥34.2k</strong> V6 reserve).
             </div>
           </article>
         </div>
@@ -92,7 +97,7 @@
             <span class="failure-card__tag">Centralized Data Middle Platform</span>
             <h3>Forces data migration and stalls BU autonomy</h3>
             <ul class="failure-points">
-              <li><strong>Slow, brittle centralization:</strong> Copying ClickHouse, Finance GL, and ops spreadsheets into one monolithic warehouse takes quarters while campaign rules change weekly.</li>
+              <li><strong>Slow, brittle centralization:</strong> Copying departmental tables, Finance GL, and ops spreadsheets into one monolithic warehouse takes quarters while campaign rules change weekly.</li>
               <li><strong>BUs refuse to surrender private economics:</strong> E-commerce will not centralize creator floor prices, supplier costs, or ad bids (<code>PRIVATE_NEVER_CROSS</code>), leaving gaps permanent.</li>
               <li><strong>Docs drift from tables:</strong> SQL lives in orchestrators while Q4 budget memos and VIP rules live in PDFs and chat threads.</li>
             </ul>
@@ -110,73 +115,87 @@
         </div>
         <div class="handoff-note handoff-note--cyan reveal" style="--order:3">
           <strong>Design shift: Lightweight federated coordination over data centralization</strong>
-          <span>Read-only source autonomy · Unified Metadata JSON + SQLite FTS5 BM25 + Obsidian Graph + Python PEP</span>
+          <span>Materialized Silver Pre-Aggregates (3.9–10.5ms) · Unified SQLite 9-Col FTS5 BM25 · 26 Scoped PEP Tools · Dual-BU Sign-off</span>
         </div>
       </div>
     </section>
 
-    <!-- Slide 4: Product Reveal Stage -->
-    <section class="slide slide--stage slide--product-intro" tabindex="-1" aria-hidden="true" data-title="Introducing Cantir (ContextOx v2)">
+    <!-- Slide 4: Product Reveal Stage + Embedded Product Intro Film -->
+    <section class="slide slide--stage slide--product-intro" tabindex="-1" aria-hidden="true" data-title="Cantir (ContextOx v2) & Film">
       <div class="slide__inner">
-        <img class="stage-mark stage-mark--cantir reveal" style="--order:0" src="assets/cantir-mark-white.svg" alt="Cantir Twin-L emblem">
-        <p class="slide__kicker reveal" style="--order:1">CANTIR · CONTEXTOX V2</p>
-        <h1 class="reveal" style="--order:2">Cross-BU Enterprise Knowledge Base &amp;<br>Federated Decision Harness</h1>
-        <p class="stage-answer reveal" style="--order:3">No heavy middle platform. No blind Vector RAG. AI-native governance, reconciliation, and zero-leakage isolation built directly inside DeepSeek Harness.</p>
-        <div class="product-promise reveal" style="--order:4">
-          <span>Direction B AI-Native Workspace: Live DeepSeek Harness Chat ⇄ Same-Screen Right Sidecar KB &amp; Graph — zero teleporting, zero iframes</span>
-          <span>Deterministic Multimodal Knowledge Core: Standardized Metadata JSON + SQLite FTS5 BM25 + Obsidian Knowledge Graph — zero Vector DB</span>
-          <span>Process-Level Zero-Leakage Isolation: 3 OS-isolated dsh subprocesses + Loopback Python PEP &amp; 16 MCP tools + immutable audit receipts</span>
+        <div class="product-reveal-grid">
+          <div>
+            <img class="stage-mark stage-mark--cantir reveal" style="--order:0" src="assets/cantir-mark-white.svg" alt="Cantir Twin-L emblem">
+            <p class="slide__kicker reveal" style="--order:1">CANTIR · CONTEXTOX V2 · PRODUCT INTRO FILM</p>
+            <h1 class="reveal" style="--order:2">Cross-BU Enterprise Knowledge Base &amp;<br>Federated Decision Harness</h1>
+            <p class="stage-answer reveal" style="--order:3">Consolidated to <strong>17,028 LOC (-52%)</strong> and <strong>66/66</strong> zero-warning tests. AI-native governance, DA/DS simulation, and zero-leakage isolation built directly inside DeepSeek Harness.</p>
+            <div class="product-promise reveal" style="--order:4">
+              <span>Direction B Same-Screen Workspace: Live DeepSeek Harness Chat ⇄ 3-Panel Right Sidecar (KB / Decisions / Org RBAC) — zero iframes</span>
+              <span>Unified SQLite Core + Materialized Silver DuckDB: 9-Col FTS5 BM25, atomic Blue/Green swap &amp; zero-SQL ScenarioPack — zero Vector DB</span>
+              <span>Process-Level Zero-Leakage Isolation: 3 OS-isolated dsh subprocesses + 95-plugin Lockdown + 26 scoped MCP tools (&lt;6k chars)</span>
+            </div>
+          </div>
+
+          <div class="deck-film-card reveal" style="--order:5">
+            <video controls playsinline preload="metadata" poster="assets/cantir-v2-film-poster.png">
+              <source src="assets/cantir-v2-product-film.mp4" type="video/mp4">
+            </video>
+            <div class="deck-film-caption">
+              <span>🎬 Cantir v2 Product Intro Film (synthetic benchmark walkthrough)</span>
+              <code>1080p · MP4</code>
+            </div>
+          </div>
         </div>
         <p class="slide__disclosure">Cantir Twin-L · Autonomous business units bridged by one verifiable contract line</p>
       </div>
     </section>
 
-    <!-- Slide 5: Direction B AI-Native Workbench (Real Live Screenshot!) -->
+    <!-- Slide 5: Direction B AI-Native Workbench (Live Workbench + 4-Card Hero) -->
     <section class="slide" tabindex="-1" aria-hidden="true" data-title="Direction B AI-Native Workbench">
       <div class="slide__inner slide__inner--top">
         <p class="slide__kicker">03 / Direction B · Real Live Workbench Capture</p>
         <div class="slide-title-row slide-title-row--compact">
           <div>
-            <h2>Live DeepSeek-V4.1-Flash flags V6 conflict beside the 23-node graph</h2>
-            <p class="lead">Built as a native <code>cantir-ui</code> Cordis plugin inside <code>dsh --profile web</code>: zero outer wrapper, zero iframes, zero context teleporting.</p>
+            <h2>23s live run returns anchor hash beside Dual-BU sign-off &amp; Drift Guard</h2>
+            <p class="lead">Zero-build native <code>cantir-ui</code> Cordis plugin inside <code>dsh --profile web</code>: zero outer wrapper, zero iframes, zero context teleporting.</p>
           </div>
           <span class="data-badge data-badge--cyan">Live Capture · DeepSeek-V4.1-Flash</span>
         </div>
         <div class="cantir-workbench-split">
           <figure class="live-capture-frame reveal" style="--order:1">
-            <img src="assets/cantir-v2-workbench.png" alt="Live Cantir v2 Direction B Workbench screenshot showing DeepSeek-V4.1-Flash flagging the V6 T+30 vs T+21 conflict alongside the 23-node, 68-edge Obsidian Knowledge Graph">
+            <img src="assets/cantir-v2-workbench.png" alt="Live Cantir v2 Direction B Workbench screenshot showing DeepSeek-V4.1-Flash 23s run with anchor bundle hash and 7 audit receipts beside the live Cross-BU Decision Sidecar">
             <figcaption class="live-capture-caption">
-              <span>Qinglan Outdoor (synthetic) · Same-screen live run</span>
-              <code>DeepSeek-V4.1-Flash ⇄ 23 nodes · 68 edges</code>
+              <span>Qinglan Outdoor (synthetic) · DeepSeek-V4.1-Flash live run</span>
+              <code>Anchor Bundle 17adbfc3cc45 · 80 anchors</code>
             </figcaption>
           </figure>
           <div class="capture-callouts">
-            <article class="capture-callout reveal" style="--order:2">
+            <div class="mini-shot-callout reveal" style="--order:2">
+              <img src="assets/cantir-v2-hero.png" alt="Cantir v2 4-Card Executive Landing">
+              <div>
+                <strong>4-Card Executive Landing &amp; 3-Entry Rail</strong>
+                <p>Focused 3-surface sidebar (KB / Decisions / Org RBAC), 6 built-in personas (⌘K), and 4 one-click scenario starter cards.</p>
+              </div>
+            </div>
+            <article class="capture-callout reveal" style="--order:3">
               <span>01</span>
               <div>
-                <strong>2-Entry Sidebar &amp; Permitted Dept Workspaces</strong>
-                <p>Only 2 native top entries (Knowledge Base, Org &amp; Permissions), permission-filtered department workspaces (Cross-BU, Finance, E-commerce), and a persistent bottom-left actor card.</p>
-              </div>
-            </article>
-            <article class="capture-callout reveal" style="--order:3">
-              <span>02</span>
-              <div>
-                <strong>Live Model Catches V6 T+30 vs T+21 Conflict</strong>
-                <p><code>DeepSeek-V4.1-Flash</code> invokes BM25 <code>kb_search_knowledge</code>, explicitly warning not to score V6 returns using the unified T+21 model and citing <code>2026-Q4 (v1.0.0)</code> governance rules.</p>
+                <strong>23s End-to-End Run with 7 Immutable Audit Receipts</strong>
+                <p><code>DeepSeek-V4.1-Flash</code> executes conflict reconciliation, waterfall, VIP cohorting, elasticity, 4-plan simulation, and Drift Guard—each stamped with an <code>aud_*</code> receipt.</p>
               </div>
             </article>
             <article class="capture-callout reveal" style="--order:4">
-              <span>03</span>
+              <span>02</span>
               <div>
-                <strong>Same-Screen Right Sidecar · Zero Teleporting</strong>
-                <p>Resizable drawer with Fullscreen / Split-Pane toggle; clicking “Ask AI” on any asset or graph node returns to split-pane and injects the exact context into live Chat on the left.</p>
+                <strong>Native 3-Panel Right Sidecar · Split / Fullscreen Sync</strong>
+                <p>Same-screen Option C/A cards, Dual-BU sign-off cards, Dual-Mode Export buttons (<code>.md</code> brief / <code>.json</code> AI contract pack), and the 49.50% Drift Guard circuit breaker.</p>
               </div>
             </article>
             <article class="capture-callout reveal" style="--order:5">
-              <span>04</span>
+              <span>03</span>
               <div>
-                <strong>PEP-Scoped Libraries &amp; Live Graph Views</strong>
-                <p>Switch seamlessly between Catalog, Obsidian Graph, and Field Lineage inside the same drawer—all filtered by the active persona’s Python PEP permissions.</p>
+                <strong>Full-Stack k≥10 Anonymity &amp; Zero Raw Table Leakage</strong>
+                <p>Every figure grounds in read-only Silver aggregates; never touches private raw tables or mutates external ad platforms.</p>
               </div>
             </article>
           </div>
@@ -184,215 +203,145 @@
       </div>
     </section>
 
-    <!-- Slide 6: Unified Metadata JSON + SQLite FTS5 BM25 + Multimodal KB -->
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Metadata JSON, BM25 & Multimodal KB">
+    <!-- Slide 6: Unified SQLite Core, Rich Data Pool & Materialized Silver -->
+    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Data Pool, Materialized Silver & KB">
       <div class="slide__inner slide__inner--top">
-        <p class="slide__kicker">04 / Deterministic Knowledge Core · Zero Vector DB</p>
+        <p class="slide__kicker">04 / Rich Data Pool, Materialized Silver DuckDB &amp; Unified SQLite Core</p>
         <div class="slide-title-row slide-title-row--compact">
           <div>
-            <h2>Three asset shapes in Metadata JSON, searched via SQLite FTS5 BM25</h2>
-            <p class="lead">Decouple the published Online KB from the Import &amp; Governance Pool with department-scoped libraries and single-active versioning.</p>
+            <h2>Amber dirty-data highlights &amp; millisecond Blue/Green Silver tables</h2>
+            <p class="lead">Decouple Online KB from the Governance Pool with 9-col SQLite FTS5 BM25 and declarative zero-SQL <code>ScenarioPack</code>—zero Vector DB.</p>
           </div>
-          <span class="data-badge">SQLite FTS5 BM25 · Zero Vector DB</span>
+          <span class="data-badge">505k Warm 3.9–10.5ms · Zero Vector DB</span>
         </div>
-        <div class="kb-zone-bar reveal" style="--order:1">
-          <div class="kb-zone-flow">
-            <span class="kb-zone-pill">Online KB (Single-Active Published)</span>
-            <span>⇄</span>
-            <span class="kb-zone-pill kb-zone-pill--muted">Import &amp; Governance Pool (Staging)</span>
-          </div>
-          <div class="kb-dept-pills" aria-label="Department-scoped knowledge libraries">
-            <span>Shared Library</span>
-            <span>Finance Library</span>
-            <span>E-commerce Library</span>
-          </div>
-        </div>
-        <div class="cantir-asset-grid">
-          <article class="asset-card reveal" style="--order:2">
-            <small>SHAPE 01 · STRUCTURED MODELS</small>
-            <h3>Structured Models &amp; Cleansing Views</h3>
-            <p>Read-only <code>SourceAdapter</code> connections layered with deterministic 8-class physical cleansing views (zero source DB writes) and live DuckDB previews.</p>
-            <div class="chip-row">
-              <code>ClickHouse</code><code>PostgreSQL</code><code>DuckDB</code><code>8-Class Cleansing</code>
-            </div>
-          </article>
-          <article class="asset-card reveal" style="--order:3">
-            <small>SHAPE 02 · BUSINESS GLOSSARY</small>
-            <h3>Business Glossary &amp; Contracts</h3>
-            <p>Authoritative entries for V5/V6 VIP tiers, the 3-number revenue bridge, marketing accruals, and dirty-data rules—exact BM25 hits on <code>T+21</code>, <code>T+30</code>, and <code>V6</code>.</p>
-            <div class="chip-row">
-              <code>V5 / V6 VIP</code><code>Revenue Bridge</code><code>T+21 / T+30</code><code>Owner Dept</code>
-            </div>
-          </article>
-          <article class="asset-card reveal" style="--order:4">
-            <small>SHAPE 03 · DOCS &amp; MULTIMODAL</small>
-            <h3>Docs &amp; Multimodal Assets</h3>
-            <p>Ingest memos, diagrams, spreadsheets, and PDFs into standardized Metadata JSON; SVG uploads strip scripts and block XXE for safe pure-React rendering.</p>
-            <div class="chip-row">
-              <code>.md / .txt</code><code>.pdf / .svg</code><code>.png / .webp</code><code>.csv / .xlsx</code>
-            </div>
-          </article>
-        </div>
-        <div class="kb-gov-strip reveal" style="--order:5">
-          <div><strong>Single-Active Versioning</strong><span>Approving a new release archives the prior version automatically; history stays collapsible and traceable.</span></div>
-          <div><strong>SQLite Monotonic Triggers</strong><span>Database triggers reject silent overwrites, rollbacks, or deletion of governed versions.</span></div>
-          <div><strong>Audited BM25 Retrieval</strong><span>Every <code>/kb/search</code> and MCP lookup writes an immutable <code>PolicyAuditReceipt</code>—no black-box recall.</span></div>
-        </div>
-      </div>
-    </section>
+        <div class="kb-split-shot">
+          <figure class="shot-card reveal" style="--order:1">
+            <img src="assets/cantir-v2-data-pool.png" alt="Cantir v2 Rich Data Pool and Amber Dirty-Data Highlights screenshot">
+            <figcaption>
+              <strong>Rich Data Pool &amp; Read-Only Dirty-Data Audit (Live Capture)</strong>
+              <span>Hard 403 blocks secret tables from the canvas · Amber badges flag 60 physical anomalies (<code>fen</code> units) · 2 sensitive columns auto-stripped with audit receipt</span>
+            </figcaption>
+          </figure>
 
-    <!-- Slide 7: Interactive Obsidian Knowledge Graph + Field-Level Lineage -->
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Obsidian Graph & Field Lineage">
-      <div class="slide__inner slide__inner--top">
-        <p class="slide__kicker">05 / Interactive Graph &amp; 4-Column Lineage</p>
-        <div class="slide-title-row slide-title-row--compact">
-          <div>
-            <h2>Explore context like Obsidian, trace 4-column field-level lineage</h2>
-            <p class="lead">One PEP-protected graph links physical tables, join keys, business concepts (V5/V6), multimodal docs, and owning departments.</p>
-          </div>
-          <span class="data-badge data-badge--cyan">23 nodes · 68 edges · Pure SVG</span>
-        </div>
-        <div class="cantir-graph-split">
-          <div class="graph-panel reveal" style="--order:1">
-            <div class="graph-panel__head">
-              <strong>Bidirectional Obsidian Knowledge Graph</strong>
-              <span>include_fields=false clean default</span>
-            </div>
-            <svg class="graph-schematic" viewBox="0 0 560 270" role="img" aria-label="Cantir bidirectional knowledge graph connecting departments, V5/V6 concepts, budget memo, physical tables, and PEP-locked private table">
-              <!-- Edges -->
-              <g stroke="#334155" stroke-width="1.4" fill="none">
-                <line x1="94" y1="42" x2="98" y2="96"/>
-                <line x1="280" y1="42" x2="98" y2="96"/>
-                <line x1="280" y1="42" x2="280" y2="96" stroke="#22D3EE" stroke-width="1.8"/>
-                <line x1="280" y1="42" x2="462" y2="96"/>
-                <line x1="466" y1="42" x2="280" y2="96" stroke="#22D3EE" stroke-width="1.5"/>
-                <line x1="466" y1="42" x2="462" y2="96"/>
-                <line x1="98" y1="130" x2="100" y2="194" stroke="#38BDF8"/>
-                <line x1="98" y1="130" x2="280" y2="194" stroke="#38BDF8"/>
-                <line x1="280" y1="130" x2="280" y2="194" stroke="#22D3EE" stroke-width="1.8"/>
-                <line x1="462" y1="130" x2="280" y2="96" stroke="#F59E0B" stroke-dasharray="4 3"/>
-                <line x1="466" y1="42" x2="460" y2="194" stroke="#EF4444" stroke-dasharray="4 3"/>
-                <line x1="182" y1="211" x2="198" y2="211" stroke="#22D3EE" stroke-width="2"/>
-              </g>
-              <!-- Departments -->
-              <rect x="34" y="14" width="120" height="28" rx="6" fill="#1E293B" stroke="#475569"/>
-              <text x="94" y="32" fill="#E2E8F0" font-size="11.5" font-weight="600" text-anchor="middle">Finance BU</text>
-              <rect x="215" y="14" width="130" height="28" rx="6" fill="#0F2942" stroke="#38BDF8"/>
-              <text x="280" y="32" fill="#BAE6FD" font-size="11.5" font-weight="700" text-anchor="middle">Shared Federation</text>
-              <rect x="406" y="14" width="120" height="28" rx="6" fill="#1E293B" stroke="#475569"/>
-              <text x="466" y="32" fill="#E2E8F0" font-size="11.5" font-weight="600" text-anchor="middle">E-commerce BU</text>
-              <!-- Concepts & Docs -->
-              <rect x="20" y="96" width="156" height="34" rx="6" fill="#132A3E" stroke="#38BDF8"/>
-              <text x="98" y="117" fill="#E0F2FE" font-size="11.5" font-weight="600" text-anchor="middle">Revenue Bridge (T+21)</text>
-              <rect x="202" y="96" width="156" height="34" rx="6" fill="#083344" stroke="#22D3EE" stroke-width="1.8"/>
-              <text x="280" y="117" fill="#ECFEFF" font-size="11.5" font-weight="700" text-anchor="middle">V5/V6 VIP (T+30)</text>
-              <rect x="384" y="96" width="156" height="34" rx="6" fill="#2A1F0D" stroke="#F59E0B"/>
-              <text x="462" y="117" fill="#FEF3C7" font-size="11.5" font-weight="600" text-anchor="middle">Q4 Budget Memo (Doc)</text>
-              <!-- Physical Tables & Locked -->
-              <rect x="18" y="194" width="164" height="34" rx="6" fill="#111C2D" stroke="#64748B"/>
-              <text x="100" y="215" fill="#CBD5E1" font-size="11" font-family="monospace" text-anchor="middle">fin_recognized_rev_gl</text>
-              <rect x="198" y="194" width="164" height="34" rx="6" fill="#111C2D" stroke="#22D3EE"/>
-              <text x="280" y="215" fill="#CFFAFE" font-size="11" font-family="monospace" text-anchor="middle">ods_ch_order_events</text>
-              <rect x="378" y="194" width="164" height="34" rx="6" fill="#2A1215" stroke="#EF4444" stroke-dasharray="4 3"/>
-              <text x="460" y="215" fill="#FECACA" font-size="11" font-family="monospace" text-anchor="middle">🔒 ecom_sku_cost (403)</text>
-              <!-- Join key pill -->
-              <rect x="135" y="242" width="290" height="20" rx="10" fill="#0F172A" stroke="#334155"/>
-              <text x="280" y="255" fill="#67E8F9" font-size="10.5" font-family="monospace" text-anchor="middle">Join Keys: order_id · channel_id · sku_key</text>
-            </svg>
-            <div class="graph-chips">
-              <span>Pure-SVG drag / pan / zoom</span>
-              <span>Double-click expand_node_id</span>
-              <span>1-hop neighborhood highlight</span>
-              <span>Restricted BU tables locked (403)</span>
-            </div>
-          </div>
-
-          <div class="lineage-panel reveal" style="--order:2">
-            <small>4-COLUMN PHYSICAL-TO-SEMANTIC LINEAGE</small>
-            <h3>Trace every KPI down to raw physical columns</h3>
-            <div class="lineage-steps">
-              <div class="lineage-step">
-                <b>01</b>
-                <div>
-                  <strong>Zone 0 · Read-Only Dirty Source Tables</strong>
-                  <p>11 heterogeneous raw tables including <code>ods_ch_order_events_raw</code> and <code>fin_accrued_mktg_raw</code>—never mutated.</p>
-                </div>
+          <div style="display:grid; gap:12px;">
+            <article class="asset-card reveal" style="--order:2">
+              <small>MATERIALIZED SILVER · BLUE/GREEN SWAP</small>
+              <h3>Pre-Aggregates + Physical <code>vip_tier</code></h3>
+              <p>Isolates 8 physical dirty-data classes into <code>silver_ecom.daily_channel_summary</code> &amp; <code>monthly_vip_summary</code> via atomic Blue/Green <code>.duckdb</code> swap with zero source writes.</p>
+              <div class="chip-row">
+                <code>DuckDbLocalAdapter</code><code>Blue/Green Swap</code><code>3.9–10.5ms</code>
               </div>
-              <div class="lineage-step">
-                <b>02</b>
-                <div>
-                  <strong>Zone 1 · Deterministic 8-Class Cleansing Views</strong>
-                  <p>Strips stress-test rows, deduplicates versions, converts <code>pay_amt_fen</code> to CNY, aligns <code>Asia/Shanghai</code>, and normalizes currency text.</p>
-                </div>
+            </article>
+            <article class="asset-card reveal" style="--order:3">
+              <small>UNIFIED SQLITE · 9-COL FTS5 BM25</small>
+              <h3>Unified SQLite Core &amp; Single-Active Versioning</h3>
+              <p>Structured models, exact glossaries (V5/V6, T+21/T+30), and multimodal docs (MD / PDF / XXE-safe SVG / XLSX) indexed in Metadata JSON with monotonic SQLite triggers.</p>
+              <div class="chip-row">
+                <code>9-Col FTS5</code><code>Single-Active</code><code>XXE-Safe SVG</code>
               </div>
-              <div class="lineage-step">
-                <b>03</b>
-                <div>
-                  <strong>Semantic Metric Fields</strong>
-                  <p>Maps cleanly to <code>gmv_paid_wan</code>, <code>valid_order_wan</code>, <code>t21_return_wan</code>, and <code>fin_net_revenue_wan</code>.</p>
-                </div>
+            </article>
+            <article class="asset-card reveal" style="--order:4">
+              <small>CROSS-INDUSTRY · ZERO RAW SQL</small>
+              <h3>Declarative <code>ScenarioPack</code> Engine</h3>
+              <p>Ships <code>qinglan.json</code> (retail reconciliation) and <code>ai_finops.json</code> (compute FinOps) defining personas, KPIs, and guardrails in pure JSON.</p>
+              <div class="chip-row">
+                <code>qinglan.json</code><code>ai_finops.json</code><code>Zero SQL</code>
               </div>
-              <div class="lineage-step">
-                <b>04</b>
-                <div>
-                  <strong>Governance Docs &amp; Dual-BU Contracts</strong>
-                  <p>Clicking any field highlights upstream source columns alongside linked V5/V6 glossaries, Q4 memos, and signed approvals.</p>
-                </div>
-              </div>
-            </div>
+            </article>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Slide 8: Zero-Leakage Security Architecture -->
-    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Zero-Leakage Security Architecture">
+    <!-- Slide 7: 4-Column Orthogonal Lineage + Multi-Scenario Decision Simulator -->
+    <section class="slide" tabindex="-1" aria-hidden="true" data-title="4-Column Lineage & Decision Simulator">
       <div class="slide__inner slide__inner--top">
-        <p class="slide__kicker">06 / Security Core · Enforced Outside the Prompt</p>
+        <p class="slide__kicker">05 / 4-Column Orthogonal Lineage × Multi-Scenario Simulator &amp; Export</p>
         <div class="slide-title-row slide-title-row--compact">
           <div>
-            <h2>Zero-leakage isolation via OS subprocesses &amp; Python PEP</h2>
-            <p class="lead">The authoritative Policy Enforcement Point lives in Python / SQLite / DuckDB—fail-closed from process boundaries to every MCP call.</p>
+            <h2>Trace physical lineage straight into 6-flag simulation &amp; Dual-Mode Export</h2>
+            <p class="lead">Inspect 4-column field lineage on the left; compare 4 constrained budget-cut plans on the right before independent Dual-BU sign-off.</p>
           </div>
-          <span class="data-badge">Fail-Closed · Zero Leakage</span>
+          <span class="data-badge data-badge--cyan">Option A CM2 ¥206.19w (+¥68.44w) · 2.15x Net ROI</span>
         </div>
-        <div class="sec-pillars">
-          <article class="sec-pillar reveal" style="--order:1">
-            <small>PILLAR 01 · OS ISOLATION</small>
-            <h3>3 OS-Isolated dsh Subprocesses</h3>
-            <p><code>bu-finance</code>, <code>bu-ecommerce</code>, and <code>federation-mediator</code> run with isolated <code>DSH_HOME</code> paths and ephemeral <code>HMAC-SHA256</code> env tokens.</p>
-          </article>
-          <article class="sec-pillar reveal" style="--order:2">
-            <small>PILLAR 02 · LOCKDOWN PATCH</small>
-            <h3>95 Disabled Plugins · All 5 Telemetry OFF</h3>
-            <p>Declarative Lockdown disables all 95 Web/Shell/FS/coding plugins and turns OFF all <strong>5 telemetry plugins</strong> (incl. <code>session-log-deepseek</code> &amp; <code>otel</code>).</p>
-          </article>
-          <article class="sec-pillar reveal" style="--order:3">
-            <small>PILLAR 03 · LOOPBACK PEP</small>
-            <h3>Loopback PEP &amp; 16 MCP Tools</h3>
-            <p>Bound strictly to <code>127.0.0.1/mcp/{bu_scope}</code>; missing token <code>401</code>, cross-BU spoof <code>403</code>, zero <code>super_admin</code> MCP bypass, immutable SQLite audit receipts.</p>
-          </article>
+        <div class="slide-dual-shots">
+          <figure class="shot-card reveal" style="--order:1">
+            <img src="assets/cantir-v2-lineage.png" alt="Cantir v2 4-Column Orthogonal Field Lineage live screenshot">
+            <figcaption>
+              <strong>4-Column Orthogonal Field Lineage (Source → Cleansing → KB Entity → Consuming BUs)</strong>
+              <span>Click any of 10 governed KPIs to highlight 6 upstream source tables, 11 deterministic read-only cleansing rules, and 4 <code>k≥10</code> anonymity guards.</span>
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card reveal" style="--order:2">
+            <img src="assets/cantir-v2-decisions.png" alt="Cantir v2 Multi-Scenario Decision Simulator and 6-Flag Constraints live screenshot">
+            <figcaption>
+              <strong>DA Rank Inversion + DS 6-Flag Simulator + Dual-Mode Export</strong>
+              <span>Option A hits <code>¥19.59M</code> net rev, <code>¥206.2w</code> CM2, and <code>2.15x</code> Net ROI; exports executive <code>.md</code> brief &amp; machine <code>.json</code> + <code>MEMORY.md</code> (shared <code>export_sha256</code>) with 35% Drift Guard.</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 8: Zero-Leakage Security, 26 Scoped MCP Tools & 4-BU Matrix -->
+    <section class="slide" tabindex="-1" aria-hidden="true" data-title="Zero-Leakage Security & 4-BU Matrix">
+      <div class="slide__inner slide__inner--top">
+        <p class="slide__kicker">06 / Security Core · Enforced Outside the Prompt &amp; 4-BU Matrix</p>
+        <div class="slide-title-row slide-title-row--compact">
+          <div>
+            <h2>95-plugin Lockdown, 26 scoped MCP tools &amp; 4-BU Permission Matrix</h2>
+            <p class="lead">Authoritative Python PEP runs outside the LLM prompt—unifying SQLite <code>access_grants</code> across 6 RBAC personas (incl. 林晓 &amp; 赵明轩) and all 11 tables.</p>
+          </div>
+          <span class="data-badge">Fail-Closed · Zero Leakage · 26 Tools</span>
+        </div>
+        <div class="sec-matrix-split" style="margin-bottom:14px;">
+          <figure class="shot-card reveal" style="--order:1">
+            <img src="assets/cantir-v2-org-matrix.png" alt="Cantir v2 4-BU Permission Matrix and 24h Elevation Queue live screenshot">
+            <figcaption>
+              <strong>4-BU Permission Matrix &amp; 24h Elevation Queue (Live Capture)</strong>
+              <span>All 11 tables across Finance, E-commerce &amp; Federation · 24h revocable grants approved only by owning-BU <code>org_admin</code> (no self-approval) · 751 audit receipts</span>
+            </figcaption>
+          </figure>
+
+          <div class="sec-pillars sec-pillars--compact">
+            <article class="sec-pillar reveal" style="--order:2">
+              <small>PILLAR 01 · OS ISOLATION &amp; LOCKDOWN</small>
+              <h3>3 OS-Isolated Subprocesses · 95 Disabled · 5/5 Telemetry OFF</h3>
+              <p><code>bu-finance</code>, <code>bu-ecommerce</code> &amp; <code>federation-mediator</code> run isolated <code>DSH_HOME</code>s with ephemeral env <code>HMAC-SHA256</code> tokens; non-loopback <code>Host/Origin</code> returns <code>403</code>.</p>
+            </article>
+            <article class="sec-pillar reveal" style="--order:3">
+              <small>PILLAR 02 · 26 SCOPED MCP TOOLS (&lt;6K CHARS)</small>
+              <h3>26 BU / 22 Mediator Least-Privilege Tools + 3 Repo Skills</h3>
+              <p>Includes <code>da_sku_cost_quantile_drilldown</code> &amp; <code>kb_get_evidence_bundle</code>; compact JSON strictly <code>&lt;6,000</code> chars; <code>stage=silver</code> allowlisted to compiled tables only.</p>
+            </article>
+            <article class="sec-pillar reveal" style="--order:4">
+              <small>PILLAR 03 · STRICT DUAL-BU DECISION STATE</small>
+              <h3>SQLite DecisionStateStore · Zero Super-Admin Bypass</h3>
+              <p>Super-admin quick-confirm removed; only independent Finance (周远) + E-commerce (苏禾) <code>/decisions/sign</code> binds <code>BOUND_CONTRACT</code> (HTTP <code>409</code> tamper guard).</p>
+            </article>
+          </div>
         </div>
         <div class="sec-tiers" aria-label="Four-tier data access permission matrix">
-          <article class="sec-tier sec-tier--private reveal" style="--order:4">
+          <article class="sec-tier sec-tier--private reveal" style="--order:5">
             <code>PRIVATE_NEVER_CROSS</code>
             <strong>Hard 403 · Never Crosses</strong>
-            <p>Creator floor prices, supplier costs, executive payroll, and employee PII never leave the owning BU; cannot be elevated.</p>
+            <p>Floor prices, P&amp;L, payroll &amp; PII never cross BUs; non-downgradable <code>max_tier</code>.</p>
           </article>
-          <article class="sec-tier sec-tier--elevation reveal" style="--order:5">
+          <article class="sec-tier sec-tier--elevation reveal" style="--order:6">
             <code>ELEVATION_GATED</code>
-            <strong>Audited Temporary Grants</strong>
-            <p>Fail-closed 403 by default; requires explicit scoped grant and supports instant revocation (<code>403 → 201 → 200 → revoke → 403</code>).</p>
+            <strong>24h Audited Grant</strong>
+            <p>Fail-closed 403; owning-BU admin (林晓) issues revocable 24h grants.</p>
           </article>
-          <article class="sec-tier sec-tier--aggregate reveal" style="--order:6">
+          <article class="sec-tier sec-tier--aggregate reveal" style="--order:7">
             <code>BOUNDARY_AGGREGATE</code>
-            <strong>k-Anonymity (k ≥ 10)</strong>
-            <p>Cross-BU queries only expose sanitized aggregates enforcing <code>HAVING COUNT(*) &gt;= 10</code>.</p>
+            <strong>Full-Stack k≥10</strong>
+            <p>Enforces <code>HAVING COUNT(*) &gt;= 10</code> with complementary cell suppression.</p>
           </article>
-          <article class="sec-tier sec-tier--contract reveal" style="--order:7">
+          <article class="sec-tier sec-tier--contract reveal" style="--order:8">
             <code>SHARED_CONTRACT</code>
-            <strong>Dual-BU Approved</strong>
-            <p>Cross-BU KPIs, lineage, and glossaries published only after dual-BU cryptographic approval receipts.</p>
+            <strong>Dual-BU Signed</strong>
+            <p>Bound by dual-BU signatures; reopenable via Drift Guard <code>REOPENED_DRIFT</code>.</p>
           </article>
         </div>
       </div>
@@ -405,49 +354,49 @@
         <div class="slide-title-row slide-title-row--compact">
           <div>
             <h2>How Cantir differs from adjacent categories—and what it is not</h2>
-            <p class="lead">Clear category positioning paired with explicit local-first engineering boundaries on one page.</p>
+            <p class="lead">17,028 lean LOC · 66/66 zero-warning tests—paired with explicit local-first boundaries and separate evidence lanes.</p>
           </div>
-          <span class="data-badge">Honest Scope</span>
+          <span class="data-badge">Honest Scope · 66/66 Automated PASS</span>
         </div>
         <div class="tool-fit" aria-label="Comparison of Cantir v2 vs Heavy Middle Platform, Vector RAG, Generic Coding Agents, and BI Tools">
           <div class="tool-fit__head"><span>Category</span><span>Best at</span><span>Cantir (ContextOx v2) role</span></div>
           <article class="tool-fit__row reveal" style="--order:1">
             <strong>Heavy Data Middle Platform</strong>
             <span>Centralized monolithic ETL &amp; warehouses</span>
-            <p>Read-only <code>SourceAdapter</code> with zero migration and zero source DB writes</p>
+            <p>Read-only <code>SourceAdapter</code> + Materialized Silver pre-aggregates (3.9–10.5ms) with zero migration</p>
           </article>
           <article class="tool-fit__row reveal" style="--order:2">
             <strong>Traditional Vector RAG</strong>
             <span>Fuzzy retrieval over unstructured prose</span>
-            <p>Metadata JSON + SQLite FTS5 BM25 + Obsidian Graph preserving exact V5/V6 &amp; T+21/T+30 rules</p>
+            <p>Unified SQLite 9-col FTS5 BM25 + Obsidian Graph + 4-col lineage preserving V5/V6 &amp; T+30 rules</p>
           </article>
           <article class="tool-fit__row reveal" style="--order:3">
             <strong>Generic Coding Agents</strong>
             <span>Open shell, filesystem, and code generation</span>
-            <p>Declarative Lockdown disables 95 coding/shell/fs plugins for governed enterprise decisions</p>
+            <p>Declarative Lockdown disables 95 plugins &amp; 5/5 telemetry; exposes 26 scoped MCP tools (&lt;6k chars)</p>
           </article>
           <article class="tool-fit__row tool-fit__row--focus reveal" style="--order:4">
             <strong>BI &amp; ChatBI Tools</strong>
             <span>Charting &amp; Q&amp;A over clean semantic marts</span>
-            <p>Resolves cross-BU metric conflicts, 8-class dirty data, and dual-BU approval before BI consumption</p>
+            <p>Resolves cross-BU conflicts, 8-class dirty data, DS simulation, Dual-BU sign-off &amp; Dual-Mode Export</p>
           </article>
         </div>
         <div class="cantir-boundary-grid" aria-label="Explicit Demo v2 engineering boundaries">
           <div class="boundary-chip-card reveal" style="--order:5">
             <strong>Localhost 127.0.0.1 Only</strong>
-            <span>Single-host loopback runtime—no cloud hosting, remote sync, or multi-tenant deployment.</span>
+            <span>Single-host loopback + Host/Origin 403 guard—no cloud hosting or remote sync.</span>
           </div>
           <div class="boundary-chip-card reveal" style="--order:6">
             <strong>Local Simulated Actors</strong>
-            <span><code>local-simulated-bu-actor</code> supports single-host role walkthroughs, not enterprise SSO.</span>
+            <span>6 <code>local-simulated-bu-actor</code> personas for single-host walkthroughs, not enterprise SSO.</span>
           </div>
           <div class="boundary-chip-card reveal" style="--order:7">
             <strong>505,600-Row Synthetic Dataset</strong>
-            <span>Reproducible Qinglan Outdoor generator—no private customer data or live enterprise case study claims.</span>
+            <span>Reproducible Qinglan Outdoor generator—no private customer data or commercial proof claims.</span>
           </div>
           <div class="boundary-chip-card reveal" style="--order:8">
             <strong>Separate Evidence Lanes</strong>
-            <span>Automated tests and browser checks stay distinct from human acceptance and business value proof.</span>
+            <span>66/66 automated PASS; Human Workbench Acceptance <strong>PENDING</strong>; Multi-Model Red-Team <strong>NOT RUN</strong>.</span>
           </div>
         </div>
       </div>
@@ -458,28 +407,31 @@
       <div class="slide__inner">
         <img class="stage-mark stage-mark--cantir stage-mark--cantir-large reveal" style="--order:0" src="assets/cantir-mark-white.svg" alt="Cantir Twin-L emblem">
         <p class="slide__kicker reveal" style="--order:1">CANTIR (CONTEXTOX V2) · LOCAL QUICKSTART</p>
-        <h1 class="reveal" style="--order:2">Three commands to launch<br>Cantir locally on 127.0.0.1</h1>
+        <h1 class="reveal" style="--order:2">Three commands to launch<br>Cantir v2 locally on 127.0.0.1</h1>
         <div class="stage-code-block reveal" style="--order:3" aria-label="Local launch commands">
 <pre><span class="cmd-prompt">$ </span>uv sync --frozen
 <span class="cmd-prompt">$ </span>uv run cantir doctor
 <span class="cmd-prompt">$ </span>uv run cantir start --host 127.0.0.1 --port 8765</pre>
         </div>
-        <p class="stage-code-note reveal" style="--order:4">Open <code>http://127.0.0.1:8765/</code> to explore the KB, Obsidian Graph, and PEP probes deterministically without an API key; pass <code>--env-file .env</code> for live <code>DeepSeek-V4.1-Flash</code> coordination.</p>
+        <p class="stage-code-note reveal" style="--order:4">Open <code>http://127.0.0.1:8765/</code> to explore the KB, Lineage, DA/DS simulator, Dual-Mode Export, and 403 sandbox without an API key; pass <code>--env-file .env</code> for live <code>DeepSeek-V4.1-Flash</code>.</p>
         <div class="stage-actions reveal" style="--order:5">
+          <a class="button button--cyan-solid" href="index-en.html#film">Watch Product Intro Film</a>
           <a class="button button--inverse" href="https://github.com/archerthegoat/contextox-agent" target="_blank" rel="noopener">View GitHub Repository</a>
           <a class="button button--ghost" href="https://github.com/archerthegoat/contextox-agent/blob/main/README.en.md" target="_blank" rel="noopener">Read README.en.md</a>
         </div>
         <div class="stage-contact reveal" style="--order:6">
+          <a href="index-en.html">Back to Showcase Overview</a>
           <a href="https://github.com/archerthegoat/contextox-agent/blob/main/README.md" target="_blank" rel="noopener">简体中文 README</a>
           <a href="https://github.com/archerthegoat/contextox-agent/tree/v1.0.0" target="_blank" rel="noopener">Historical v1.0.0 Baseline</a>
           <a href="https://github.com/archerthegoat/contextox-agent/issues" target="_blank" rel="noopener">Open an Issue</a>
         </div>
-        <p class="slide__disclosure">MIT License · 127.0.0.1 loopback only · Public synthetic data · Separate verification lanes</p>
+        <p class="slide__disclosure">MIT License · 127.0.0.1 loopback only · Public synthetic data · Human Workbench Acceptance: PENDING · Multi-Model Red-Team: NOT RUN</p>
       </div>
     </section>
   </main>
 
   <div class="deck-top-actions">
+    <a href="index-en.html">Overview &amp; Film</a>
     <a href="https://github.com/archerthegoat/contextox-agent" target="_blank" rel="noopener">GitHub</a>
     <a class="language-link" data-language-switch href="presentation.html#1" lang="zh-CN" aria-label="Switch to Chinese">简体中文</a>
     <button type="button" data-motion aria-pressed="false">Reduce motion</button>
@@ -491,11 +443,11 @@
     <button type="button" data-slide-index>01 · One month, three numbers</button>
     <button type="button" data-slide-index>02 · Revenue bridge, ROI &amp; V6 conflict</button>
     <button type="button" data-slide-index>03 · Why middle platforms &amp; Vector RAG fail</button>
-    <button type="button" data-slide-index>04 · Introducing Cantir (ContextOx v2)</button>
+    <button type="button" data-slide-index>04 · Cantir v2 reveal &amp; product film</button>
     <button type="button" data-slide-index>05 · Direction B live workbench</button>
-    <button type="button" data-slide-index>06 · Metadata JSON, BM25 &amp; Multimodal KB</button>
-    <button type="button" data-slide-index>07 · Obsidian Graph &amp; field lineage</button>
-    <button type="button" data-slide-index>08 · Zero-leakage security architecture</button>
+    <button type="button" data-slide-index>06 · Data Pool, Materialized Silver &amp; KB</button>
+    <button type="button" data-slide-index>07 · 4-column lineage &amp; decision simulator</button>
+    <button type="button" data-slide-index>08 · Zero-leakage security &amp; 4-BU matrix</button>
     <button type="button" data-slide-index>09 · Differentiation &amp; honest boundaries</button>
     <button type="button" data-slide-index>10 · Quickstart &amp; links</button>
   </nav>

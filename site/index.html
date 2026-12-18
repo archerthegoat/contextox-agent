@@ -3,31 +3,304 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Cantir (ContextOx v2) 动态产品介绍：跨部门企业知识库与联邦协同决策工作台，不建重型数据中台，不做盲目向量 RAG。">
+  <meta name="description" content="Cantir (ContextOx v2) 动态产品展示与影片：跨部门企业知识库与联邦协同决策工作台，26 个作用域 MCP 工具、95 插件强锁定、零向量库、严格双部门独立会签。">
+  <meta property="og:type" content="website">
   <meta property="og:title" content="Cantir (ContextOx v2) · 跨部门企业知识库与联邦协同决策工作台">
-  <meta property="og:description" content="同一份经营数据，为什么电商说 ¥3,200万、业务说 ¥2,640万、财务只认 ¥2,190万？了解 Cantir 如何在 DeepSeek Harness 内实现统一元数据、BM25、关联图谱与零泄漏隔离。">
-  <meta property="og:image" content="assets/cantir-v2-workbench.png">
-  <meta http-equiv="refresh" content="0; url=presentation.html#1">
-  <title>Cantir (ContextOx v2) · 正在打开动态介绍</title>
+  <meta property="og:description" content="同一份 505,600 行经营数据，为什么电商说 ¥3,200万、业务说 ¥2,640万、财务只认 ¥2,190万？观看 Cantir v2 产品介绍影片并体验 10 页交互演示。">
+  <meta property="og:image" content="assets/cantir-social-preview.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Cantir (ContextOx v2) · 跨部门企业知识库与联邦协同决策工作台">
+  <meta name="twitter:description" content="不建重型数据中台，不做盲目向量 RAG。观看 Cantir v2 产品介绍影片，探索原生 Direction B 工作台、26 工具零泄漏 PEP 与双部门独立会签。">
+  <meta name="twitter:image" content="assets/cantir-social-preview.png">
+  <title>Cantir (ContextOx v2) · 跨部门企业知识库与联邦协同决策工作台</title>
   <link rel="icon" href="assets/favicon.svg">
-  <link rel="canonical" href="presentation.html">
-  <link rel="stylesheet" href="styles.css?v=5">
-  <script>
-    const targetHash = /^#\d+$/.test(window.location.hash) ? window.location.hash : "#1";
-    const targetPage = new URLSearchParams(window.location.search).get("lang") === "en"
-      ? "presentation-en.html"
-      : "presentation.html";
-    window.location.replace(`${targetPage}${targetHash}`);
-  </script>
+  <link rel="stylesheet" href="styles.css?v=6">
 </head>
-<body class="entry-redirect">
-  <main>
-    <img src="assets/cantir-mark.svg" alt="Cantir 标志" width="64" height="64">
-    <p>正在打开 Cantir (ContextOx v2) 动态产品介绍</p>
-    <div class="entry-links">
-      <a class="button button--primary" href="presentation.html#1">进入 10 页交互演示</a>
-      <a class="entry-lang" href="index-en.html">English</a>
+<body class="landing-body">
+  <a class="skip-link" href="#main-content">跳至正文</a>
+
+  <header class="landing-header">
+    <div class="landing-header__inner">
+      <a class="landing-brand" href="#top">
+        <img src="assets/cantir-mark.svg" alt="Cantir Twin-L 标志" width="32" height="32">
+        <span>Cantir<small>ContextOx v2 · Federated Harness</small></span>
+      </a>
+      <nav class="landing-nav" aria-label="主导航">
+        <a href="#film">产品影片</a>
+        <a href="#workbench">实时工作台</a>
+        <a href="#architecture">架构与安全</a>
+        <a href="#quickstart">快速启动</a>
+        <a class="button button--cyan" href="presentation.html#1">10 页交互演示</a>
+        <a class="lang-pill" href="index-en.html" lang="en">English</a>
+        <a href="https://github.com/archerthegoat/contextox-agent" target="_blank" rel="noopener">GitHub</a>
+      </nav>
     </div>
+  </header>
+
+  <main id="main-content">
+    <!-- Hero Section -->
+    <section id="top" class="landing-hero">
+      <div class="landing-hero__inner">
+        <div>
+          <p class="landing-hero__kicker">CANTIR · CONTEXTOX V2 · 127.0.0.1 LOCAL-FIRST</p>
+          <h1>用轻量联邦决策 Harness，<br>终结跨部门对账撕裂</h1>
+          <p class="landing-hero__lead">直连企业现有只读数据源与多模态业务资料，在零跨部门原始数据泄漏的前提下，把口径冲突、隐性业务规则与 4 列字段血缘治理为可审计的双边知识契约。</p>
+          <div class="landing-hero__actions">
+            <a class="button button--cyan-solid" href="#film">▶ 观看产品介绍影片</a>
+            <a class="button button--inverse" href="presentation.html#1">进入 10 页交互演示</a>
+            <a class="button button--ghost" href="https://github.com/archerthegoat/contextox-agent" target="_blank" rel="noopener">查看 GitHub 源码</a>
+          </div>
+          <div class="landing-metrics" aria-label="Cantir v2 关键工程指标">
+            <div class="landing-metric"><strong>26 Tools</strong><span>BU 26 / 协调 22 · &lt;6k 字符</span></div>
+            <div class="landing-metric"><strong>95 Locked</strong><span>5/5 遥测关闭 · 0 Shell/FS</span></div>
+            <div class="landing-metric"><strong>17k LOC</strong><span>-52% 精简 · 66/66 单测</span></div>
+            <div class="landing-metric"><strong>3.9–10.5ms</strong><span>505,600 行物化 Silver 温查</span></div>
+          </div>
+        </div>
+
+        <aside class="bridge-stage" aria-label="2026-10 青岚轻户外公开合成场景三数桥">
+          <div class="bridge-stage__head">
+            <span>QINGLAN OUTDOOR · 公开合成 505,600 行</span>
+            <span>2026-10 对账争议</span>
+          </div>
+          <div class="bridge-stage__item">
+            <strong>¥3,200万</strong><span>电商 GMV</span>
+            <small>电商部支付归集口径 · GMV ROI 3.20x（直投 ¥1,000万）</small>
+          </div>
+          <div class="bridge-stage__item">
+            <strong>¥2,640万</strong><span>有效成交</span>
+            <small>扣除平台优惠券 −¥230万 与 7 日售前取消 −¥330万</small>
+          </div>
+          <div class="bridge-stage__item bridge-stage__item--focus">
+            <strong>¥2,190万</strong><span>财务净确收</span>
+            <small>ASC 606 扣减 T+21 退货与在途递延 · 净 ROI 1.92x（全口径 ¥1,140万）</small>
+          </div>
+          <div class="bridge-stage__foot">
+            <span>隐藏冲突：<b>V5 / V6 VIP 享 T+30 退货豁免</b> vs 模型 T+21</span>
+            <span>方案 A CM2 ¥206.19万 (+¥68.44万)</span>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Product Intro Film Section -->
+    <section id="film" class="landing-section--dark">
+      <div class="landing-section__inner">
+        <div class="landing-head">
+          <div>
+            <p class="landing-head__kicker">01 / CANTIR V2 PRODUCT INTRO FILM</p>
+            <h2>Cantir v2 产品介绍影片</h2>
+            <p>直观演示青岚轻户外 505,600 行公开合成场景如何经由 Direction B 原生同屏工作台、26 工具 Python PEP 零泄漏隔离、4 方案约束仿真与双十一漂移熔断完成跨部门协同决策。</p>
+          </div>
+          <a class="button button--ghost" href="presentation.html#4">在 10 页 Deck 中打开 →</a>
+        </div>
+
+        <div class="cinema-frame">
+          <video controls playsinline preload="metadata" poster="assets/cantir-v2-film-poster.png">
+            <source src="assets/cantir-v2-product-film.mp4" type="video/mp4">
+          </video>
+        </div>
+
+        <div class="cinema-chapters">
+          <article class="cinema-chapter">
+            <small>CHAPTER 01 · 口径对账与脏数据清洗</small>
+            <strong>同一份 505,600 行数据为何吵出三个数字</strong>
+            <p>只读接入 11 张脏源表，确定性隔离 8 类物理脏数据并编译物化 Silver DuckDB 预聚合表，温查询仅 3.9–10.5ms。</p>
+          </article>
+          <article class="cinema-chapter">
+            <small>CHAPTER 02 · 原生同屏 AI 协同与零泄漏</small>
+            <strong>DeepSeek-V4.1-Flash + 26 作用域 MCP 工具</strong>
+            <p>3 个 OS 隔离 dsh 子进程禁用 95 个插件与全部 5 个遥测模块，返回 80 锚点哈希与不可变 PolicyAuditReceipt。</p>
+          </article>
+          <article class="cinema-chapter">
+            <small>CHAPTER 03 · 约束仿真、双签与双态导出</small>
+            <strong>严格双部门独立会签 + 双十一漂移守卫</strong>
+            <p>方案 A 较一刀切多赚 CM2 +¥68.44万（净 ROI 2.15x），一键双态导出 .md / .json + MEMORY.md，49.50% 退货飙升自动熔断。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Workbench & 6-Screenshot Gallery -->
+    <section id="workbench" class="landing-section">
+      <div class="landing-head">
+        <div>
+          <p class="landing-head__kicker">02 / LIVE WORKBENCH &amp; 4-SURFACE GALLERY</p>
+          <h2>实时工作台与 4 大交互全景（本地实测真图）</h2>
+          <p>100% 原生嵌入 <code>dsh --profile web</code> 的零构建 Cordis UI 插件（<code>plugins/cantir-ui/</code>）：零 iframe、零独立 SPA、同屏承载 AI 对话、知识库、跨部门决策与组织权限。</p>
+        </div>
+        <a class="button" href="presentation.html#5">逐页查看交互解析 →</a>
+      </div>
+
+      <figure class="gallery-featured">
+        <img src="assets/cantir-v2-workbench.png" alt="Cantir v2 Direction B 实时工作台：DeepSeek-V4.1-Flash 23 秒全链路执行返回锚点包哈希与 7 项审计回执，右侧同屏展示跨部门决策 Sidecar">
+        <figcaption>
+          <span><strong>Direction B 实时同屏工作台</strong> · 左侧 <code>DeepSeek-V4.1-Flash</code> 23 秒产出 80 锚点包哈希 <code>17adbfc3cc45</code> 与 7 项审计回执，右侧联动双部门会签、双态导出与双十一 49.50% 漂移熔断</span>
+          <code>Zero iframes · shell.overlay</code>
+        </figcaption>
+      </figure>
+
+      <div class="gallery-grid">
+        <figure class="gallery-card">
+          <div class="gallery-card__media">
+            <img src="assets/cantir-v2-hero.png" alt="Cantir v2 4 卡片高管引导首页">
+          </div>
+          <figcaption>
+            <small>SURFACE 01 · EXECUTIVE LANDING</small>
+            <strong>4 卡片高管引导首页与 3 主入口侧栏</strong>
+            <p>聚焦📚 知识库、🧭 跨部门决策、🛡 组织与权限 3 主入口、RBAC 动态过滤部门空间，以及口径对账 / 约束仿真 / 漂移守卫 / 提权边界 4 张一键直达卡片。</p>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-card">
+          <div class="gallery-card__media">
+            <img src="assets/cantir-v2-data-pool.png" alt="Cantir v2 数据源池与琥珀色脏数据高亮">
+          </div>
+          <figcaption>
+            <small>SURFACE 02 · RICH DATA POOL &amp; DIRTY AUDIT</small>
+            <strong>数据源池、403 绝密隔离与琥珀色脏数据高亮</strong>
+            <p>6 表只读治理画布、绝密表禁止入画布（403 验证）、实时只读样本琥珀色标出分单位等 60 处物理异常并自动剥离敏感列。</p>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-card">
+          <div class="gallery-card__media">
+            <img src="assets/cantir-v2-decisions.png" alt="Cantir v2 多方案约束仿真与 6 旗标校验">
+          </div>
+          <figcaption>
+            <small>SURFACE 03 · DA/DS DECISION SIMULATOR</small>
+            <strong>渠道净 ROI 排名倒挂与 6 旗标约束仿真器</strong>
+            <p>20% 压降对比一刀切与方案 A/B/C：方案 A 净确收 ¥1,959万、CM2 ¥206.2万（较一刀切 +¥68.44万）、净 ROI 2.15x，6 项红绿旗标逐条校验。</p>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-card">
+          <div class="gallery-card__media">
+            <img src="assets/cantir-v2-org-matrix.png" alt="Cantir v2 4-BU 四级密级权限矩阵">
+          </div>
+          <figcaption>
+            <small>SURFACE 04 · 4-BU PERMISSION MATRIX</small>
+            <strong>4-BU 四级密级矩阵与 24h 临时提权队列</strong>
+            <p>覆盖全部 11 张表跨财务部、电商部与联邦总控的 4 级权限状态，统一 SQLite <code>access_grants</code> 24h 提权审批与 751 条安全审计回执。</p>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-card gallery-card--wide">
+          <div class="gallery-card__media">
+            <img src="assets/cantir-v2-lineage.png" alt="Cantir v2 4 列正交字段血缘图">
+          </div>
+          <figcaption>
+            <small>LINEAGE · 4-COLUMN ORTHOGONAL FIELD TRACE</small>
+            <strong>4 列正交字段级血缘（源库原表 → 只读清洗 → 知识库实体 → 授权消费部门）</strong>
+            <p>点击任意受治理指标字段，高亮追踪至 6 张上游物理原表、11 条只读物理清洗规则与 4 条 k≥10 匿名脱敏守卫，全程零写源库。</p>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Architecture & Zero-Leakage PEP -->
+    <section id="architecture" class="landing-section landing-section--bordered">
+      <div class="landing-head">
+        <div>
+          <p class="landing-head__kicker">03 / ARCHITECTURE &amp; ZERO-LEAKAGE PEP</p>
+          <h2>模型之外的权威 Python PEP 与统一 SQLite 核心</h2>
+          <p>经 Waves 1–3 重构收敛为 <strong>17,028 LOC（-52%）</strong> 精简核心与 <strong>66/66</strong> 零警告单测，所有权限隔离、k-匿名与双部门会签均在 Python / SQLite / DuckDB 层强制执行。</p>
+        </div>
+        <a class="button" href="presentation.html#8">查看完整安全架构 →</a>
+      </div>
+
+      <div class="arch-feature-grid">
+        <article class="arch-feature-card">
+          <small>ISOLATION · 3 SUBPROCESSES</small>
+          <h3>95 插件强锁定 · 26 作用域 MCP 工具</h3>
+          <p><code>bu-finance</code> / <code>bu-ecommerce</code>（26 工具）与 <code>federation-mediator</code>（22 工具）各自 OS 隔离并关闭全部 5 个遥测插件；单次工具输出严格 <code>&lt;6,000</code> 字符，搭配 3 个仓库锁定技能。</p>
+        </article>
+        <article class="arch-feature-card">
+          <small>UNIFIED CORE · ZERO VECTOR DB</small>
+          <h3>统一 SQLite + 物化 Silver 蓝绿切换</h3>
+          <p>合并 <code>access_grants</code>（24h 归属 BU 审批）、<code>DecisionStateStore</code> 与 9 列 FTS5 BM25；DuckDB 物化预聚合 <code>daily_channel_summary</code> / <code>monthly_vip_summary</code> + 物理 <code>vip_tier</code> 与原子蓝绿切换。</p>
+        </article>
+        <article class="arch-feature-card">
+          <small>CONTRACTS · CROSS-INDUSTRY</small>
+          <h3>双态导出 + 声明式 ScenarioPack</h3>
+          <p>支持高管简报 <code>.md</code> 与 AI 契约包 <code>.json</code> + <code>MEMORY.md</code> 双态导出（共享 <code>export_sha256</code>）；内置零 SQL <code>qinglan.json</code> / <code>ai_finops.json</code> 与 6 个内置 RBAC 角色（含林晓 / 赵明轩）。</p>
+        </article>
+      </div>
+
+      <div class="sec-tiers" aria-label="四级数据访问密级">
+        <article class="sec-tier sec-tier--private">
+          <code>PRIVATE_NEVER_CROSS</code>
+          <strong>绝对隔离 · 硬拦截 403</strong>
+          <p>达人底价、总损益、高管薪资与员工隐私永不跨部门，<code>max_tier</code> 不可降权。</p>
+        </article>
+        <article class="sec-tier sec-tier--elevation">
+          <code>ELEVATION_GATED</code>
+          <strong>24h 审计提权 · 禁止自批</strong>
+          <p>默认 403；仅资产归属 BU <code>org_admin</code> 可签发 24h 临时授权并支持即时撤销。</p>
+        </article>
+        <article class="sec-tier sec-tier--aggregate">
+          <code>BOUNDARY_AGGREGATE</code>
+          <strong>全栈 k-匿名（k ≥ 10）</strong>
+          <p>跨部门聚合强制 <code>HAVING COUNT(*) &gt;= 10</code> 与互补单元抑制，覆盖 V6 T+30 口径。</p>
+        </article>
+        <article class="sec-tier sec-tier--contract">
+          <code>SHARED_CONTRACT</code>
+          <strong>双部门独立会签契约</strong>
+          <p>财务与电商独立签收绑定 <code>BOUND_CONTRACT</code>（HTTP 409 防重绑），漂移可重开。</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Honest Boundaries & Quickstart -->
+    <section id="quickstart" class="landing-section landing-section--bordered">
+      <div class="cantir-boundary-grid" style="margin-top:0; margin-bottom:28px;" aria-label="Demo v2 诚实边界与验收状态">
+        <div class="boundary-chip-card">
+          <strong>仅限本机 127.0.0.1</strong>
+          <span>回环部署 + Host/Origin 403 守卫，无云托管或远程协作。</span>
+        </div>
+        <div class="boundary-chip-card">
+          <strong>本地模拟角色</strong>
+          <span>6 个 <code>local-simulated-bu-actor</code> 用于单机多部门演练，非企业 SSO。</span>
+        </div>
+        <div class="boundary-chip-card">
+          <strong>公开合成基准</strong>
+          <span>505,600 行青岚轻户外数据为确定性合成，非真实企业私密数据。</span>
+        </div>
+        <div class="boundary-chip-card">
+          <strong>验证分道披露</strong>
+          <span>66/66 自动化 PASS；Human Workbench 验收 <strong>PENDING</strong>；多模型红队 <strong>NOT RUN</strong>。</span>
+        </div>
+      </div>
+
+      <div class="landing-quickstart">
+        <div>
+          <p class="landing-head__kicker" style="color:var(--cyan)">04 / LOCAL QUICKSTART · 127.0.0.1</p>
+          <h2>三条命令，在本机启动 Cantir v2</h2>
+          <p>无需 API Key 即可体验完整知识库、BM25、图谱、血缘、物化 Silver、DA/DS 仿真、双态导出与 403 沙箱；附加 <code>--env-file .env</code> 接入 <code>DeepSeek-V4.1-Flash</code>。</p>
+          <div class="stage-code-block">
+<pre><span class="cmd-prompt">$ </span>uv sync --frozen
+<span class="cmd-prompt">$ </span>uv run cantir doctor
+<span class="cmd-prompt">$ </span>uv run cantir start --host 127.0.0.1 --port 8765</pre>
+          </div>
+        </div>
+        <div style="display:grid; gap:12px;">
+          <a class="button button--cyan-solid" href="presentation.html#1">进入 10 页双语交互演示 →</a>
+          <a class="button button--inverse" href="https://github.com/archerthegoat/contextox-agent" target="_blank" rel="noopener">浏览 GitHub 源代码</a>
+          <a class="button button--ghost" href="https://github.com/archerthegoat/contextox-agent/blob/main/README.md" target="_blank" rel="noopener">阅读 README.md 完整文档</a>
+          <a class="button button--ghost" href="index-en.html" lang="en">Switch to English Showcase</a>
+        </div>
+      </div>
+    </section>
   </main>
+
+  <footer class="landing-footer">
+    <span>Cantir (ContextOx v2) · MIT License · 127.0.0.1 本地优先 · 公开合成基准数据 · 自动化验证与人类验收分道</span>
+    <div class="landing-footer__links">
+      <a href="presentation.html#1">10 页演示</a>
+      <a href="index-en.html" lang="en">English</a>
+      <a href="https://github.com/archerthegoat/contextox-agent" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/archerthegoat/contextox-agent/releases/tag/v1.0.0" target="_blank" rel="noopener">v1.0.0 基线</a>
+    </div>
+  </footer>
 </body>
 </html>

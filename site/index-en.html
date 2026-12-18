@@ -3,28 +3,304 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Cantir (ContextOx v2) interactive showcase: Cross-BU Enterprise Knowledge Base & Federated Decision Harness built inside DeepSeek Harness.">
+  <meta name="description" content="Cantir (ContextOx v2) Product Intro Film & Interactive Showcase: Cross-BU Enterprise Knowledge Base & Federated Decision Harness with 26 scoped MCP tools, 95-plugin Lockdown, zero Vector DB, and strict Dual-BU sign-off.">
+  <meta property="og:type" content="website">
   <meta property="og:title" content="Cantir (ContextOx v2) · Cross-BU Knowledge Base & Federated Decision Harness">
-  <meta property="og:description" content="Why does one month of revenue read ¥32M, ¥26.4M, or ¥21.9M across teams? Explore Cantir's Direction B workbench, Metadata JSON + BM25 KB, Obsidian Knowledge Graph, and zero-leakage PEP.">
-  <meta property="og:image" content="assets/cantir-v2-workbench.png">
-  <meta http-equiv="refresh" content="0; url=presentation-en.html#1">
-  <title>Cantir (ContextOx v2) · Opening Interactive Showcase</title>
+  <meta property="og:description" content="Why does one month of 505,600-row revenue read ¥32M, ¥26.4M, or ¥21.9M across teams? Watch the Cantir v2 Product Intro Film and explore the 10-slide interactive deck.">
+  <meta property="og:image" content="assets/cantir-social-preview.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Cantir (ContextOx v2) · Cross-BU Knowledge Base & Federated Decision Harness">
+  <meta name="twitter:description" content="No heavy data middle platform, no blind Vector RAG. Watch the Cantir v2 Product Intro Film and explore Direction B workbench, 26-tool PEP, and Dual-BU contracts.">
+  <meta name="twitter:image" content="assets/cantir-social-preview.png">
+  <title>Cantir (ContextOx v2) · Cross-BU Knowledge Base &amp; Federated Decision Harness</title>
   <link rel="icon" href="assets/favicon.svg">
-  <link rel="canonical" href="presentation-en.html">
-  <link rel="stylesheet" href="styles.css?v=5">
-  <script>
-    const targetHash = /^#\d+$/.test(window.location.hash) ? window.location.hash : "#1";
-    window.location.replace(`presentation-en.html${targetHash}`);
-  </script>
+  <link rel="stylesheet" href="styles.css?v=6">
 </head>
-<body class="entry-redirect">
-  <main>
-    <img src="assets/cantir-mark.svg" alt="Cantir mark" width="64" height="64">
-    <p>Opening the Cantir (ContextOx v2) interactive product showcase</p>
-    <div class="entry-links">
-      <a class="button button--primary" href="presentation-en.html#1">Open 10-Slide Showcase</a>
-      <a class="entry-lang" href="index.html">简体中文</a>
+<body class="landing-body">
+  <a class="skip-link" href="#main-content">Skip to content</a>
+
+  <header class="landing-header">
+    <div class="landing-header__inner">
+      <a class="landing-brand" href="#top">
+        <img src="assets/cantir-mark.svg" alt="Cantir Twin-L mark" width="32" height="32">
+        <span>Cantir<small>ContextOx v2 · Federated Harness</small></span>
+      </a>
+      <nav class="landing-nav" aria-label="Primary navigation">
+        <a href="#film">Product Film</a>
+        <a href="#workbench">Live Workbench</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#quickstart">Quickstart</a>
+        <a class="button button--cyan" href="presentation-en.html#1">10-Slide Deck</a>
+        <a class="lang-pill" href="index.html" lang="zh-CN" aria-label="Switch to Chinese">简体中文</a>
+        <a href="https://github.com/archerthegoat/contextox-agent" target="_blank" rel="noopener">GitHub</a>
+      </nav>
     </div>
+  </header>
+
+  <main id="main-content">
+    <!-- Hero Section -->
+    <section id="top" class="landing-hero">
+      <div class="landing-hero__inner">
+        <div>
+          <p class="landing-hero__kicker">CANTIR · CONTEXTOX V2 · 127.0.0.1 LOCAL-FIRST</p>
+          <h1>Replace the heavy data middle platform with a federated decision harness</h1>
+          <p class="landing-hero__lead">Connect read-only to existing enterprise data sources and multimodal docs without moving raw tables across BUs—turning metric conflicts, hidden business rules, and 4-column lineage into audited Dual-BU contracts.</p>
+          <div class="landing-hero__actions">
+            <a class="button button--cyan-solid" href="#film">▶ Watch Product Intro Film</a>
+            <a class="button button--inverse" href="presentation-en.html#1">Open 10-Slide Interactive Deck</a>
+            <a class="button button--ghost" href="https://github.com/archerthegoat/contextox-agent" target="_blank" rel="noopener">View GitHub Repo</a>
+          </div>
+          <div class="landing-metrics" aria-label="Cantir v2 verified engineering metrics">
+            <div class="landing-metric"><strong>26 Tools</strong><span>26 BU / 22 Mediator · &lt;6k chars</span></div>
+            <div class="landing-metric"><strong>95 Locked</strong><span>5/5 Telemetry OFF · 0 Shell/FS</span></div>
+            <div class="landing-metric"><strong>17k LOC</strong><span>-52% Lean Core · 66/66 Tests</span></div>
+            <div class="landing-metric"><strong>3.9–10.5ms</strong><span>505,600-row Silver Warm Latency</span></div>
+          </div>
+        </div>
+
+        <aside class="bridge-stage" aria-label="Qinglan Outdoor 505,600-row synthetic three-number revenue bridge">
+          <div class="bridge-stage__head">
+            <span>QINGLAN OUTDOOR · 505,600 SYNTHETIC ROWS</span>
+            <span>2026-10 CONFLICT</span>
+          </div>
+          <div class="bridge-stage__item">
+            <strong>¥32M</strong><span>Paid GMV</span>
+            <small>E-commerce checkout view · 3.20x GMV ROI (¥10.0M direct spend)</small>
+          </div>
+          <div class="bridge-stage__item">
+            <strong>¥26.4M</strong><span>Valid Sales</span>
+            <small>Minus ¥2.3M platform coupons &amp; ¥3.3M 7d pre-ship cancels</small>
+          </div>
+          <div class="bridge-stage__item bridge-stage__item--focus">
+            <strong>¥21.9M</strong><span>Net Revenue</span>
+            <small>Finance ASC 606 after T+21 returns &amp; deferral · 1.92x Net ROI (¥11.4M accrual)</small>
+          </div>
+          <div class="bridge-stage__foot">
+            <span>Hidden rule: <b>V5 / V6 VIP T+30 return waiver</b> vs T+21</span>
+            <span>Option A CM2 ¥206.19w (+¥68.44w)</span>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Product Intro Film Section -->
+    <section id="film" class="landing-section--dark">
+      <div class="landing-section__inner">
+        <div class="landing-head">
+          <div>
+            <p class="landing-head__kicker">01 / CANTIR V2 PRODUCT INTRO FILM</p>
+            <h2>Cantir v2 Product Intro Film</h2>
+            <p>Walk through the reproducible 505,600-row Qinglan Outdoor synthetic benchmark—from three conflicting revenue numbers to Direction B live AI collaboration, 26-tool zero-leakage PEP, 4-plan constraint simulation, and the Double-11 Drift Guard.</p>
+          </div>
+          <a class="button button--ghost" href="presentation-en.html#4">Open in 10-Slide Deck →</a>
+        </div>
+
+        <div class="cinema-frame">
+          <video controls playsinline preload="metadata" poster="assets/cantir-v2-film-poster.png">
+            <source src="assets/cantir-v2-product-film.mp4" type="video/mp4">
+          </video>
+        </div>
+
+        <div class="cinema-chapters">
+          <article class="cinema-chapter">
+            <small>CHAPTER 01 · RECONCILIATION &amp; SILVER</small>
+            <strong>Why 505,600 rows yield three revenue numbers</strong>
+            <p>Read-only ingest across 11 dirty tables compiles Materialized Silver DuckDB pre-aggregates in 3.9–10.5ms warm latency without mutating sources.</p>
+          </article>
+          <article class="cinema-chapter">
+            <small>CHAPTER 02 · DIRECTION B &amp; ZERO-LEAKAGE PEP</small>
+            <strong>DeepSeek-V4.1-Flash + 26 Scoped MCP Tools</strong>
+            <p>3 OS-isolated dsh subprocesses disable 95 plugins and all 5 telemetry modules, returning an 80-anchor bundle hash and immutable audit receipts.</p>
+          </article>
+          <article class="cinema-chapter">
+            <small>CHAPTER 03 · SIMULATION, DUAL-BU SIGN &amp; EXPORT</small>
+            <strong>Strict Dual-BU Sign-off &amp; Double-11 Drift Guard</strong>
+            <p>Option A beats flat cuts by +¥68.44w CM2 (2.15x Net ROI), exports .md / .json + MEMORY.md, and trips automatically on a 49.50% return spike.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Workbench & 6-Screenshot Gallery -->
+    <section id="workbench" class="landing-section">
+      <div class="landing-head">
+        <div>
+          <p class="landing-head__kicker">02 / LIVE WORKBENCH &amp; 4-SURFACE GALLERY</p>
+          <h2>Live Workbench &amp; 4-Surface Interactive Panorama</h2>
+          <p>100% native zero-build Cordis UI plugin (<code>plugins/cantir-ui/</code>) inside <code>dsh --profile web</code>: zero iframes, zero standalone SPA—unifying AI chat, Knowledge Base, Cross-BU Decisions, and Org Permissions on one screen.</p>
+        </div>
+        <a class="button" href="presentation-en.html#5">Step through the 10-Slide Deck →</a>
+      </div>
+
+      <figure class="gallery-featured">
+        <img src="assets/cantir-v2-workbench.png" alt="Cantir v2 Direction B Live Workbench: DeepSeek-V4.1-Flash 23s run with anchor bundle hash and 7 audit receipts beside the live Cross-BU Decision Sidecar">
+        <figcaption>
+          <span><strong>Direction B Same-Screen Live Workbench</strong> · <code>DeepSeek-V4.1-Flash</code> 23s run returning 80-anchor hash <code>17adbfc3cc45</code> + 7 audit receipts right beside Dual-BU sign-off, Dual-Mode Export, and the 49.50% Drift Guard</span>
+          <code>Zero iframes · shell.overlay</code>
+        </figcaption>
+      </figure>
+
+      <div class="gallery-grid">
+        <figure class="gallery-card">
+          <div class="gallery-card__media">
+            <img src="assets/cantir-v2-hero.png" alt="Cantir v2 4-Card Executive Landing">
+          </div>
+          <figcaption>
+            <small>SURFACE 01 · EXECUTIVE LANDING</small>
+            <strong>4-Card Executive Landing &amp; 3-Entry Rail</strong>
+            <p>Focused 3-surface rail (Knowledge Base, Cross-BU Decisions, Org &amp; Permissions), RBAC-filtered department workspaces, and 4 one-click scenario starter cards.</p>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-card">
+          <div class="gallery-card__media">
+            <img src="assets/cantir-v2-data-pool.png" alt="Cantir v2 Rich Data Pool and Amber Dirty-Data Highlights">
+          </div>
+          <figcaption>
+            <small>SURFACE 02 · RICH DATA POOL &amp; DIRTY AUDIT</small>
+            <strong>Rich Data Pool, 403 Isolation &amp; Dirty Highlights</strong>
+            <p>6-table read-only governance canvas, hard 403 isolation on restricted tables, inline amber pills flagging 60 physical dirty anomalies (fen units), and stripped PII columns.</p>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-card">
+          <div class="gallery-card__media">
+            <img src="assets/cantir-v2-decisions.png" alt="Cantir v2 Multi-Scenario Simulator and 6-Flag Constraints">
+          </div>
+          <figcaption>
+            <small>SURFACE 03 · DA/DS DECISION SIMULATOR</small>
+            <strong>Rank-Inversion Table &amp; 6-Flag Simulator</strong>
+            <p>4-channel net-ROI rank inversion + 20% budget-cut comparison: Option A delivers ¥19.59M net rev, ¥206.2w CM2 (+¥68.44w vs flat cut), and 2.15x Net ROI across 6 constraint checks.</p>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-card">
+          <div class="gallery-card__media">
+            <img src="assets/cantir-v2-org-matrix.png" alt="Cantir v2 4-BU Permission Matrix and 24h Elevation Queue">
+          </div>
+          <figcaption>
+            <small>SURFACE 04 · 4-BU PERMISSION MATRIX</small>
+            <strong>4-BU Permission Matrix &amp; 24h Elevation Queue</strong>
+            <p>Complete 11-table × 4-tier matrix across Finance, E-commerce, and Federation backed by unified SQLite <code>access_grants</code> (24h TTL) and 751 audit receipts.</p>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-card gallery-card--wide">
+          <div class="gallery-card__media">
+            <img src="assets/cantir-v2-lineage.png" alt="Cantir v2 4-Column Orthogonal Field Lineage">
+          </div>
+          <figcaption>
+            <small>LINEAGE · 4-COLUMN ORTHOGONAL FIELD TRACE</small>
+            <strong>4-Column Orthogonal Field Lineage (Source → Cleansing → KB Entity → Consuming BUs)</strong>
+            <p>Click any governed KPI field to highlight upstream raw tables, 11 deterministic read-only cleansing rules, and 4 k≥10 anonymity guards without mutating source databases.</p>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Architecture & Zero-Leakage PEP -->
+    <section id="architecture" class="landing-section landing-section--bordered">
+      <div class="landing-head">
+        <div>
+          <p class="landing-head__kicker">03 / ARCHITECTURE &amp; ZERO-LEAKAGE PEP</p>
+          <h2>Authoritative Python PEP &amp; Unified SQLite Core Outside the Prompt</h2>
+          <p>Consolidated after Waves 1–3 into a lean <strong>17,028 LOC (-52%)</strong> core verified by <strong>66/66</strong> zero-warning tests—enforcing isolation, k-anonymity, and Dual-BU sign-off in Python / SQLite / DuckDB.</p>
+        </div>
+        <a class="button" href="presentation-en.html#8">Inspect Security Architecture →</a>
+      </div>
+
+      <div class="arch-feature-grid">
+        <article class="arch-feature-card">
+          <small>ISOLATION · 3 SUBPROCESSES</small>
+          <h3>95-Plugin Lockdown · 26 Scoped MCP Tools</h3>
+          <p><code>bu-finance</code> / <code>bu-ecommerce</code> (26 tools) and <code>federation-mediator</code> (22 tools) run OS-isolated with all 5 telemetry plugins OFF; every tool outputs compact JSON <code>&lt;6,000</code> chars alongside 3 repo-locked skills.</p>
+        </article>
+        <article class="arch-feature-card">
+          <small>UNIFIED CORE · ZERO VECTOR DB</small>
+          <h3>Unified SQLite + Silver Blue/Green Swap</h3>
+          <p>Unifies <code>access_grants</code> (24h BU admin TTL), <code>DecisionStateStore</code>, and 9-col FTS5 BM25; DuckDB materializes <code>daily_channel_summary</code> / <code>monthly_vip_summary</code> + physical <code>vip_tier</code> via atomic Blue/Green swap.</p>
+        </article>
+        <article class="arch-feature-card">
+          <small>CONTRACTS · CROSS-INDUSTRY</small>
+          <h3>Dual-Mode Export + Declarative ScenarioPack</h3>
+          <p>Exports executive <code>.md</code> brief and machine <code>.json</code> + <code>MEMORY.md</code> pack sharing <code>export_sha256</code>; ships zero-SQL <code>qinglan.json</code> &amp; <code>ai_finops.json</code> plus 6 built-in RBAC personas (incl. 林晓 &amp; 赵明轩).</p>
+        </article>
+      </div>
+
+      <div class="sec-tiers" aria-label="Four-tier data access permission matrix">
+        <article class="sec-tier sec-tier--private">
+          <code>PRIVATE_NEVER_CROSS</code>
+          <strong>Hard 403 · Never Crosses</strong>
+          <p>Creator floor prices, company P&amp;L, executive payroll, and PII never cross BUs; non-downgradable <code>max_tier</code>.</p>
+        </article>
+        <article class="sec-tier sec-tier--elevation">
+          <code>ELEVATION_GATED</code>
+          <strong>24h Audited Grant · No Self-Approve</strong>
+          <p>Fail-closed 403 by default; only owning-BU <code>org_admin</code> may issue 24h revocable grants.</p>
+        </article>
+        <article class="sec-tier sec-tier--aggregate">
+          <code>BOUNDARY_AGGREGATE</code>
+          <strong>Full-Stack k-Anonymity (k ≥ 10)</strong>
+          <p>Enforces <code>HAVING COUNT(*) &gt;= 10</code> with complementary suppression across all views including V6 T+30.</p>
+        </article>
+        <article class="sec-tier sec-tier--contract">
+          <code>SHARED_CONTRACT</code>
+          <strong>Dual-BU Independent Sign-off</strong>
+          <p>Bound only via independent Finance + E-commerce signing (HTTP 409 guard); reopenable via Drift Guard.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Honest Boundaries & Quickstart -->
+    <section id="quickstart" class="landing-section landing-section--bordered">
+      <div class="cantir-boundary-grid" style="margin-top:0; margin-bottom:28px;" aria-label="Explicit Demo v2 boundaries and verification status">
+        <div class="boundary-chip-card">
+          <strong>Localhost 127.0.0.1 Only</strong>
+          <span>Loopback runtime + Host/Origin 403 guard; no cloud hosting or remote sync.</span>
+        </div>
+        <div class="boundary-chip-card">
+          <strong>Local Simulated Personas</strong>
+          <span>6 <code>local-simulated-bu-actor</code> personas for single-host walkthroughs, not enterprise SSO.</span>
+        </div>
+        <div class="boundary-chip-card">
+          <strong>505,600-Row Synthetic Benchmark</strong>
+          <span>Deterministic Qinglan Outdoor generator—no private customer data or live commercial proof.</span>
+        </div>
+        <div class="boundary-chip-card">
+          <strong>Separate Evidence Lanes</strong>
+          <span>66/66 automated PASS; Human Workbench Acceptance <strong>PENDING</strong>; Multi-Model Red-Team <strong>NOT RUN</strong>.</span>
+        </div>
+      </div>
+
+      <div class="landing-quickstart">
+        <div>
+          <p class="landing-head__kicker" style="color:var(--cyan)">04 / LOCAL QUICKSTART · 127.0.0.1</p>
+          <h2>Three commands to run Cantir v2 locally</h2>
+          <p>Explore the KB, BM25, Graph, Lineage, Materialized Silver, DA/DS simulator, Dual-Mode Export, and 403 sandbox without an API key; pass <code>--env-file .env</code> for live <code>DeepSeek-V4.1-Flash</code>.</p>
+          <div class="stage-code-block">
+<pre><span class="cmd-prompt">$ </span>uv sync --frozen
+<span class="cmd-prompt">$ </span>uv run cantir doctor
+<span class="cmd-prompt">$ </span>uv run cantir start --host 127.0.0.1 --port 8765</pre>
+          </div>
+        </div>
+        <div style="display:grid; gap:12px;">
+          <a class="button button--cyan-solid" href="presentation-en.html#1">Open 10-Slide Interactive Deck →</a>
+          <a class="button button--inverse" href="https://github.com/archerthegoat/contextox-agent" target="_blank" rel="noopener">View GitHub Repository</a>
+          <a class="button button--ghost" href="https://github.com/archerthegoat/contextox-agent/blob/main/README.en.md" target="_blank" rel="noopener">Read Full README.en.md</a>
+          <a class="button button--ghost" href="index.html" lang="zh-CN">切换至中文展示页 (简体中文)</a>
+        </div>
+      </div>
+    </section>
   </main>
+
+  <footer class="landing-footer">
+    <span>Cantir (ContextOx v2) · MIT License · 127.0.0.1 loopback only · Synthetic benchmark dataset · Separate verification lanes</span>
+    <div class="landing-footer__links">
+      <a href="presentation-en.html#1">10-Slide Deck</a>
+      <a href="index.html" lang="zh-CN">简体中文</a>
+      <a href="https://github.com/archerthegoat/contextox-agent" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/archerthegoat/contextox-agent/releases/tag/v1.0.0" target="_blank" rel="noopener">v1.0.0 Baseline</a>
+    </div>
+  </footer>
 </body>
 </html>
